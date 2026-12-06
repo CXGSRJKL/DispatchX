@@ -2,6 +2,10 @@
  * Ops Control inbox card (ACARS telex style). Messages are plain objects from engine/ioc.js.
  * Every dynamic string is escaped. CRITICAL messages require an explicit acknowledgement; other
  * unread messages are marked read as soon as the card is viewed.
+ *
+ * Ops-scenario messages also carry `meta.rateBasis`, rolled effects and pilot decisions. Decisions
+ * whose consequence is not implemented in phase 1 are labelled "(advice only)" rather than faking
+ * an outcome.
  */
 
 import { SEVERITY_BADGE } from '../engine/ioc.js';
@@ -9,24 +13,52 @@ import { SEVERITY_BADGE } from '../engine/ioc.js';
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (s) => (s ? String(s) : '—');
 
+function decisionsHtml(m, meta) {
+  const decisions = Array.isArray(meta.decisions) ? meta.decisions : [];
+  if (decisions.length === 0) return '';
+  const chosen = meta.decision?.id || null;
+  const buttons = decisions.map((d) => {
+    const label = d.implemented ? d.label : `${d.label} (advice only)`;
+    return `<button type="button" class="btn btn-sm ${chosen === d.id ? 'btn-primary' : ''}"
+      data-ioc-decision="${esc(d.id)}" data-ioc-msg="${esc(m.id)}"
+      ${chosen ? 'disabled' : ''} title="${esc(d.consequences || '')}">${esc(label)}</button>`;
+  }).join(' ');
+  return `
+    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+      <span class="field-label" style="margin:0;">Pilot decision:</span>
+      ${buttons}
+      ${chosen ? `<span class="muted mono" style="font-size:11px;">RECORDED: ${esc(chosen)}</span>` : ''}
+    </div>`;
+}
+
 function messageHtml(m, ctx) {
   const badge = SEVERITY_BADGE[m.severity] || 'badge-neutral';
   const critical = m.severity === 'CRITICAL';
   const ack = critical && !m.read
     ? `<button type="button" class="btn btn-sm btn-primary" data-ioc-ack="${esc(m.id)}">Acknowledge</button>`
     : '';
-  const meta = [m.flight, m.reg, m.dateStr ? fmtDate(m.dateStr) : ''].filter(Boolean).join(' · ');
+  const meta = m.meta && typeof m.meta === 'object' ? m.meta : {};
+  const metaLine = [m.flight, m.reg, m.dateStr ? fmtDate(m.dateStr) : ''].filter(Boolean).join(' · ');
+  const provenance = meta.rateBasis
+    ? `<span class="badge badge-neutral mono" title="Data provenance for the scenario rate">${esc(meta.rateBasis)}</span>`
+    : '';
+  const effects = meta.effectsText
+    ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">${esc(meta.effectsText)}</div>`
+    : '';
   return `
     <div class="ioc-msg" data-ioc-id="${esc(m.id)}" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface-alt);">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
           <span class="badge ${badge}" style="text-transform:uppercase;">${esc(m.severity)}</span>
           ${m.source ? `<span class="badge badge-neutral mono">${esc(m.source)}</span>` : ''}
+          ${provenance}
           <strong>${esc(m.title)}</strong>
         </div>
-        <span class="mono muted" style="font-size:11px;">${esc(meta)}</span>
+        <span class="mono muted" style="font-size:11px;">${esc(metaLine)}</span>
       </div>
       <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(m.body)}</pre>
+      ${effects}
+      ${decisionsHtml(m, meta)}
       ${ack ? `<div style="margin-top:8px;display:flex;justify-content:flex-end;">${ack}</div>` : ''}
     </div>`;
 }
@@ -46,7 +78,7 @@ export function renderIocPanel(root, ctx = {}) {
     <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
       <div>
         <h3 class="card-title">Ops Control · IOC Inbox</h3>
-        <div class="muted">Automatic engineering and in-flight events · ACARS telex</div>
+        <div class="muted">Automatic engineering and operational scenarios · ACARS telex</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center;">
         ${critical ? `<span class="badge badge-danger">${critical} CRITICAL TO ACKNOWLEDGE</span>` : ''}
@@ -58,6 +90,9 @@ export function renderIocPanel(root, ctx = {}) {
 
   root.querySelectorAll('[data-ioc-ack]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.onAck?.(btn.dataset.iocAck));
+  });
+  root.querySelectorAll('[data-ioc-decision]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onDecision?.(btn.dataset.iocMsg, btn.dataset.iocDecision));
   });
 
   // Viewing the card marks non-critical messages read. CRITICAL traffic requires Acknowledge.

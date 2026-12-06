@@ -106,6 +106,32 @@ function makeDefect(ac, def, { dateStr, legId, repeat = false, recurrences = 0 }
 }
 
 /**
+ * Create a specific defect from an operational scenario (bird strike, pack fault, ...).
+ * Honours the requested MEL/NO_GO kind and category, and never duplicates an open defect on the
+ * same ATA chapter. The catalogue definition supplies fix time, success chance and effects.
+ */
+export function spawnDefect(aircraft, { ataChapter, kind = 'MEL', melCategory = null, dateStr, legId = '' } = {}) {
+  const ac = withMaintenance(aircraft);
+  const ata = String(ataChapter || '').trim();
+  if (!ata) return { aircraft: ac, defect: null, reason: 'missing-ata' };
+  if (ac.defects.some((d) => String(d.ata) === ata)) {
+    return { aircraft: ac, defect: null, reason: 'duplicate-ata' };
+  }
+  const wantKind = kind === 'NO_GO' ? 'NO_GO' : 'MEL';
+  const pool = DEFECT_CATALOG.filter((d) => String(d.ata) === ata);
+  const def = pool.find((d) => d.kind === wantKind && (wantKind !== 'MEL' || !melCategory || d.category === melCategory))
+    || pool.find((d) => d.kind === wantKind)
+    || null;
+  if (!def) return { aircraft: ac, defect: null, reason: 'no-definition' };
+
+  const defect = makeDefect(ac, def, { dateStr, legId });
+  if (wantKind === 'MEL' && melCategory && MEL_CATEGORY_DAYS[melCategory]) defect.category = melCategory;
+  const next = { ...ac, defects: [...ac.defects, defect], defectCounter: ac.defectCounter + 1 };
+  next.techLog = logEntry(next, dateStr, `OPS defect reported: ${defect.title} (ATA ${defect.ata})`);
+  return { aircraft: next, defect, reason: 'spawned' };
+}
+
+/**
  * Post-flight tech log review for one aircraft: recurrence of recently fixed defects, then a chance of a new one.
  * @returns {{aircraft: object, raised: object[]}}
  */

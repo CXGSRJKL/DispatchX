@@ -69,6 +69,7 @@ export class AcarsFlightTracker {
     this.firedIocEvents = [];
     this.tankerFuelKg = 0;
     this.tankerSavingUsd = 0;
+    this.opsDelayMin = 0;
     this.phase = ACARS_PHASES.IDLE;
     this.oooi = {
       outMs: null, outIso: null,
@@ -111,6 +112,7 @@ export class AcarsFlightTracker {
     this.scheduledIocEvents = Array.isArray(flightContext.iocEvents) ? flightContext.iocEvents.map((e) => ({ ...e })) : [];
     this.tankerFuelKg = Math.max(0, Number(flightContext.tankerFuelKg) || 0);
     this.tankerSavingUsd = Math.max(0, Number(flightContext.tankerSavingUsd) || 0);
+    this.opsDelayMin = Math.max(0, Math.round(Number(flightContext.opsDelayMin) || 0));
     const db = this.airportDb;
     this.armedFlight = {
       profileId: flightContext.profileId || '',
@@ -145,15 +147,23 @@ export class AcarsFlightTracker {
 
   /** Record an IOC event that actually fired (medical, leak, ...). */
   noteIocEvent(event) {
-    if (!event || !event.type) return;
-    const id = event.id || `${event.type}-${this.firedIocEvents.length + 1}`;
+    if (!event || (!event.type && !event.scenarioId)) return;
+    const firedType = event.scenarioId || event.type;
+    const id = event.id || `${firedType}-${this.firedIocEvents.length + 1}`;
     if (this.firedIocEvents.some((e) => (e.id || '') === id)) return;
     this.firedIocEvents.push({
       id,
-      type: event.type,
+      type: firedType,
+      scenarioId: event.scenarioId || null,
       severity: event.severity || 'moderate',
       firedAtMs: Number(event.firedAtMs) || null
     });
+  }
+
+  /** Ops-scenario delay minutes accumulated by the IOC monitor for the flight record. */
+  setOpsDelayMin(minutes) {
+    this.opsDelayMin = Math.max(0, Math.round(Number(minutes) || 0));
+    return this.getSnapshot();
   }
 
   _pickTouchdownRate(currentVs) {
@@ -330,12 +340,16 @@ export class AcarsFlightTracker {
         const fuelBurnKg = Math.max(0, (this.fuel.outKg ?? fuelWeightKg) - fuelWeightKg);
         const diverted = !this.landedAtDestination;
         const firedTypes = this.firedIocEvents.map((e) => e.type);
-        const divertReason = diverted && firedTypes.length > 0 ? firedTypes[0] : null;
-        const onTime = (actualBlockMin <= this.armedFlight.scheduledBlockMin + 15) && divertReason !== 'MEDICAL';
+        const medicalType = firedTypes.find((t) => t === 'MEDICAL' || t === 'MED_INFLIGHT_EMERGENCY');
+        const divertReason = diverted && firedTypes.length > 0 ? (medicalType || firedTypes[0]) : null;
+        const medicalDiversion = divertReason === 'MEDICAL' || divertReason === 'MED_INFLIGHT_EMERGENCY';
+        const onTime = (actualBlockMin <= this.armedFlight.scheduledBlockMin + 15) && !medicalDiversion;
         const iocEvents = (this.scheduledIocEvents.length > 0 ? this.scheduledIocEvents : this.firedIocEvents).map((e) => {
-          const wasFired = this.firedIocEvents.some((f) => (f.id && e.id && f.id === e.id) || f.type === e.type);
+          const eventType = e.scenarioId || e.type;
+          const wasFired = Boolean(e.fired)
+            || this.firedIocEvents.some((f) => (f.id && e.id && f.id === e.id) || f.type === eventType);
           return {
-            type: e.type,
+            type: eventType,
             severity: e.severity || 'moderate',
             outcome: wasFired ? (diverted ? 'DIVERTED' : 'CONTINUED') : 'NONE'
           };
@@ -368,6 +382,7 @@ export class AcarsFlightTracker {
           iocEvents,
           tankerFuelKg: this.tankerFuelKg,
           tankerSavingUsd: this.tankerSavingUsd,
+          opsDelayMin: this.opsDelayMin,
           airTimeMin,
           fuelBurnKg,
           oooi: { ...this.oooi },
@@ -400,6 +415,7 @@ export class AcarsFlightTracker {
         scheduled: this.scheduledIocEvents.map((e) => ({ ...e })),
         fired: this.firedIocEvents.map((e) => ({ ...e }))
       },
+      opsDelayMin: this.opsDelayMin,
       completedPirep: this.completedPirep ? { ...this.completedPirep } : null
     };
   }

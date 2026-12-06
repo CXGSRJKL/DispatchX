@@ -225,10 +225,12 @@ test('Career: old saves load with IOC defaults and a PIREP can carry tankering a
   const legacy = createDefaultCareerState('2026-12-06', profile);
   delete legacy.opsMessages;
   delete legacy.careerStats.tankerSavingsUsd;
+  delete legacy.appliedOpsEventIds;
   legacy.fleetState = legacy.fleetState.map(({ aogUntilDate, ...rest }) => rest);
   const imported = importCareerJson(legacy, profile);
   assert.deepEqual(imported.opsMessages, []);
   assert.equal(imported.careerStats.tankerSavingsUsd, 0);
+  assert.deepEqual(imported.appliedOpsEventIds, []);
   assert.equal(imported.fleetState[0].aogUntilDate, null);
 
   const state = { ...imported, pilot: { ...imported.pilot, engineeringMode: 'automatic', defectFrequency: 'off' } };
