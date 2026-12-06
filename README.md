@@ -139,12 +139,20 @@ Extra fuel is rounded down to 50 kg and capped by the return sector's trip+conti
 
 | File | Contents | Limit |
 |---|---|---|
-| `data/fuel-prices.js` (`FUEL_PRICES`) | `asOf`, USD/kg baseline and per-ICAO index | A **dated index, not live prices**. The shipped module is a STUB (uniform baseline) and raises a one-time warning. Replace it with the research seed via `node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/fuel-prices.js FUEL_PRICES`. |
-| `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway, surface, ARFF category, 24 h flag | Empty stub until the research seed is imported; diversion ranking then needs "allow unknown ops" or it excludes candidates. While the module is empty the bridge allows unknowns automatically so medical advice still lists profile airports; importing the seed restores strict runway minima. |
-| `data/ioc-events.js` (`IOC_EVENTS`) | event catalogue, severities, rates, leak rates | Stub values are illustrative and research-based; they are not an operational risk model. |
+| `data/fuel-prices.js` (`FUEL_PRICES`) | `asOf`, USD/kg baseline and per-ICAO index (from `docs/research/fuel-prices.seed.json`) | A **dated index, not live prices**. The baseline is derived from the US Gulf Coast jet fuel spot price; per-airport indices are **estimates** because airline contract prices are confidential. A banner warns when the data is older than 90 days. |
+| `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway and surface for 35 airports (OurAirports) | ARFF category and 24 h flag are **not published** and stay unknown. VDTI (Phnom Penh) has no runway data and is only offered when "allow unknown ops" is on. |
+| `data/ioc-events.js` (`IOC_EVENTS`) | event labels, per-flight game rates, severity mix, phases, typical delays (research) plus simulator tuning (trigger window, diversion timing, leak kg/min) | Real-world rates for fuel leaks, tail swaps, MEL and AOG are **estimates**; this is a game model, not an operational risk model. |
 | `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |
 
-The runtime **never** fetches prices or catalogues over the network. `tools/seed-to-module.mjs` converts any research JSON to a plain ES module; no runtime conversion is needed.
+The three research modules import generated files in `data/generated/`. To refresh them from an updated seed:
+
+```bash
+node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/generated/fuel-prices.seed.js FUEL_PRICES_SEED
+node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/generated/airport-ops.seed.js AIRPORT_OPS_SEED
+node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/generated/ioc-events.seed.js IOC_EVENTS_SEED
+```
+
+The runtime **never** fetches prices or catalogues over the network. SimConnect fuel-write and failure triggering on third-party airliners has not been tested against the simulator, so the in-sim fuel-leak effect is experimental.
 
 ### Career modes
 

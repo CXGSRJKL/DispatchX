@@ -1,61 +1,73 @@
 /**
- * IOC event catalogue (stub until `docs/research/ioc-events.catalog.json` exists).
+ * IOC event catalogue used by the scheduler and monitor.
  *
- * Schema per event type:
- *   type                 stable identifier; unknown types are ignored by the scheduler/monitor
- *   label                human label
- *   implemented          false means the scheduler will never choose it
- *   phases               airborne phases in which it can trigger
- *   triggerPct           [min, max] progress range, percent of the route
- *   frequencyPerFlightHour  { realistic, normal, frequent } expected events per flight hour
- *   severityWeights      relative weights for minor/moderate/severe
- *   diversionShare       for MEDICAL: share of remaining time at which a moderate case diverts
- *   leakRateKgPerMin     for FUEL_LEAK_INFLIGHT, simulator leak rate by severity
+ * Research seed (docs/research/ioc-events.catalog.json -> data/generated/ioc-events.seed.js) supplies the
+ * labels, per-flight game rates, severity mix, phases and typical delays. The simulator-specific tuning the
+ * research does not cover (trigger window, how early in the remaining flight a moderate case diverts, leak
+ * rates in kg/min, which types this build can execute) stays in ENGINE_TUNING below.
  *
- * Generate the real module with:
- *   node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/ioc-events.js IOC_EVENTS
+ * Note the research's diversionShareBySeverity is a probability that an event of that severity ends in a
+ * diversion; it is kept as `diversionProbability` for reference, while the engine's `diversionShare` is the
+ * fraction of the remaining flight time at which a diversion is advised.
  */
+import { IOC_EVENTS_SEED } from './generated/ioc-events.seed.js';
 
 export const IOC_EVENT_FREQUENCIES = ['off', 'realistic', 'normal', 'frequent'];
 export const DEFAULT_IOC_EVENT_FREQUENCY = 'normal';
 
-export const IOC_EVENTS = {
-  version: 1,
-  stub: true,
-  source: 'STUB (docs/research/ioc-events.catalog.json not present)',
-  events: [
-    {
-      type: 'MEDICAL',
-      label: 'Passenger medical emergency',
-      implemented: true,
-      phases: ['CLIMB', 'CRUISE', 'DESCENT'],
-      triggerPct: [25, 78],
-      frequencyPerFlightHour: { realistic: 0.03, normal: 0.06, frequent: 0.14 },
-      severityWeights: { minor: 45, moderate: 40, severe: 15 },
-      diversionShare: { minor: 0, moderate: 0.5, severe: 1 }
-    },
-    {
-      type: 'FUEL_LEAK_INFLIGHT',
-      label: 'Suspected in-flight fuel leak',
-      implemented: true,
-      phases: ['CLIMB', 'CRUISE', 'DESCENT'],
-      triggerPct: [15, 65],
-      frequencyPerFlightHour: { realistic: 0.01, normal: 0.02, frequent: 0.05 },
-      severityWeights: { minor: 60, moderate: 30, severe: 10 },
-      leakRateKgPerMin: { minor: 2, moderate: 6, severe: 14 }
-    },
-    {
-      type: 'FUEL_LEAK_GROUND',
-      label: 'Fuel leak found on the ground',
-      implemented: false,
-      phases: ['PREFLIGHT'],
-      triggerPct: [0, 0],
-      frequencyPerFlightHour: { realistic: 0, normal: 0, frequent: 0 },
-      severityWeights: { minor: 0, moderate: 0, severe: 0 }
-    }
-  ]
+/** Average sector length used to convert research per-flight rates into the engine's per-flight-hour rates. */
+export const AVG_SECTOR_HOURS = 2.5;
+
+const ENGINE_TUNING = {
+  MEDICAL: {
+    implemented: true,
+    triggerPct: [25, 78],
+    diversionShare: { minor: 0, moderate: 0.5, severe: 1 }
+  },
+  FUEL_LEAK_INFLIGHT: {
+    implemented: true,
+    triggerPct: [15, 65],
+    leakRateKgPerMin: { minor: 2, moderate: 6, severe: 14 }
+  }
 };
 
+function perHour(rates) {
+  const out = {};
+  for (const key of ['realistic', 'normal', 'frequent']) {
+    out[key] = Number((Number(rates?.[key] || 0) / AVG_SECTOR_HOURS).toFixed(6));
+  }
+  return out;
+}
+
+function buildEvents(seed) {
+  return (seed?.events || []).map((e) => {
+    const tuning = ENGINE_TUNING[e.id] || {};
+    return {
+      type: e.id,
+      label: e.title,
+      description: e.description,
+      implemented: Boolean(tuning.implemented),
+      phases: e.phases,
+      triggerPct: tuning.triggerPct || [0, 0],
+      frequencyPerFlightHour: perHour(e.suggestedGameRatePerFlight),
+      severityWeights: { minor: 0, moderate: 0, severe: 0, ...e.severity },
+      diversionShare: tuning.diversionShare,
+      diversionProbability: e.diversionShareBySeverity,
+      leakRateKgPerMin: tuning.leakRateKgPerMin,
+      typicalDelayMin: e.typicalDelayMin,
+      messageTemplates: e.messageTemplates,
+      realWorldRatePerFlight: e.realWorldRatePerFlight,
+      sources: e.sources
+    };
+  });
+}
+
+export const IOC_EVENTS = {
+  version: 2,
+  stub: false,
+  source: 'docs/research/ioc-events.catalog.json',
+  events: buildEvents(IOC_EVENTS_SEED)
+};
 /** Event types this build knows how to execute. Extend with the catalogue. */
 export const IMPLEMENTED_IOC_EVENT_TYPES = IOC_EVENTS.events
   .filter((e) => e && e.implemented)

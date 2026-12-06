@@ -48,7 +48,8 @@ test('Fuel data: staleness, profile override, missing prices and stub warning fl
   const override = getFuelPrice('VHHH', { profile: { fuelPrices: { VHHH: 1.25 } } });
   assert.equal(override.usdPerKg, 1.25);
   assert.equal(override.source, 'profile');
-  assert.equal(FUEL_PRICES.stub, true);
+  assert.equal(FUEL_PRICES.stub, false);
+  assert.equal(FUEL_PRICES.asOf, '2026-12-06');
   assert.ok(FUEL_PRICES.airports.VHHH);
 
   const noPrice = evaluateTankering({ ...baseArgs, origPriceUsdPerKg: null, destPriceUsdPerKg: 1.1 });

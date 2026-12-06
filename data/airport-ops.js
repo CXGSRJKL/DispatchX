@@ -1,15 +1,13 @@
 /**
  * Airport operations data used by IOC diversion ranking (runway length, surface, ARFF category).
  *
- * STUB: the research seed has not been imported yet, so this module exports an empty table.
- * When `AIRPORT_OPS` is empty, diversion ranking excludes every candidate unless the caller
- * explicitly allows airports with unknown ops data (a setting in the UI).
- *
- * Generate the real module with:
- *   node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/airport-ops.js AIRPORT_OPS
+ * Source: docs/research/airport-ops.seed.json (OurAirports), converted to
+ * data/generated/airport-ops.seed.js. arffCategory and open24h are not published there and stay null
+ * (treated as unknown); airports with no runway data are only used when "allow unknown ops" is on.
  */
+import { AIRPORT_OPS_SEED } from './generated/airport-ops.seed.js';
 
-export const AIRPORT_OPS = {};
+export const AIRPORT_OPS = AIRPORT_OPS_SEED;
 
 export function getAirportOps(icao, { dataset = AIRPORT_OPS } = {}) {
   const code = String(icao || '').toUpperCase();

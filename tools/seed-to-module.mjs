@@ -3,9 +3,9 @@
  * Convert a research seed JSON document into a plain ES module data file.
  *
  * Usage:
- *   node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/fuel-prices.js FUEL_PRICES
- *   node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/airport-ops.js AIRPORT_OPS
- *   node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/ioc-events.js IOC_EVENTS
+ *   node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/generated/fuel-prices.seed.js FUEL_PRICES_SEED
+ *   node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/generated/airport-ops.seed.js AIRPORT_OPS_SEED
+ *   node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/generated/ioc-events.seed.js IOC_EVENTS_SEED
  *
  * The output is deterministic (sorted JSON keys, 2-space indent). It never contacts the network.
  */

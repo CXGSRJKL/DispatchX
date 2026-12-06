@@ -2,3 +2,4 @@ node_modules/
 career-save.json
 .DS_Store
 cache/
+career-save.json.tmp-*

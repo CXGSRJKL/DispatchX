@@ -210,6 +210,8 @@ export function createAcarsServer({
   let fuelSimTimer = null;
   const sseClients = new Set();
   const scheduleCache = new Map();
+  let careerWriteChain = Promise.resolve();
+  let careerWriteSeq = 0;
   let demoRunner = null;
   let demoActive = false;
   let simStatus = {
@@ -701,9 +703,14 @@ export function createAcarsServer({
           sendJson(res, 400, { error: 'Invalid career state payload' });
           return;
         }
-        const tmpPath = `${careerFilePath}.tmp-${Date.now()}`;
-        await fs.writeFile(tmpPath, JSON.stringify(body, null, 2), 'utf8');
-        await fs.rename(tmpPath, careerFilePath);
+        // Serialize saves: concurrent POSTs must not share a temp file or rename over each other.
+        const serialized = JSON.stringify(body, null, 2);
+        careerWriteChain = careerWriteChain.catch(() => {}).then(async () => {
+          const tmpPath = `${careerFilePath}.tmp-${process.pid}-${Date.now()}-${careerWriteSeq += 1}`;
+          await fs.writeFile(tmpPath, serialized, 'utf8');
+          await fs.rename(tmpPath, careerFilePath);
+        });
+        await careerWriteChain;
         sendJson(res, 200, { saved: true });
       } catch (err) {
         sendJson(res, 500, { error: err.message });

@@ -23,8 +23,8 @@ const flight = {
 };
 
 test('IOC scheduling is deterministic, frequency Off disables it and unknown types are ignored', () => {
-  const a = scheduleFlightEvents({ rng: seq(0.5), frequency: 'frequent', flightHours: 10, aircraftFleet: 'A21N' });
-  const b = scheduleFlightEvents({ rng: seq(0.5), frequency: 'frequent', flightHours: 10, aircraftFleet: 'A21N' });
+  const a = scheduleFlightEvents({ rng: seq(0.5), frequency: 'frequent', flightHours: 200, aircraftFleet: 'A21N' });
+  const b = scheduleFlightEvents({ rng: seq(0.5), frequency: 'frequent', flightHours: 200, aircraftFleet: 'A21N' });
   assert.deepEqual(a, b);
   assert.ok(a.length > 0);
   assert.ok(a.every((e) => SUPPORTED_IOC_EVENT_TYPES.includes(e.type)));
