@@ -1,7 +1,7 @@
 /**
- * Cathay Pacific A321neo Hub & Outstation Airport Database (34 Airports)
- * Coordinates, UTC offsets, alternates, typical stand assignments, taxi profiles,
- * baggage characteristics, and crew layover hotel zones.
+ * Cathay Pacific A321neo Hub & Outstation Airport Database
+ * 33 real A321neo outstations (+ HKG hub + regional CX widebody hubs tagged a21nNetwork: false
+ * for live HKIA/AirLabs all-CX schedule matching).
  */
 
 export const REGION_LABELS = {
@@ -538,6 +538,7 @@ export const AIRPORTS = {
   PVG: {
     iata: 'PVG',
     icao: 'ZSPD',
+    a21nNetwork: false,
     name: 'Shanghai Pudong International',
     city: 'Shanghai',
     country: 'Chinese Mainland',
@@ -572,25 +573,6 @@ export const AIRPORTS = {
     avgBagKgOutbound: 16,
     avgBagKgInbound: 17,
     hotelArea: 'Jiefangbei / Jiangbeizui Crew Hotel'
-  },
-  CTU: {
-    iata: 'CTU',
-    icao: 'ZUUU',
-    name: 'Chengdu Shuangliu International',
-    city: 'Chengdu (Shuangliu)',
-    country: 'Chinese Mainland',
-    region: 'CN',
-    lat: 30.5785,
-    lon: 103.9471,
-    utcOffset: 8,
-    altn: 'ZUTF',
-    gates: ['112', '115', '118'],
-    taxiOut: 13,
-    taxiIn: 7,
-    metricAirspace: true,
-    avgBagKgOutbound: 16,
-    avgBagKgInbound: 17,
-    hotelArea: 'Jinjiang / Tianfu Square Crew Hotel'
   },
   TFU: {
     iata: 'TFU',
@@ -686,11 +668,39 @@ export const AIRPORTS = {
     avgBagKgOutbound: 16,
     avgBagKgInbound: 17,
     hotelArea: 'Chaoyang / Airport Express Crew Hotel'
-  }
+  },
+  HRB: {
+    iata: 'HRB',
+    icao: 'ZYHB',
+    name: 'Harbin Taiping International',
+    city: 'Harbin',
+    country: 'Chinese Mainland',
+    region: 'CN',
+    lat: 45.6234,
+    lon: 126.2500,
+    utcOffset: 8,
+    altn: 'ZYCC',
+    gates: ['101', '104', '106', '108'],
+    taxiOut: 14,
+    taxiIn: 9,
+    metricAirspace: true,
+    avgBagKgOutbound: 20,
+    avgBagKgInbound: 21,
+    hotelArea: 'Shangri-La Harbin / Daoli Crew Hotel'
+  },
+
+  // Additional CX Regional Stations (widebody trunks for live all-CX HKIA/AirLabs lookup)
+  SHA: { iata: 'SHA', icao: 'ZSSS', a21nNetwork: false, name: 'Shanghai Hongqiao International', city: 'Shanghai (Hongqiao)', country: 'Chinese Mainland', region: 'CN', lat: 31.1979, lon: 121.3363, utcOffset: 8, altn: 'ZSPD', gates: ['12', '14', '16'], taxiOut: 15, taxiIn: 9, metricAirspace: true, avgBagKgOutbound: 16, avgBagKgInbound: 17, hotelArea: 'Hongqiao Hub Crew Hotel' },
+  NRT: { iata: 'NRT', icao: 'RJAA', a21nNetwork: false, name: 'Narita International', city: 'Tokyo (Narita)', country: 'Japan', region: 'JP_KR', lat: 35.7720, lon: 140.3929, utcOffset: 9, altn: 'RJTT', gates: ['71', '73', '75'], taxiOut: 16, taxiIn: 10, metricAirspace: false, avgBagKgOutbound: 19, avgBagKgInbound: 23, hotelArea: 'Narita Crew Hotel' },
+  HND: { iata: 'HND', icao: 'RJTT', a21nNetwork: false, name: 'Tokyo Haneda', city: 'Tokyo (Haneda)', country: 'Japan', region: 'JP_KR', lat: 35.5494, lon: 139.7798, utcOffset: 9, altn: 'RJAA', gates: ['141', '143', '145'], taxiOut: 15, taxiIn: 9, metricAirspace: false, avgBagKgOutbound: 18, avgBagKgInbound: 22, hotelArea: 'Haneda / Shinagawa Crew Hotel' },
+  CTS: { iata: 'CTS', icao: 'RJCC', a21nNetwork: false, name: 'New Chitose Airport', city: 'Sapporo', country: 'Japan', region: 'JP_KR', lat: 42.7752, lon: 141.6923, utcOffset: 9, altn: 'RJCH', gates: ['65', '67', '69'], taxiOut: 13, taxiIn: 8, metricAirspace: false, avgBagKgOutbound: 20, avgBagKgInbound: 23, hotelArea: 'Chitose / Odori Crew Hotel' },
+  DPS: { iata: 'DPS', icao: 'WADD', a21nNetwork: false, name: 'Ngurah Rai International', city: 'Denpasar (Bali)', country: 'Indonesia', region: 'SEA', lat: -8.7482, lon: 115.1672, utcOffset: 8, altn: 'WARR', gates: ['4', '6', '8'], taxiOut: 14, taxiIn: 8, metricAirspace: false, avgBagKgOutbound: 18, avgBagKgInbound: 19, hotelArea: 'Nusa Dua / Kuta Crew Resort' },
+  CGK: { iata: 'CGK', icao: 'WIII', a21nNetwork: false, name: 'Soekarno-Hatta International', city: 'Jakarta', country: 'Indonesia', region: 'SEA', lat: -6.1256, lon: 106.6559, utcOffset: 7, altn: 'WARR', gates: ['G1', 'G3', 'G5'], taxiOut: 16, taxiIn: 9, metricAirspace: false, avgBagKgOutbound: 17, avgBagKgInbound: 18, hotelArea: 'Sudirman / PIK Crew Hotel' },
+  SUB: { iata: 'SUB', icao: 'WARR', a21nNetwork: false, name: 'Juanda International', city: 'Surabaya', country: 'Indonesia', region: 'SEA', lat: -7.3798, lon: 112.7868, utcOffset: 7, altn: 'WADD', gates: ['11', '12', '14'], taxiOut: 12, taxiIn: 7, metricAirspace: false, avgBagKgOutbound: 17, avgBagKgInbound: 18, hotelArea: 'Surabaya Tunjungan Crew Hotel' }
 };
 
 export function getOutstations() {
-  return Object.values(AIRPORTS).filter((a) => a.iata !== 'HKG');
+  return Object.values(AIRPORTS).filter((a) => a.iata !== 'HKG' && a.a21nNetwork !== false);
 }
 
 export function getEffectiveIcao(airport, useLegacyKti = false) {

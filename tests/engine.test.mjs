@@ -16,19 +16,52 @@ import {
   importCareerJson
 } from '../engine/career.js';
 
-test('Network completeness: all 34 outstations exist in AIRPORTS and are covered by rotations', () => {
+test('Network completeness: all 33 real A321neo outstations, verified pairs, zero duplicates, HRB added & CTU removed', () => {
   const outstations = getOutstations();
-  assert.equal(outstations.length, 34, 'Expected 34 A321neo outstations');
+  assert.equal(outstations.length, 33, 'Expected 33 A321neo outstations');
+  assert.equal(AIRPORTS.CTU, undefined, 'Obsolete CTU must be removed');
+  assert.equal(AIRPORTS.HRB?.icao, 'ZYHB', 'HRB (Harbin ZYHB) must exist in AIRPORTS');
+  assert.equal(AIRPORTS.PVG?.a21nNetwork, false, 'PVG must be tagged a21nNetwork: false');
 
   const servedDests = new Set(A321NEO_ROTATIONS.map((r) => r.dest));
-  assert.ok(A321NEO_ROTATIONS.length >= 42, `Expected >=42 rotations, got ${A321NEO_ROTATIONS.length}`);
+  assert.equal(A321NEO_ROTATIONS.length, 45, `Expected 45 verified rotations, got ${A321NEO_ROTATIONS.length}`);
 
   for (const ap of outstations) {
     assert.ok(servedDests.has(ap.iata), `Outstation ${ap.iata} must be served by at least one rotation`);
   }
+
+  const seenFlightNums = new Set();
   for (const rot of A321NEO_ROTATIONS) {
     assert.ok(AIRPORTS[rot.dest], `Rotation ${rot.id} references unknown airport ${rot.dest}`);
+    assert.notEqual(AIRPORTS[rot.dest].a21nNetwork, false, `Rotation ${rot.id} should only target A21N outstations`);
+    assert.match(rot.outFlt, /^\d{3}$/, `Rotation ${rot.id} outFlt must be 3 digits, got ${rot.outFlt}`);
+    assert.match(rot.inFlt, /^\d{3}$/, `Rotation ${rot.id} inFlt must be 3 digits, got ${rot.inFlt}`);
+    assert.ok(!seenFlightNums.has(rot.outFlt), `Duplicate outFlt CX${rot.outFlt} on ${rot.id}`);
+    seenFlightNums.add(rot.outFlt);
+    assert.ok(!seenFlightNums.has(rot.inFlt), `Duplicate inFlt CX${rot.inFlt} on ${rot.id}`);
+    seenFlightNums.add(rot.inFlt);
   }
+  assert.equal(seenFlightNums.size, 90, 'Expected 90 unique verified 3-digit CX flight numbers');
+
+  const expectedPairs = [
+    ['CX466', 'CX461'], ['CX464', 'CX469'], ['CX424', 'CX423'], ['CX448', 'CX449'],
+    ['CX512', 'CX513'], ['CX528', 'CX529'], ['CX598', 'CX569'], ['CX532', 'CX563'],
+    ['CX434', 'CX453'], ['CX426', 'CX427'], ['CX717', 'CX774'], ['CX653', 'CX654'],
+    ['CX787', 'CX770'], ['CX773', 'CX778'], ['CX635', 'CX636'], ['CX729', 'CX730'],
+    ['CX733', 'CX732'], ['CX633', 'CX634'], ['CX741', 'CX740'], ['CX743', 'CX742'],
+    ['CX721', 'CX772'], ['CX605', 'CX600'], ['CX907', 'CX906'], ['CX921', 'CX922'],
+    ['CX915', 'CX926'], ['CX988', 'CX989'], ['CX310', 'CX313'], ['CX978', 'CX979'],
+    ['CX990', 'CX991'], ['CX384', 'CX355'], ['CX396', 'CX375'], ['CX962', 'CX963'],
+    ['CX956', 'CX949'], ['CX356', 'CX357'], ['CX916', 'CX917'], ['CX966', 'CX929'],
+    ['CX936', 'CX937'], ['CX968', 'CX927'], ['CX920', 'CX943'], ['CX952', 'CX957'],
+    ['CX946', 'CX947'], ['CX942', 'CX933'], ['CX954', 'CX951'], ['CX340', 'CX395'],
+    ['CX908', 'CX941']
+  ];
+  for (const [expOut, expIn] of expectedPairs) {
+    const match = A321NEO_ROTATIONS.find((r) => `CX${r.outFlt}` === expOut && `CX${r.inFlt}` === expIn);
+    assert.ok(match, `Missing verified Cathay pair ${expOut}/${expIn}`);
+  }
+
   assert.equal(getEffectiveIcao(AIRPORTS.KTI, false), 'VDTI');
   assert.equal(getEffectiveIcao(AIRPORTS.KTI, true), 'VDPP');
 });
@@ -57,7 +90,7 @@ test('Fleet integrity: 18 unique real Cathay A321neo tails with valid variants a
 test('Pricing & seasonal demand model: peak seasons yield strictly higher fares and loads than shoulder dates', () => {
   const fukRot = A321NEO_ROTATIONS.find((r) => r.id === 'FUK-M1');
   const hktRot = A321NEO_ROTATIONS.find((r) => r.id === 'HKT-M1');
-  const pekRot = A321NEO_ROTATIONS.find((r) => r.id === 'PEK-M1');
+  const pekRot = A321NEO_ROTATIONS.find((r) => r.id === 'PEK-N1');
 
   // Sakura Saturday vs June Tuesday
   const fukPeak = estimateSectorDemand({ rotation: fukRot, direction: 'outbound', dateStr: '2026-04-04', aircraftVariant: '32P' });
@@ -85,7 +118,7 @@ test('Pricing & seasonal demand model: peak seasons yield strictly higher fares 
   assert.ok(hktPeak.paxJ <= 12 && hktPeak.paxY <= 190);
 });
 
-test('Loadsheet structural legality across all 44 rotations, both directions, both variants, peak season + 1500kg extra fuel', () => {
+test('Loadsheet structural legality across all 45 rotations, both directions, both variants, peak season + 1500kg extra fuel', () => {
   const ac32Q = getAircraftByReg('B-HPB');
   const ac32P = getAircraftByReg('B-HQD');
 
@@ -137,7 +170,8 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
   assert.equal(utcRoll.utcMin, '00');
   assert.equal(utcRoll.simbriefDate, '05DEC26');
 
-  const kixRot = A321NEO_ROTATIONS.find((r) => r.id === 'KIX-M1');
+  const kixRot = A321NEO_ROTATIONS.find((r) => r.id === 'KIX-A1');
+  assert.ok(kixRot, 'KIX-A1 rotation must exist');
   const ac = getAircraftByReg('B-HQD');
   const demand = estimateSectorDemand({ rotation: kixRot, direction: 'outbound', dateStr: '2026-12-06', aircraftVariant: '32P' });
   const leg = {

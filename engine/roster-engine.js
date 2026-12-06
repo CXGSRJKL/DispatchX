@@ -83,9 +83,22 @@ function pickTailForRotation(rotation, usedRegsToday, allAircraft, seedStr) {
   return pool[idx];
 }
 
+function extractLiveMeta(rotation) {
+  return {
+    scheduleSource: rotation.scheduleSource || 'VERIFIED_NW26',
+    observedDateStr: rotation.observedDateStr || null,
+    liveGate: rotation.outGate || null,
+    liveStand: rotation.inStand || null,
+    liveStatus: rotation.liveStatus || null,
+    inLiveStatus: rotation.inLiveStatus || null,
+    aircraftIcao: rotation.aircraftIcao || 'A21N'
+  };
+}
+
 function buildTurnLegs(rotation, dateStr, aircraft) {
   const destAirport = AIRPORTS[rotation.dest];
   const tzDiffMin = (destAirport.utcOffset - 8) * 60;
+  const liveMeta = extractLiveMeta(rotation);
 
   const outDepHkgMin = hhmmToMin(rotation.depHkgLocal);
   const outArrHkgAbs = outDepHkgMin + rotation.outBlockMin;
@@ -114,6 +127,8 @@ function buildTurnLegs(rotation, dateStr, aircraft) {
     aircraftVariant: aircraft.variant,
     hkgStartMin: outDepHkgMin,
     hkgEndMin: outArrHkgAbs,
+    depGate: liveMeta.liveGate || undefined,
+    ...liveMeta,
     status: 'SCHEDULED'
   };
 
@@ -134,6 +149,8 @@ function buildTurnLegs(rotation, dateStr, aircraft) {
     aircraftVariant: aircraft.variant,
     hkgStartMin: outArrHkgAbs + rotation.turnMin,
     hkgEndMin: inArrHkgAbs,
+    ...liveMeta,
+    liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
   };
 
@@ -143,6 +160,7 @@ function buildTurnLegs(rotation, dateStr, aircraft) {
 function buildLayoverLegs(rotation, dateStr, outAircraft, inAircraft) {
   const destAirport = AIRPORTS[rotation.dest];
   const tzDiffMin = (destAirport.utcOffset - 8) * 60;
+  const liveMeta = extractLiveMeta(rotation);
 
   const outDepHkgMin = hhmmToMin(rotation.depHkgLocal);
   const outArrHkgAbs = outDepHkgMin + rotation.outBlockMin;
@@ -176,6 +194,8 @@ function buildLayoverLegs(rotation, dateStr, outAircraft, inAircraft) {
     aircraftVariant: outAircraft.variant,
     hkgStartMin: outDepHkgMin,
     hkgEndMin: outArrHkgAbs,
+    depGate: liveMeta.liveGate || undefined,
+    ...liveMeta,
     status: 'SCHEDULED'
   };
 
@@ -196,13 +216,15 @@ function buildLayoverLegs(rotation, dateStr, outAircraft, inAircraft) {
     aircraftVariant: inAircraft.variant,
     hkgStartMin: inDepDestMin - tzDiffMin,
     hkgEndMin: inArrHkgAbs,
+    ...liveMeta,
+    liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
   };
 
   return { leg1, leg2, restHoursNum };
 }
 
-function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatched, bidReason, hotelInfo }) {
+function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatched, bidReason, hotelInfo, scheduleSource }) {
   const totalBlockMin = legs.reduce((s, l) => s + l.blockMin, 0);
   const fdpLegal = days.every((d) => d.ftlLegal);
   return {
@@ -217,6 +239,7 @@ function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatc
     ftlLegal: fdpLegal,
     bidMatched,
     bidReason,
+    scheduleSource: scheduleSource || legs[0]?.scheduleSource || 'VERIFIED_NW26',
     hotelInfo: hotelInfo || null
   };
 }
@@ -263,7 +286,8 @@ export function generateCrewRoster({
   lengthDays = 7,
   bids = {},
   fleetState = null,
-  seed = 1
+  seed = 1,
+  liveScheduleByDate = null
 }) {
   const allAircraft = fleetState && fleetState.length > 0
     ? fleetState
@@ -283,6 +307,10 @@ export function generateCrewRoster({
   let consecutiveWorkDays = 0;
   let bidHits = 0;
   let workingPairings = 0;
+  let liveDays = 0;
+  let rollingDays = 0;
+  let staticDays = 0;
+  let hasAirlabs = false;
 
   while (dayIdx < lengthDays) {
     const dateStr = addDays(startDateStr, dayIdx);
@@ -312,7 +340,8 @@ export function generateCrewRoster({
         }],
         legs: [],
         bidMatched: true,
-        bidReason: 'CAD 371 Crew Rest Day Off'
+        bidReason: 'CAD 371 Crew Rest Day Off',
+        scheduleSource: 'VERIFIED_NW26'
       }));
       consecutiveWorkDays = 0;
       dayIdx += 1;
@@ -335,7 +364,31 @@ export function generateCrewRoster({
         : normalizedBids.dutyStyle !== 'layovers_preferred' && seededFloat(`dbl|${dateStr}|${seed}`) < 0.25
     );
 
-    const dayRotations = A321NEO_ROTATIONS.filter((r) => r.daysOfWeek.includes(isoDow));
+    const liveDay = liveScheduleByDate && Array.isArray(liveScheduleByDate[dateStr])
+      ? liveScheduleByDate[dateStr].filter((r) => r && !r.isCancelled && AIRPORTS[r.dest])
+      : [];
+
+    const dayRotations = liveDay.length > 0
+      ? liveDay
+      : A321NEO_ROTATIONS.filter((r) => r.daysOfWeek.includes(isoDow));
+
+    const daySource = liveDay.length > 0
+      ? (liveDay[0].scheduleSource || 'HKIA_LIVE')
+      : 'VERIFIED_NW26';
+
+    const recordDaySource = (src) => {
+      if (src === 'AIRLABS_LIVE') {
+        liveDays += 1;
+        hasAirlabs = true;
+      } else if (src === 'HKIA_LIVE') {
+        liveDays += 1;
+      } else if (src === 'HKIA_ROLLING_DOW') {
+        rollingDays += 1;
+      } else {
+        staticDays += 1;
+      }
+    };
+
     const usedRegsToday = new Set();
 
     if (wantLayover) {
@@ -370,6 +423,7 @@ export function generateCrewRoster({
         const bidMatched = chosen.reasons.length > 0;
         if (bidMatched) bidHits += 1;
         workingPairings += 1;
+        recordDaySource(daySource);
         recentDests.add(r.dest);
 
         pairings.push(buildPairingSummary({
@@ -402,6 +456,7 @@ export function generateCrewRoster({
           legs: [leg1, leg2],
           bidMatched,
           bidReason: chosen.reasons.join(' · ') || `${destAirport.city} Overnight Pairing`,
+          scheduleSource: r.scheduleSource || daySource,
           hotelInfo: {
             airport: r.dest,
             city: destAirport.city,
@@ -473,6 +528,7 @@ export function generateCrewRoster({
         const bidMatched = reasons.length > 0;
         if (bidMatched) bidHits += 1;
         workingPairings += 1;
+        recordDaySource(daySource);
         recentDests.add(first.r.dest);
         recentDests.add(second.r2.dest);
 
@@ -493,7 +549,8 @@ export function generateCrewRoster({
           }],
           legs: allLegs,
           bidMatched,
-          bidReason: reasons.join(' · ') || `High-Efficiency Double Turn (${first.r.dest}/${second.r2.dest})`
+          bidReason: reasons.join(' · ') || `High-Efficiency Double Turn (${first.r.dest}/${second.r2.dest})`,
+          scheduleSource: first.r.scheduleSource || daySource
         }));
         consecutiveWorkDays += 1;
         dayIdx += 1;
@@ -511,7 +568,7 @@ export function generateCrewRoster({
       })
       .sort((a, b) => b.score - a.score);
 
-    const chosenTurn = turnPool[0] || { r: dayRotations[0], reasons: [] };
+    const chosenTurn = turnPool[0] || { r: dayRotations[0] || A321NEO_ROTATIONS[0], reasons: [] };
     const rot = chosenTurn.r;
     const ac = pickTailForRotation(rot, usedRegsToday, allAircraft, `ta|${dateStr}|${rot.id}|${seed}`);
     const legs = buildTurnLegs(rot, dateStr, ac);
@@ -522,6 +579,7 @@ export function generateCrewRoster({
     const bidMatched = chosenTurn.reasons.length > 0;
     if (bidMatched) bidHits += 1;
     workingPairings += 1;
+    recordDaySource(rot.scheduleSource || daySource);
     recentDests.add(rot.dest);
 
     pairings.push(buildPairingSummary({
@@ -541,7 +599,8 @@ export function generateCrewRoster({
       }],
       legs,
       bidMatched,
-      bidReason: chosenTurn.reasons.join(' · ') || `${AIRPORTS[rot.dest].city} Regional Turnaround`
+      bidReason: chosenTurn.reasons.join(' · ') || `${AIRPORTS[rot.dest].city} Regional Turnaround`,
+      scheduleSource: rot.scheduleSource || daySource
     }));
 
     consecutiveWorkDays += 1;
@@ -554,12 +613,23 @@ export function generateCrewRoster({
     ? Math.round((bidHits / workingPairings) * 100)
     : 100;
 
+  let primarySource = 'VERIFIED_NW26';
+  if (hasAirlabs) primarySource = 'AIRLABS_LIVE';
+  else if (liveDays > 0) primarySource = 'HKIA_LIVE';
+  else if (rollingDays > 0) primarySource = 'HKIA_ROLLING_DOW';
+
   return {
     rosterId: `ROSTER-${startDateStr}-${lengthDays}D-S${seed}`,
     startDateStr,
     lengthDays,
     bids: normalizedBids,
     pairings,
+    scheduleSummary: {
+      liveDays,
+      rollingDays,
+      staticDays,
+      primarySource
+    },
     summary: {
       totalBlockMin,
       totalBlockHours: Number((totalBlockMin / 60).toFixed(1)),

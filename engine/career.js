@@ -48,6 +48,8 @@ export function createDefaultCareerState(defaultDateStr = '2026-12-06') {
       simbriefPilotId: '',
       customSimbriefAirframeId: '',
       acarsBridgeUrl: '',
+      airlabsApiKey: '',
+      liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
       useLegacyKti: false,
       homeBase: 'HKG'

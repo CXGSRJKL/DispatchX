@@ -1,6 +1,7 @@
 import { FLEET_REGISTRY, getAircraftByReg, getVariantSpec } from '../data/fleets.js';
 import { AIRPORTS, REGION_LABELS, getOutstations } from '../data/airports.js';
 import { A321NEO_ROTATIONS } from '../data/routes-a321neo.js';
+import { fetchUpcomingSchedules } from '../engine/live-schedule.js';
 import { estimateSectorDemand } from '../engine/demand-model.js';
 import { buildDispatchRelease } from '../engine/loadsheet.js';
 import { buildSimBriefUrl, formatMcduBriefing } from '../engine/simbrief.js';
@@ -17,17 +18,10 @@ import {
 } from '../engine/career.js';
 
 let state = loadCareerState('2026-12-06');
-let roster = generateCrewRoster({
-  startDateStr: state.simDateStr,
-  lengthDays: state.rosterLengthDays || 7,
-  bids: state.bids,
-  fleetState: state.fleetState,
-  seed: state.rosterSeed || 1
-});
 
 let ui = {
   activeTab: 'roster',
-  selectedPairingId: roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id || null,
+  selectedPairingId: null,
   activeLeg: null,
   activeRotation: null,
   extraFuelKg: 0,
@@ -42,8 +36,29 @@ let ui = {
     duration: 'ALL'
   },
   theme: 'light',
-  pulledSimBrief: null
+  pulledSimBrief: null,
+  liveSchedule: {
+    status: 'idle',
+    provider: 'VERIFIED_NW26',
+    fetchedAtIso: null,
+    byDate: {},
+    warnings: [],
+    totalRotations: 0,
+    liveDateCount: 0,
+    rollingDateCount: 0,
+    staticDateCount: 0
+  }
 };
+
+let roster = generateCrewRoster({
+  startDateStr: state.simDateStr,
+  lengthDays: state.rosterLengthDays || 7,
+  bids: state.bids,
+  fleetState: state.fleetState,
+  seed: state.rosterSeed || 1,
+  liveScheduleByDate: ui.liveSchedule.byDate
+});
+ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id || null;
 
 let acars = {
   bridgeOnline: false,
@@ -52,6 +67,46 @@ let acars = {
   tracker: { phase: 'IDLE', armedFlight: null, oooi: {}, fuel: {}, telemetry: null },
   lastHandledPirepKey: null
 };
+
+function rebuildRoster() {
+  roster = generateCrewRoster({
+    startDateStr: state.simDateStr,
+    lengthDays: state.rosterLengthDays || 7,
+    bids: state.bids,
+    fleetState: state.fleetState,
+    seed: state.rosterSeed || 1,
+    liveScheduleByDate: ui.liveSchedule?.byDate || null
+  });
+}
+
+function getActiveCatalogForDate(dateStr) {
+  const liveDay = ui.liveSchedule?.byDate?.[dateStr];
+  if (Array.isArray(liveDay) && liveDay.length > 0) {
+    const active = liveDay.filter((r) => r && !r.isCancelled && AIRPORTS[r.dest]);
+    if (active.length > 0) return active;
+  }
+  return A321NEO_ROTATIONS;
+}
+
+function findRotationById(rotId, dateStr = null) {
+  if (dateStr && Array.isArray(ui.liveSchedule?.byDate?.[dateStr])) {
+    const matchDay = ui.liveSchedule.byDate[dateStr].find((r) => r.id === rotId);
+    if (matchDay) return matchDay;
+  }
+  for (const list of Object.values(ui.liveSchedule?.byDate || {})) {
+    if (!Array.isArray(list)) continue;
+    const matchAny = list.find((r) => r.id === rotId);
+    if (matchAny) return matchAny;
+  }
+  return A321NEO_ROTATIONS.find((r) => r.id === rotId) || null;
+}
+
+function formatScheduleSourceBadge(source) {
+  if (source === 'AIRLABS_LIVE') return { label: 'LIVE AIRLABS', cls: 'badge-success' };
+  if (source === 'HKIA_LIVE') return { label: 'LIVE HKIA', cls: 'badge-jade' };
+  if (source === 'HKIA_ROLLING_DOW') return { label: 'HKIA DOW', cls: 'badge-gold' };
+  return { label: 'VERIFIED CX', cls: 'badge-neutral' };
+}
 
 function getBridgeBaseUrl() {
   const custom = (state.pilot.acarsBridgeUrl || '').trim().replace(/\/+$/, '');
@@ -94,7 +149,7 @@ function findFirstPendingLeg() {
 function setActiveLeg(leg) {
   if (!leg) return;
   ui.activeLeg = { ...leg };
-  ui.activeRotation = A321NEO_ROTATIONS.find((r) => r.id === leg.rotationId) || A321NEO_ROTATIONS[0];
+  ui.activeRotation = findRotationById(leg.rotationId, leg.dateStr) || A321NEO_ROTATIONS[0];
   ui.dispatchDateOverride = leg.dateStr;
   ui.overrideTailReg = leg.aircraftReg;
   ui.extraFuelKg = 0;
@@ -129,6 +184,112 @@ function getDemandBadgeClass(tier) {
   return 'badge-jade';
 }
 
+function updateScheduleHeaderPill() {
+  const pill = document.getElementById('hdr-schedule-pill');
+  if (!pill) return;
+  const ls = ui.liveSchedule;
+  if (ls.status === 'syncing') {
+    pill.className = 'badge badge-gold mono';
+    pill.textContent = 'Schedule: Syncing Live...';
+    pill.title = 'Fetching real-world upcoming Cathay Pacific schedules';
+    return;
+  }
+  if (ls.provider === 'AIRLABS_LIVE') {
+    pill.className = 'badge badge-success mono';
+    pill.textContent = `Schedule: Live AirLabs (${ls.totalRotations} flts)`;
+    pill.title = `Synced via AirLabs at ${ls.fetchedAtIso || ''}`;
+    return;
+  }
+  if (ls.provider === 'HKIA_LIVE') {
+    pill.className = 'badge badge-jade mono';
+    pill.textContent = `Schedule: Live HKIA (${ls.totalRotations} flts)`;
+    pill.title = `Synced via Hong Kong International Airport Open Data at ${ls.fetchedAtIso || ''}`;
+    return;
+  }
+  if (ls.provider === 'HKIA_ROLLING_DOW') {
+    pill.className = 'badge badge-gold mono';
+    pill.textContent = `Schedule: HKIA DOW (${ls.totalRotations} flts)`;
+    pill.title = `Projected from recent 7-day real HKIA Day-of-Week schedules`;
+    return;
+  }
+  pill.className = 'badge badge-slate mono';
+  pill.textContent = 'Schedule: Verified CX NW26';
+  pill.title = 'Verified static Cathay Pacific A321neo NW26 schedule (offline fallback)';
+}
+
+async function syncLiveSchedules({ forceRefresh = false, silent = false } = {}) {
+  ui.liveSchedule.status = 'syncing';
+  updateScheduleHeaderPill();
+
+  const days = state.rosterLengthDays || 7;
+  const scope = state.pilot.liveScheduleScope === 'all_cx' ? 'all_cx' : 'a21n';
+  const airlabsApiKey = (state.pilot.airlabsApiKey || '').trim();
+  let result = null;
+
+  try {
+    const qs = new URLSearchParams({
+      startDate: state.simDateStr,
+      days: String(days),
+      scope
+    });
+    if (forceRefresh) qs.set('refresh', '1');
+    const headers = {};
+    if (airlabsApiKey) headers['X-AirLabs-Key'] = airlabsApiKey;
+
+    const resp = await fetch(`${getBridgeBaseUrl()}/api/schedules/live?${qs.toString()}`, { headers });
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json && json.byDate) result = json;
+    }
+  } catch {
+    // Bridge offline or standalone HTML — try direct browser fallback below
+  }
+
+  if (!result) {
+    result = await fetchUpcomingSchedules({
+      startDateStr: state.simDateStr,
+      days,
+      scope,
+      airlabsApiKey
+    });
+  }
+
+  ui.liveSchedule = {
+    status: 'ready',
+    provider: result.provider || 'VERIFIED_NW26',
+    fetchedAtIso: result.fetchedAtIso || new Date().toISOString(),
+    byDate: result.byDate || {},
+    warnings: result.warnings || [],
+    totalRotations: result.totalRotations || 0,
+    liveDateCount: result.liveDateCount || 0,
+    rollingDateCount: result.rollingDateCount || 0,
+    staticDateCount: result.staticDateCount || 0
+  };
+
+  const prevSelectedId = ui.selectedPairingId;
+  rebuildRoster();
+  if (!roster.pairings.some((p) => p.id === prevSelectedId)) {
+    ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id || null;
+  }
+  const activeLegMatch = ui.activeLeg
+    ? roster.pairings.flatMap((p) => p.legs).find((l) => l.legId === ui.activeLeg.legId)
+    : null;
+  if (activeLegMatch) {
+    setActiveLeg(activeLegMatch);
+  } else if (!ui.activeLeg) {
+    setActiveLeg(findFirstPendingLeg());
+  }
+
+  updateScheduleHeaderPill();
+  renderCurrentTab();
+
+  if (!silent) {
+    const srcLabel = formatScheduleSourceBadge(ui.liveSchedule.provider).label;
+    showToast(`Schedule synced (${srcLabel}): ${ui.liveSchedule.totalRotations} rotations across ${days}d.`);
+  }
+  return ui.liveSchedule;
+}
+
 function updateAcarsHeaderPill() {
   const pill = document.getElementById('hdr-acars-pill');
   if (!pill) return;
@@ -158,6 +319,7 @@ function updateHeader() {
   document.getElementById('hdr-hours-chip').textContent = `${state.careerStats.totalHours.toFixed(1)} HRS`;
   document.getElementById('global-sim-date').value = state.simDateStr;
   updateAcarsHeaderPill();
+  updateScheduleHeaderPill();
 
   const fleetSel = document.getElementById('global-fleet-select');
   const hrs = state.careerStats.totalHours;
@@ -248,7 +410,8 @@ function renderRosterTab() {
     const legsHtml = selectedPairing.legs.length === 0
       ? `<div class="muted" style="padding:12px 0;">Scheduled Rest Day Off at Hong Kong Base (VHHH). No flight duties assigned.</div>`
       : selectedPairing.legs.map((leg) => {
-          const rot = A321NEO_ROTATIONS.find((r) => r.id === leg.rotationId) || A321NEO_ROTATIONS[0];
+          const rot = findRotationById(leg.rotationId, leg.dateStr) || A321NEO_ROTATIONS[0];
+          const srcBadge = formatScheduleSourceBadge(leg.scheduleSource);
           const demand = estimateSectorDemand({
             rotation: rot,
             direction: leg.direction,
@@ -264,6 +427,9 @@ function renderRosterTab() {
                   <span class="mono" style="font-size:15px;font-weight:700;">${leg.flightNumber}</span>
                   <span style="font-weight:700;">${leg.orig} → ${leg.dest}</span>
                   <span class="badge badge-neutral mono">${leg.aircraftReg} (${leg.aircraftVariant})</span>
+                  <span class="badge ${srcBadge.cls} mono">${srcBadge.label}</span>
+                  ${leg.liveGate ? `<span class="badge badge-neutral mono">Gate ${leg.liveGate}</span>` : ''}
+                  ${leg.liveStatus && leg.liveStatus !== 'Scheduled' ? `<span class="badge badge-gold mono">${leg.liveStatus}</span>` : ''}
                   <span class="badge ${getDemandBadgeClass(demand.demandTier)}">${demand.loadFactorPct}% LF · ${demand.demandTier}</span>
                   ${isLogged ? '<span class="badge badge-success">LOGGED</span>' : ''}
                 </div>
@@ -278,6 +444,7 @@ function renderRosterTab() {
           `;
         }).join('');
 
+    const pairBadge = formatScheduleSourceBadge(selectedPairing.scheduleSource);
     detailHtml = `
       <div class="card">
         <div class="card-header">
@@ -285,7 +452,10 @@ function renderRosterTab() {
             <h3 class="card-title">Pairing ${selectedPairing.id}</h3>
             <div class="muted">${selectedPairing.bidReason}</div>
           </div>
-          <span class="badge badge-jade mono">${selectedPairing.sectorCount} Sectors · ${fmtMins(selectedPairing.totalBlockMin)} Block</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge ${pairBadge.cls} mono">${pairBadge.label}</span>
+            <span class="badge badge-jade mono">${selectedPairing.sectorCount} Sectors · ${fmtMins(selectedPairing.totalBlockMin)} Block</span>
+          </div>
         </div>
         <div style="display:grid;gap:8px;margin-bottom:12px;">${dayCards}</div>
         ${hotelHtml}
@@ -293,6 +463,8 @@ function renderRosterTab() {
       </div>
     `;
   }
+
+  const rosterFeedBadge = formatScheduleSourceBadge(roster.scheduleSummary?.primarySource || ui.liveSchedule.provider);
 
   root.innerHTML = `
     <div class="roster-split">
@@ -367,6 +539,15 @@ function renderRosterTab() {
       </aside>
 
       <div>
+        <div class="status-chip" style="width:100%;justify-content:space-between;padding:8px 12px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span>Schedule Source:</span>
+            <span class="badge ${rosterFeedBadge.cls} mono">${rosterFeedBadge.label}</span>
+            <span class="muted mono">${state.simDateStr} · ${state.rosterLengthDays}d window</span>
+          </div>
+          <button id="sync-live-schedule-btn" type="button" class="btn btn-sm">${ui.liveSchedule.status === 'syncing' ? 'Syncing...' : 'Sync Real Schedule'}</button>
+        </div>
+
         <div class="grid-4" style="margin-bottom:14px;">
           <div class="kpi-card">
             <div class="kpi-label">Rostered Block</div>
@@ -395,6 +576,10 @@ function renderRosterTab() {
   document.getElementById('toggle-bid-mobile')?.addEventListener('click', () => {
     ui.bidPanelExpandedMobile = !ui.bidPanelExpandedMobile;
     renderRosterTab();
+  });
+
+  document.getElementById('sync-live-schedule-btn')?.addEventListener('click', () => {
+    syncLiveSchedules({ forceRefresh: true, silent: false });
   });
 
   root.querySelectorAll('[data-bid-region]').forEach((btn) => {
@@ -433,6 +618,7 @@ function renderRosterTab() {
   document.getElementById('bid-length')?.addEventListener('change', (e) => {
     state.rosterLengthDays = Number(e.target.value);
     persistState();
+    syncLiveSchedules({ silent: true });
   });
   document.getElementById('bid-duty-style')?.addEventListener('change', (e) => {
     state.bids.dutyStyle = e.target.value;
@@ -450,13 +636,7 @@ function renderRosterTab() {
   document.getElementById('award-roster-btn')?.addEventListener('click', () => {
     state.rosterSeed = (state.rosterSeed || 1) + 1;
     persistState();
-    roster = generateCrewRoster({
-      startDateStr: state.simDateStr,
-      lengthDays: state.rosterLengthDays,
-      bids: state.bids,
-      fleetState: state.fleetState,
-      seed: state.rosterSeed
-    });
+    rebuildRoster();
     ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
     setActiveLeg(findFirstPendingLeg());
     showToast(`New ${state.rosterLengthDays}-day A321neo roster awarded (${roster.summary.totalSectors} sectors).`);
@@ -707,6 +887,11 @@ function renderDispatchTab() {
     </div>
   ` : '';
 
+  const srcBadge = formatScheduleSourceBadge(release.scheduleSource);
+  const liveStatusChip = release.liveStatus && release.liveStatus !== 'Scheduled'
+    ? `<span class="badge badge-gold mono">${release.liveStatus}</span>`
+    : '';
+
   root.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
@@ -714,6 +899,8 @@ function renderDispatchTab() {
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
             <span class="badge badge-jade mono">${release.releaseId}</span>
             <span class="badge badge-neutral mono">${release.callsign}</span>
+            <span class="badge ${srcBadge.cls} mono">${srcBadge.label}</span>
+            ${liveStatusChip}
             <span class="badge ${getDemandBadgeClass(demand.demandTier)}">${demand.demandTier} DEMAND</span>
             ${isCompleted ? '<span class="badge badge-success">SECTOR LOGGED</span>' : ''}
           </div>
@@ -932,8 +1119,10 @@ function renderDispatchTab() {
 function getFilteredRotations() {
   const f = ui.networkFilters;
   const query = f.search.trim().toLowerCase();
-  return A321NEO_ROTATIONS.filter((rot) => {
+  const catalog = getActiveCatalogForDate(state.simDateStr);
+  return catalog.filter((rot) => {
     const ap = AIRPORTS[rot.dest];
+    if (!ap) return false;
     if (f.region !== 'ALL' && ap.region !== f.region) return false;
     if (f.market !== 'ALL' && rot.marketType !== f.market) return false;
     if (f.duration === 'short' && rot.outBlockMin > 120) return false;
@@ -957,6 +1146,9 @@ function renderNetworkTableRows() {
   tbody.innerHTML = filtered.map((rot) => {
     const ap = AIRPORTS[rot.dest];
     const variant = rot.prefer32P ? '32P' : '32Q';
+    const srcBadge = formatScheduleSourceBadge(rot.scheduleSource);
+    const gateNote = rot.outGate ? ` · Gate ${rot.outGate}` : '';
+    const liveNote = rot.liveStatus && rot.liveStatus !== 'Scheduled' ? ` · ${rot.liveStatus}` : '';
     const demand = estimateSectorDemand({
       rotation: rot,
       direction: 'outbound',
@@ -970,7 +1162,11 @@ function renderNetworkTableRows() {
           <strong>${ap.city} (${rot.dest})</strong>
           <div class="muted mono">${ap.icao} · ${REGION_LABELS[ap.region]}</div>
         </td>
-        <td class="mono">CX${rot.outFlt} / CX${rot.inFlt}<div class="muted">${rot.depHkgLocal}L · ${rot.patternType.toUpperCase()}</div></td>
+        <td class="mono">
+          CX${rot.outFlt} / CX${rot.inFlt}
+          <span class="badge ${srcBadge.cls}" style="margin-left:4px;">${srcBadge.label}</span>
+          <div class="muted">${rot.depHkgLocal}L · ${rot.patternType.toUpperCase()}${gateNote}${liveNote}</div>
+        </td>
         <td class="mono">${fmtMins(rot.outBlockMin)}<div class="muted">${rot.prefer32P ? '32P (195)' : '32Q (202)'}</div></td>
         <td class="mono">${fmtHkd(demand.estEconomyFareHKD)}<div class="muted">${demand.fareIndex}× baseline</div></td>
         <td><span class="badge ${getDemandBadgeClass(demand.demandTier)} mono">${demand.loadFactorPct}% · ${demand.demandTier}</span></td>
@@ -984,7 +1180,7 @@ function renderNetworkTableRows() {
 
   tbody.querySelectorAll('[data-preview-rot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const rot = A321NEO_ROTATIONS.find((r) => r.id === btn.dataset.previewRot);
+      const rot = findRotationById(btn.dataset.previewRot, state.simDateStr);
       if (!rot) return;
       const adhoc = createAdHocPairing({ rotation: rot, dateStr: state.simDateStr, isLayover: false, fleetState: state.fleetState });
       setActiveLeg(adhoc.legs[0]);
@@ -994,7 +1190,7 @@ function renderNetworkTableRows() {
 
   tbody.querySelectorAll('[data-pickup-rot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const rot = A321NEO_ROTATIONS.find((r) => r.id === btn.dataset.pickupRot);
+      const rot = findRotationById(btn.dataset.pickupRot, state.simDateStr);
       if (!rot) return;
       const isLayover = rot.patternType === 'layover';
       const adhoc = createAdHocPairing({
@@ -1019,15 +1215,22 @@ function renderNetworkTableRows() {
 function renderNetworkTab() {
   const root = document.getElementById('view-network');
   const f = ui.networkFilters;
+  const catalog = getActiveCatalogForDate(state.simDateStr);
+  const outstationCount = getOutstations().length;
+  const srcBadge = formatScheduleSourceBadge(catalog[0]?.scheduleSource || ui.liveSchedule.provider);
 
   root.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header">
         <div>
           <h2 class="card-title">A321neo Route Network &amp; Open Time Board</h2>
-          <div class="muted">All 34 outstations &amp; ${A321NEO_ROTATIONS.length} rotations · Live pricing &amp; load simulation for ${state.simDateStr}</div>
+          <div class="muted">${outstationCount} A321neo outstations · ${catalog.length} verified rotations · Live pricing &amp; load simulation for ${state.simDateStr}</div>
         </div>
-        <span id="network-count-badge" class="badge badge-jade mono">${A321NEO_ROTATIONS.length} Rotations Shown</span>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <span class="badge ${srcBadge.cls} mono">${srcBadge.label}</span>
+          <span id="network-count-badge" class="badge badge-jade mono">${catalog.length} Rotations Shown</span>
+          <button id="net-sync-schedule-btn" type="button" class="btn btn-sm">${ui.liveSchedule.status === 'syncing' ? 'Syncing...' : 'Sync Live Upcoming'}</button>
+        </div>
       </div>
 
       <div class="grid-4" style="gap:10px;">
@@ -1087,6 +1290,10 @@ function renderNetworkTab() {
   `;
 
   renderNetworkTableRows();
+
+  document.getElementById('net-sync-schedule-btn')?.addEventListener('click', () => {
+    syncLiveSchedules({ forceRefresh: true, silent: false });
+  });
 
   document.getElementById('net-search')?.addEventListener('input', (e) => {
     ui.networkFilters.search = e.target.value;
@@ -1252,6 +1459,8 @@ function renderFleetTab() {
     </div>
   `).join('');
 
+  const feedBadge = formatScheduleSourceBadge(ui.liveSchedule.provider);
+
   root.innerHTML = `
     <div class="grid-2" style="margin-bottom:16px;">
       <div class="card">
@@ -1311,14 +1520,48 @@ function renderFleetTab() {
         </form>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">Extensible Widebody Fleet Roadmap</h3>
-            <div class="muted">Modular fleet registry ready for future route packs</div>
+      <div style="display:grid;gap:16px;">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Real-World Schedule Feed</h3>
+              <div class="muted">Zero-config HKIA Open Data via <code class="mono">npm start</code> + optional AirLabs API key</div>
+            </div>
+            <span class="badge ${feedBadge.cls} mono">${feedBadge.label}</span>
           </div>
+
+          <div class="grid-2" style="gap:10px;margin-bottom:10px;">
+            <div>
+              <label for="set-schedule-scope" class="field-label">Schedule Scope</label>
+              <select id="set-schedule-scope" class="select">
+                <option value="a21n" ${(state.pilot.liveScheduleScope || 'a21n') === 'a21n' ? 'selected' : ''}>A321neo Fleet Only (32Q / 32P)</option>
+                <option value="all_cx" ${state.pilot.liveScheduleScope === 'all_cx' ? 'selected' : ''}>All Live CX Regional (HKIA)</option>
+              </select>
+            </div>
+            <div>
+              <label for="set-airlabs-key" class="field-label">AirLabs API Key (Optional)</label>
+              <input id="set-airlabs-key" type="password" value="${state.pilot.airlabsApiKey || ''}" placeholder="Free tier adds live A21N aircraft filter" class="input mono" autocomplete="off" />
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+            <span class="muted mono">
+              Live days: ${ui.liveSchedule.liveDateCount} · DOW proj: ${ui.liveSchedule.rollingDateCount} · Static NW26: ${ui.liveSchedule.staticDateCount}
+            </span>
+            <button id="btn-test-live-schedule" type="button" class="btn btn-primary btn-sm">Test &amp; Sync Live Schedule</button>
+          </div>
+          ${ui.liveSchedule.warnings?.length ? `<div class="muted" style="margin-top:6px;">${ui.liveSchedule.warnings[0]}</div>` : ''}
         </div>
-        <div style="display:grid;gap:10px;">${stubCards}</div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Extensible Widebody Fleet Roadmap</h3>
+              <div class="muted">Modular fleet registry ready for future route packs</div>
+            </div>
+          </div>
+          <div style="display:grid;gap:10px;">${stubCards}</div>
+        </div>
       </div>
     </div>
 
@@ -1346,18 +1589,33 @@ function renderFleetTab() {
   document.getElementById('settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const prevBridgeUrl = state.pilot.acarsBridgeUrl || '';
+    const prevScope = state.pilot.liveScheduleScope || 'a21n';
+    const prevKey = state.pilot.airlabsApiKey || '';
     state.pilot.name = document.getElementById('set-pilot-name').value.trim().toUpperCase() || 'A. WONG';
     state.pilot.staffId = document.getElementById('set-staff-id').value.trim().toUpperCase() || 'CX84210';
     state.pilot.simbriefUsername = document.getElementById('set-sb-username').value.trim();
     state.pilot.simbriefPilotId = document.getElementById('set-sb-pid').value.trim();
     state.pilot.customSimbriefAirframeId = document.getElementById('set-sb-airframe').value.trim();
     state.pilot.acarsBridgeUrl = document.getElementById('set-acars-url').value.trim();
+    state.pilot.liveScheduleScope = document.getElementById('set-schedule-scope')?.value === 'all_cx' ? 'all_cx' : 'a21n';
+    state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
     state.pilot.useLegacyKti = document.getElementById('set-legacy-kti').checked;
     persistState();
     updateHeader();
     if (state.pilot.acarsBridgeUrl !== prevBridgeUrl) startAcarsStream(true);
-    showToast('Pilot, SimBrief & ACARS settings saved.');
+    if (state.pilot.liveScheduleScope !== prevScope || state.pilot.airlabsApiKey !== prevKey) {
+      syncLiveSchedules({ forceRefresh: true, silent: false });
+    } else {
+      showToast('Pilot, SimBrief & ACARS settings saved.');
+    }
+  });
+
+  document.getElementById('btn-test-live-schedule')?.addEventListener('click', () => {
+    state.pilot.liveScheduleScope = document.getElementById('set-schedule-scope')?.value === 'all_cx' ? 'all_cx' : 'a21n';
+    state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
+    persistState();
+    syncLiveSchedules({ forceRefresh: true, silent: false });
   });
 
   document.getElementById('btn-export-json')?.addEventListener('click', () => {
@@ -1378,13 +1636,7 @@ function renderFleetTab() {
       const text = await file.text();
       state = importCareerJson(text);
       persistState();
-      roster = generateCrewRoster({
-        startDateStr: state.simDateStr,
-        lengthDays: state.rosterLengthDays,
-        bids: state.bids,
-        fleetState: state.fleetState,
-        seed: state.rosterSeed
-      });
+      rebuildRoster();
       setActiveLeg(findFirstPendingLeg());
       showToast('Career backup restored successfully.');
       renderCurrentTab();
@@ -1397,13 +1649,7 @@ function renderFleetTab() {
     if (!window.confirm('Reset all logged hours, PIREPs, and visited destination stamps?')) return;
     state = createDefaultCareerState(state.simDateStr);
     persistState();
-    roster = generateCrewRoster({
-      startDateStr: state.simDateStr,
-      lengthDays: state.rosterLengthDays,
-      bids: state.bids,
-      fleetState: state.fleetState,
-      seed: state.rosterSeed
-    });
+    rebuildRoster();
     setActiveLeg(findFirstPendingLeg());
     showToast('Career profile reset.');
     renderCurrentTab();
@@ -1518,13 +1764,7 @@ async function syncCareerFromServer() {
     if (data.exists && data.state && data.state.logbook?.length >= state.logbook.length) {
       state = importCareerJson(JSON.stringify(data.state));
       saveCareerState(state);
-      roster = generateCrewRoster({
-        startDateStr: state.simDateStr,
-        lengthDays: state.rosterLengthDays,
-        bids: state.bids,
-        fleetState: state.fleetState,
-        seed: state.rosterSeed
-      });
+      rebuildRoster();
       setActiveLeg(findFirstPendingLeg());
       renderCurrentTab();
     } else if (state.logbook.length > 0 || !data.exists) {
@@ -1553,7 +1793,10 @@ function startAcarsStream(forceReconnect = false) {
         const data = JSON.parse(ev.data);
         const wasOffline = !acars.bridgeOnline;
         handleAcarsPayload(data);
-        if (wasOffline) syncCareerFromServer();
+        if (wasOffline) {
+          syncCareerFromServer();
+          syncLiveSchedules({ silent: true });
+        }
       } catch {}
     });
 
@@ -1593,17 +1836,12 @@ document.getElementById('global-sim-date')?.addEventListener('change', (e) => {
   if (!e.target.value) return;
   state.simDateStr = e.target.value;
   persistState();
-  roster = generateCrewRoster({
-    startDateStr: state.simDateStr,
-    lengthDays: state.rosterLengthDays,
-    bids: state.bids,
-    fleetState: state.fleetState,
-    seed: state.rosterSeed
-  });
+  rebuildRoster();
   ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
   setActiveLeg(findFirstPendingLeg());
-  showToast(`Simulation date set to ${state.simDateStr} — seasonal demand updated.`);
+  showToast(`Simulation date set to ${state.simDateStr} — updating schedules & demand.`);
   renderCurrentTab();
+  syncLiveSchedules({ silent: true });
 });
 
 document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
@@ -1614,3 +1852,4 @@ document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
 
 renderCurrentTab();
 startAcarsStream();
+syncLiveSchedules({ silent: true });

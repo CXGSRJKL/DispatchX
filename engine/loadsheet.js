@@ -214,7 +214,7 @@ export function buildDispatchRelease({
   const steh = Math.floor(leg.blockMin / 60);
   const stem = String(leg.blockMin % 60).padStart(2, '0');
 
-  // Gate assignment deterministic per leg
+  // Gate assignment deterministic per leg (prefer live HKIA gate on HKG outbound when present)
   const gateIdx = (Number(leg.fltNumDigits) + origAirport.iata.charCodeAt(0)) % origAirport.gates.length;
   const destGateIdx = (Number(leg.fltNumDigits) + destAirport.iata.charCodeAt(1)) % destAirport.gates.length;
 
@@ -234,8 +234,10 @@ export function buildDispatchRelease({
     altnIcao,
     origName: origAirport.city,
     destName: destAirport.city,
-    origGate: origAirport.gates[gateIdx],
-    destGate: destAirport.gates[destGateIdx],
+    origGate: leg.liveGate || leg.depGate || origAirport.gates[gateIdx],
+    destGate: origAirport.iata === 'HKG' ? destAirport.gates[destGateIdx] : (leg.liveStand || destAirport.gates[destGateIdx]),
+    liveStatus: leg.liveStatus || null,
+    scheduleSource: leg.scheduleSource || 'VERIFIED_NW26',
     dateStr: leg.dateStr,
     stdLocal: leg.stdLocal,
     staLocal: leg.staLocal,

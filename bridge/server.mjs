@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
+import { fetchUpcomingSchedules, getTodayHkgDateStr } from '../engine/live-schedule.js';
 import { SimConnectClient } from './simconnect-client.mjs';
 import { createDemoFlightRunner } from './demo-flight.mjs';
 
@@ -34,7 +35,7 @@ const MIME_TYPES = {
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key');
 }
 
 function sendJson(res, statusCode, data) {
@@ -84,15 +85,19 @@ function normalizeSimBriefPayload(data) {
   };
 }
 
+const SCHEDULE_CACHE_TTL_MS = 15 * 60 * 1000;
+
 export function createAcarsServer({
   port = 3210,
   host = '127.0.0.1',
   careerFilePath = path.join(ROOT_DIR, 'career-save.json'),
   enableSimConnect = true,
-  simbriefFetcher = null
+  simbriefFetcher = null,
+  scheduleFetcher = fetch
 } = {}) {
   const tracker = new AcarsFlightTracker();
   const sseClients = new Set();
+  const scheduleCache = new Map();
   let demoRunner = null;
   let demoActive = false;
   let simStatus = {
@@ -327,6 +332,45 @@ export function createAcarsServer({
         sendJson(res, 200, { saved: true });
       } catch (err) {
         sendJson(res, 500, { error: err.message });
+      }
+      return;
+    }
+
+    if (pathname === '/api/schedules/live' && req.method === 'GET') {
+      const rawStart = (reqUrl.searchParams.get('startDate') || '').trim();
+      const startDateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : getTodayHkgDateStr();
+      const rawDays = Number(reqUrl.searchParams.get('days'));
+      const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(14, Math.round(rawDays))) : 7;
+      const scope = reqUrl.searchParams.get('scope') === 'all_cx' ? 'all_cx' : 'a21n';
+      const refreshParam = (reqUrl.searchParams.get('refresh') || '').trim().toLowerCase();
+      const bypassCache = refreshParam === '1' || refreshParam === 'true';
+      const airlabsApiKey = String(req.headers['x-airlabs-key'] || process.env.AIRLABS_API_KEY || '').trim();
+      const keyTag = airlabsApiKey ? `${airlabsApiKey.length}:${airlabsApiKey.slice(-4)}` : 'nokey';
+      const cacheKey = `${startDateStr}|${days}|${scope}|${keyTag}`;
+
+      const cachedEntry = scheduleCache.get(cacheKey);
+      if (!bypassCache && cachedEntry && (Date.now() - cachedEntry.storedAtMs) < SCHEDULE_CACHE_TTL_MS) {
+        sendJson(res, 200, { ...cachedEntry.data, cached: true });
+        return;
+      }
+
+      try {
+        const result = await fetchUpcomingSchedules({
+          startDateStr,
+          days,
+          scope,
+          airlabsApiKey,
+          fetcher: scheduleFetcher
+        });
+        if ((result.liveDateCount + result.rollingDateCount) > 0) {
+          scheduleCache.set(cacheKey, {
+            storedAtMs: Date.now(),
+            data: result
+          });
+        }
+        sendJson(res, 200, { ...result, cached: false });
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: `Live schedule fetch failed: ${err.message}` });
       }
       return;
     }

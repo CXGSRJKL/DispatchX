@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node bridge/server.mjs",
     "demo": "node bridge/server.mjs --demo",
-    "test": "node --test tests/engine.test.mjs tests/acars.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/acars.test.mjs tests/schedule.test.mjs"
   },
   "dependencies": {
     "node-simconnect": "^4.2.1"
