@@ -1,0 +1,303 @@
+{
+  "asOf": "2026-12-06",
+  "category": "IT",
+  "scenarios": [
+    {
+      "id": "IT_DCS_VENDOR_OUTAGE",
+      "category": "IT",
+      "title": "Departure Control / Vendor IT Outage",
+      "description": "Widespread check-in, load-control, or dispatch IT outage (similar to July 2024 CrowdStrike event) forces manual loadsheets and mass delays.",
+      "hooks": [
+        "ROSTER",
+        "PREFLIGHT",
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0003,
+        "basis": "Oxford Economics 2024: CrowdStrike outage caused 10,000+ global cancellations",
+        "source": "https://www.oxfordeconomics.com/resource/crowdstrike-update-grounds-thousands-of-flights/",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0003,
+        "normal": 0.0015,
+        "frequent": 0.0045,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.4,
+        "moderate": 0.4,
+        "severe": 0.2
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            20,
+            45
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            45,
+            120
+          ]
+        },
+        "severe": {
+          "groundStop": true,
+          "departureDelayMin": [
+            120,
+            360
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC IT: DCS / LOAD-CONTROL SYSTEM OUTAGE AFFECTING NETWORK.",
+        "ioc_advice": "OCC IT: MANUAL LOADSHEET PROCEDURES IN EFFECT.",
+        "ioc_resolution": "OCC IT: SYSTEMS RESTORED; BACKLOG CLEARING."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.oxfordeconomics.com/resource/crowdstrike-update-grounds-thousands-of-flights/"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 2,
+      "implementationTierReason": "Verified major modern airline vulnerability."
+    },
+    {
+      "id": "IT_ACARS_DATALINK_OUTAGE",
+      "category": "IT",
+      "title": "ACARS / VHF-SATCOM Datalink Outage",
+      "description": "ACARS datalink interruption prevents automatic OOOI/loadsheet uplinks, requiring voice HF/VHF position reports.",
+      "hooks": [
+        "PREFLIGHT",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.004,
+        "basis": "ESTIMATE: ~0.4% of sectors experience temporary datalink drop",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.004,
+        "normal": 0.02,
+        "frequent": 0.06,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.8,
+        "moderate": 0.2,
+        "severe": 0.0
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            15
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            15,
+            30
+          ],
+          "routeChange": true
+        },
+        "severe": {}
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC COMM: ACARS DATALINK DEGRADED. USE VOICE FOR OOOI/FUEL.",
+        "ioc_advice": "OCC COMM: VHF/HF VOICE RELAY ACTIVE.",
+        "ioc_resolution": "OCC COMM: ACARS DATALINK RESTORED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Directly mirrors DispatchX ACARS/OOOI messaging."
+    },
+    {
+      "id": "IT_EFB_NAVDB_DISCREPANCY",
+      "category": "IT",
+      "title": "EFB / Navigation Database Discrepancy",
+      "description": "Expired AIRAC cycle or EFB tablet sync failure delays dispatch until updated.",
+      "hooks": [
+        "PREFLIGHT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.002,
+        "basis": "ESTIMATE: ~2 per 1,000 departures",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.002,
+        "normal": 0.01,
+        "frequent": 0.03,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.25,
+        "severe": 0.0
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            15
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            15,
+            35
+          ]
+        },
+        "severe": {}
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: EFB / NAVDB SYNC ISSUE REPORTED.",
+        "ioc_advice": "OCC TECH: RE-SYNC EFB ON WI-FI PRIOR TO PUSHBACK.",
+        "ioc_resolution": "OCC TECH: AIRAC CYCLE VERIFIED CURRENT."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 3,
+      "implementationTierReason": "Niche realistic preflight check."
+    }
+  ]
+}

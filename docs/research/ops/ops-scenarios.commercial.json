@@ -1,0 +1,418 @@
+{
+  "asOf": "2026-12-06",
+  "category": "COMMERCIAL",
+  "scenarios": [
+    {
+      "id": "COMM_LOADSHEET_WB_CORR",
+      "category": "COMMERCIAL",
+      "title": "Last-Minute Weight & Balance Correction",
+      "description": "Late passenger no-shows, cargo offload, or trim adjustment requires a revised loadsheet before pushback.",
+      "hooks": [
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.03,
+        "basis": "ESTIMATE: ~3% of departures receive an LMC (Last Minute Change)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.03,
+        "normal": 0.15,
+        "frequent": 0.45,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.8,
+        "moderate": 0.15,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            10
+          ],
+          "paxLoadDeltaPct": -2
+        },
+        "moderate": {
+          "departureDelayMin": [
+            10,
+            20
+          ],
+          "cargoDeltaKg": -500
+        },
+        "severe": {
+          "departureDelayMin": [
+            20,
+            40
+          ],
+          "cargoDeltaKg": -1200
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC LOAD: LMC ISSUED FOR {FLIGHT}. REVISED ZFW/MAC SENT.",
+        "ioc_advice": "OCC LOAD: VERIFY FMS ZFW AND CG TRIM PRIOR TO TAKEOFF.",
+        "ioc_resolution": "OCC LOAD: FINAL LOADSHEET ACCEPTED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Integrates directly with DispatchX loadsheet system."
+    },
+    {
+      "id": "COMM_OVERBOOKING_DENIED",
+      "category": "COMMERCIAL",
+      "title": "Overbooking / Involuntary Denied Boarding",
+      "description": "Flight is oversold; gate agents seek volunteers or apply statutory denied-boarding compensation (EU261/UK261/US DOT).",
+      "hooks": [
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.008,
+        "basis": "ESTIMATE: ~0.8% of high-load departures",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.008,
+        "normal": 0.04,
+        "frequent": 0.12,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            15
+          ],
+          "deniedBoarding": 2,
+          "costUsd": 600
+        },
+        "moderate": {
+          "departureDelayMin": [
+            15,
+            30
+          ],
+          "deniedBoarding": 4,
+          "costUsd": 1800
+        },
+        "severe": {
+          "departureDelayMin": [
+            25,
+            45
+          ],
+          "deniedBoarding": 8,
+          "costUsd": 4000
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC COMM: FLIGHT OVERSOLD BY {PAX} PAX. GATE SEEKING VOLUNTEERS.",
+        "ioc_advice": "OCC COMM: COMPENSATION VOUCHERS ISSUED; BOARDING CLOSING.",
+        "ioc_resolution": "OCC COMM: FINAL PAX COUNT CONFIRMED."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.airportonline.org/article/eu261-uk261-rights-us-travelers"
+      ],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Models airline commercial/compensation trade-offs."
+    },
+    {
+      "id": "COMM_PAX_MISCONNECT_HOLD",
+      "category": "COMMERCIAL",
+      "title": "Connecting-Passenger Hold Decision",
+      "description": "A delayed inbound flight carries connecting passengers; OCC asks whether to hold departure 15-25 min or depart on time.",
+      "hooks": [
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.02,
+        "basis": "ESTIMATE: ~2% of hub bank departures",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.02,
+        "normal": 0.1,
+        "frequent": 0.3,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            20
+          ],
+          "revenueUsd": 1500
+        },
+        "moderate": {
+          "departureDelayMin": [
+            20,
+            35
+          ],
+          "revenueUsd": 3500
+        },
+        "severe": {
+          "departureDelayMin": [
+            35,
+            50
+          ],
+          "costUsd": 2000
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "HOLD_PAX",
+          "label": "Hold for connecting pax",
+          "consequences": "Accept 15-25 min delay to protect hub revenue."
+        },
+        {
+          "id": "DEPART_OTP",
+          "label": "Depart on schedule",
+          "consequences": "Protect slot/OTP; rebook misconnected pax."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [
+          "OTHER_LATE_INBOUND_ROTATION"
+        ],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC HUB: {PAX} CONNECTING PAX DELAYED ON {INBOUND}. REQUEST 20 MIN HOLD.",
+        "ioc_advice": "OCC HUB: HOLD APPROVED / DENIED PER SLOT MARGIN.",
+        "ioc_resolution": "OCC HUB: CONNECTING PAX BOARDED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Classic hub OCC trade-off (OTP vs. passenger revenue)."
+    },
+    {
+      "id": "COMM_TANKERING_OPPORTUNITY",
+      "category": "COMMERCIAL",
+      "title": "Economic Fuel Tankering Opportunity",
+      "description": "Fuel price differential at destination exceeds burn penalty; OCC recommends uplifting extra return-leg fuel.",
+      "hooks": [
+        "PREFLIGHT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.15,
+        "basis": "ESTIMATE: Common on short/medium-haul outside ReFuelEU mandates when price gap >5%",
+        "source": "https://www.eurocontrol.int/sites/default/files/2019-06/think-paper-fuel-tankering-2019_0.pdf",
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.15,
+        "normal": 0.75,
+        "frequent": 2.25,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 1.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "requiredExtraFuelKg": 1200,
+          "costUsd": -150
+        },
+        "moderate": {},
+        "severe": {}
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC FUEL: DEST FUEL PRICE ELEVATED. TANKERING RECOMMENDED.",
+        "ioc_advice": "OCC FUEL: UPLIFT EXTRA {FUEL} KG PER RELEASE TO SAVE ${SAVING}.",
+        "ioc_resolution": "OCC FUEL: TANKERING FUEL LOADED."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.eurocontrol.int/sites/default/files/2019-06/think-paper-fuel-tankering-2019_0.pdf"
+      ],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Core feature requested in DispatchX."
+    }
+  ]
+}

@@ -1,0 +1,541 @@
+{
+  "asOf": "2026-12-06",
+  "category": "ATC",
+  "scenarios": [
+    {
+      "id": "ATC_ATFM_SLOT_DELAY",
+      "category": "ATC",
+      "title": "ATFM Slot / Ground Delay Program",
+      "description": "Air Traffic Flow Management assigns a Calculated Takeoff Time (CTOT) slot due to en-route or destination sector congestion.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.045,
+        "basis": "EUROCONTROL CODA 2025: 1.7 min/flight avg en-route ATFM; ~4.5% of flights hit >15 min slot",
+        "source": "https://www.eurocontrol.int/publication/all-causes-delays-air-transport-europe-annual-2024",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.045,
+        "normal": 0.225,
+        "frequent": 0.675,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "slotDelayMin": [
+            15,
+            30
+          ]
+        },
+        "moderate": {
+          "slotDelayMin": [
+            30,
+            60
+          ]
+        },
+        "severe": {
+          "slotDelayMin": [
+            60,
+            150
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC ATC: CTOT SLOT ASSIGNED FOR {FLIGHT}: +{DELAY} MIN.",
+        "ioc_advice": "OCC ATC: HOLD AT GATE TO CONSERVE FUEL UNTIL T-15 MIN TO SLOT.",
+        "ioc_resolution": "OCC ATC: SLOT IMPROVED / RELEASED; CLEARED FOR PUSH."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.eurocontrol.int/publication/all-causes-delays-air-transport-europe-annual-2024"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "Backbone of daily airline dispatch operations."
+    },
+    {
+      "id": "ATC_MILITARY_FLOW_CN",
+      "category": "ATC",
+      "title": "Military Airspace / Flow-Control Restriction",
+      "description": "Temporary military airspace activation (common in Mainland China) restricts flight levels, forces reroutes, or imposes severe ground stops.",
+      "hooks": [
+        "PREFLIGHT",
+        "CLIMB",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "CN_SOUTH",
+          "CN_EAST",
+          "CN_CENTRAL",
+          "CN_NORTH",
+          "CN_SW"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.03,
+        "basis": "ESTIMATE: ~3% of Greater China sectors experience military flow control",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.03,
+        "normal": 0.15,
+        "frequent": 0.45,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.5,
+        "moderate": 0.35,
+        "severe": 0.15
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "slotDelayMin": [
+            20,
+            45
+          ],
+          "flightLevelCap": 290
+        },
+        "moderate": {
+          "slotDelayMin": [
+            45,
+            90
+          ],
+          "routeChange": true,
+          "fuelPenaltyKg": 400
+        },
+        "severe": {
+          "groundStop": true,
+          "slotDelayMin": [
+            90,
+            240
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC ATC: MILITARY AIRSPACE FLOW CONTROL ACTIVE ON {CORRIDOR}.",
+        "ioc_advice": "OCC ATC: RE-ROUTED VIA {ALT_RTE}. EXTRA FUEL LOADED.",
+        "ioc_resolution": "OCC ATC: AIRSPACE RELEASED; NORMAL CRUISE LEVEL AVAILABLE."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Essential realism for Cathay Pacific Mainland China routes."
+    },
+    {
+      "id": "ATC_HOLDING_CONGESTION",
+      "category": "ATC",
+      "title": "Arrival Congestion / Extended Holding",
+      "description": "High arrival traffic or runway configuration change forces 15-45 minutes of en-route or terminal holding.",
+      "hooks": [
+        "DESCENT",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.035,
+        "basis": "ESTIMATE: ~3.5% of arrivals into major hubs hold >= 10 min",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.035,
+        "normal": 0.175,
+        "frequent": 0.525,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.25,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "holdMin": [
+            10,
+            20
+          ],
+          "fuelPenaltyKg": 350
+        },
+        "moderate": {
+          "holdMin": [
+            20,
+            35
+          ],
+          "fuelPenaltyKg": 800
+        },
+        "severe": {
+          "holdMin": [
+            35,
+            60
+          ],
+          "fuelPenaltyKg": 1400,
+          "divertAdvice": {
+            "probability": 0.3,
+            "reasonCode": "MIN_FUEL",
+            "candidateCriteria": "nearestSuitable"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC ATC: {AIRPORT} ARRIVAL RATE REDUCED. EXPECT HOLDING.",
+        "ioc_advice": "OCC ATC: MONITOR DIVERSION FUEL; {ALTN} WEATHER GOOD.",
+        "ioc_resolution": "OCC ATC: CLEARED APPROACH; LANDED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Directly tests reserve fuel planning."
+    },
+    {
+      "id": "ATC_GNSS_INTERFERENCE",
+      "category": "ATC",
+      "title": "GNSS / GPS Jamming & Spoofing",
+      "description": "Regional GNSS interference degrades RNAV/RNP navigation, requiring conventional VOR/DME/IRS procedures or rerouting.",
+      "hooks": [
+        "CLIMB",
+        "CRUISE",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.005,
+        "basis": "EASA-EUROCONTROL 2026: Routine near conflict zones (Black Sea, Middle East, Baltic)",
+        "source": "https://www.easa.europa.eu/en/newsroom-and-events/press-releases/easa-and-eurocontrol-publish-joint-action-plan-ensure-safe-operations-during-gnss-interference",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.005,
+        "normal": 0.025,
+        "frequent": 0.075,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.3,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            5,
+            15
+          ]
+        },
+        "moderate": {
+          "routeChange": true,
+          "fuelPenaltyKg": 300
+        },
+        "severe": {
+          "enrouteDelayMin": [
+            20,
+            45
+          ],
+          "altnChange": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC NAV: GNSS INTERFERENCE REPORTED IN {FIR}.",
+        "ioc_advice": "OCC NAV: VERIFY IRS POSITION; USE CONVENTIONAL ILS/VOR APPROACH.",
+        "ioc_resolution": "OCC NAV: GNSS SIGNAL RESTORED."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.easa.europa.eu/en/newsroom-and-events/press-releases/easa-and-eurocontrol-publish-joint-action-plan-ensure-safe-operations-during-gnss-interference"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 2,
+      "implementationTierReason": "Verified contemporary aviation hazard."
+    },
+    {
+      "id": "ATC_CURFEW_NOISE",
+      "category": "ATC",
+      "title": "Airport Night Curfew / Noise Abatement",
+      "description": "Delayed departure or arrival risks breaching a strict airport night curfew (e.g., NRT 23:00-06:00, FUK 22:00-07:00), forcing diversion or overnight cancel.",
+      "hooks": [
+        "PREFLIGHT",
+        "CRUISE",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "JP",
+          "CN_EAST",
+          "TW"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.004,
+        "basis": "ESTIMATE: ~0.4% of late-evening flights into curfewed airports",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.004,
+        "normal": 0.02,
+        "frequent": 0.06,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.4,
+        "moderate": 0.3,
+        "severe": 0.3
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            20
+          ]
+        },
+        "moderate": {
+          "altnChange": true,
+          "divertAdvice": {
+            "probability": 0.5,
+            "reasonCode": "CURFEW",
+            "candidateCriteria": "open24h"
+          }
+        },
+        "severe": {
+          "groundStop": true,
+          "departureDelayMin": [
+            360,
+            540
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [
+          "OTHER_LATE_INBOUND_ROTATION",
+          "ATC_ATFM_SLOT_DELAY"
+        ],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: {DEST} CURFEW AT {CURFEW_TIME}. TIGHT MARGIN.",
+        "ioc_advice": "OCC OPS: DIVERT TO {ALTN} (24H OPS) IF ETA AFTER CURFEW.",
+        "ioc_resolution": "OCC OPS: LANDED PRIOR TO CURFEW / DIVERTED TO 24H ALTERNATE."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "High-stakes dispatch decision at NRT/FUK/SHA."
+    }
+  ]
+}

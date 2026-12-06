@@ -1,0 +1,317 @@
+{
+  "asOf": "2026-12-06",
+  "category": "SECURITY",
+  "scenarios": [
+    {
+      "id": "SEC_SCREENING_UNATTENDED_BAG",
+      "category": "SECURITY",
+      "title": "Security Screening Queue / Unattended Bag",
+      "description": "Terminal security bottleneck or unattended bag inspection delays passenger boarding.",
+      "hooks": [
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.003,
+        "basis": "US BTS 2025: Security accounts for ~0.13% of delay minutes; screening queues add minor delays",
+        "source": "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.003,
+        "normal": 0.015,
+        "frequent": 0.045,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            25,
+            60
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            60,
+            180
+          ],
+          "groundStop": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC SEC: TERMINAL SCREENING DELAY / CONCOURSE CHECK AT {AIRPORT}.",
+        "ioc_advice": "OCC SEC: HOLDING BOARDING FOR LATE PAX.",
+        "ioc_resolution": "OCC SEC: CONCOURSE CLEARED; BOARDING RESUMED."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 2,
+      "implementationTierReason": "Anchored to US BTS security delay share."
+    },
+    {
+      "id": "SEC_LASER_STRIKE",
+      "category": "SECURITY",
+      "title": "Laser Illumination on Approach / Departure",
+      "description": "Ground-based laser illuminates flight deck during approach or climb, requiring ATC report and crew medical check after landing.",
+      "hooks": [
+        "TAKEOFF",
+        "CLIMB",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0005,
+        "basis": "ESTIMATE: ~5 per 10,000 flights",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0005,
+        "normal": 0.0025,
+        "frequent": 0.0075,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.8,
+        "moderate": 0.15,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            0,
+            5
+          ]
+        },
+        "moderate": {
+          "enrouteDelayMin": [
+            5,
+            15
+          ],
+          "runwayChange": true
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 0.2,
+            "reasonCode": "LASER_INJURY",
+            "candidateCriteria": "nearestSuitable"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC SEC: LASER STRIKE REPORTED ON FINAL RWY {RWY}.",
+        "ioc_advice": "OCC SEC: FILE ASR AND ATC REPORT ON ARRIVAL.",
+        "ioc_resolution": "OCC SEC: CREW UNINJURED; REPORT FILED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 3,
+      "implementationTierReason": "Realistic approach hazard."
+    },
+    {
+      "id": "SEC_BOMB_THREAT",
+      "category": "SECURITY",
+      "title": "Security Threat / Suspicious Item",
+      "description": "Credible threat or suspicious item requires immediate diversion, remote-stand parking, and emergency evacuation/screening.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 2e-05,
+        "basis": "ESTIMATE: Very rare (~1 in 50,000 flights)",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 2e-05,
+        "normal": 0.0004,
+        "frequent": 0.001,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.2,
+        "moderate": 0.3,
+        "severe": 0.5
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            45,
+            90
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            90,
+            240
+          ],
+          "groundStop": true
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 1.0,
+            "reasonCode": "SEC_THREAT",
+            "candidateCriteria": "remoteStand_ARFF"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC SEC: PRIORITY SECURITY ADVISORY FOR {FLIGHT}.",
+        "ioc_advice": "OCC SEC: DIVERT TO {ALTN}; REMOTE STAND ISOLATION ARRANGED.",
+        "ioc_resolution": "OCC SEC: AIRCRAFT CLEARED BY AUTHORITIES."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 3,
+      "implementationTierReason": "High-impact rare security event."
+    }
+  ]
+}
