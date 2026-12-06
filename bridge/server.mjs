@@ -1,6 +1,7 @@
 /**
- * Cathay CrewLink Local ACARS Bridge & Web Server
- * - Serves the Cathay CrewLink web app locally (default http://127.0.0.1:3210)
+ * DispatchX Local ACARS Bridge & Web Server
+ * - Serves the multi-airline DispatchX web app locally (default http://127.0.0.1:3210)
+ * - Manages airline profiles (profiles/*.json) and OpenFlights real-route search / profile generation
  * - Connects to MSFS 2024 via SimConnectClient (or accelerated Demo Flight Runner)
  * - Streams real-time telemetry & OOOI / Auto-PIREP updates via SSE (/api/acars/stream)
  * - Proxies SimBrief OFP JSON v2 fetcher (/api/simbrief)
@@ -13,9 +14,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
-import { fetchUpcomingSchedules, getTodayHkgDateStr } from '../engine/live-schedule.js';
+import { FuelReleaseTracker, FUEL_RELEASE_STATUS } from '../engine/fuel-release.js';
+import { IocFlightMonitor } from '../engine/ioc-monitor.js';
+import { AIRPORT_OPS } from '../data/airport-ops.js';
+import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
+import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
 import { createDemoFlightRunner } from './demo-flight.mjs';
+import { createProfileStore } from './profile-store.mjs';
+import { createOpenFlightsStore } from './openflights-store.mjs';
+import {
+  searchAirlines,
+  searchAirports,
+  searchRoutes,
+  listAirlineHubs,
+  suggestFleetTypes,
+  generateProfileFromOpenFlights
+} from '../engine/openflights.js';
+import { listAircraftTypes } from '../data/aircraft-types.js';
+import { FTL_RULESETS } from '../engine/ftl.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,10 +49,33 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
+// Only the app's own origin, loopback hosts and explicitly allowed origins may call the API from a browser.
+// (A wildcard CORS policy would let any website you visit overwrite your career or profiles.)
+function isAllowedOrigin(origin, hostHeader, extraOrigins) {
+  if (!origin) return true; // non-browser clients and same-origin navigations
+  if (extraOrigins.includes(origin)) return true;
+  try {
+    const url = new URL(origin);
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return true;
+    return Boolean(hostHeader) && url.host === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
 function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (!res.corsOrigin) return;
+  res.setHeader('Access-Control-Allow-Origin', res.corsOrigin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key');
+}
+
+// Files the static server may serve (everything else, e.g. career saves, caches and .git, is private).
+const STATIC_FILES = new Set(['/index.html', '/styles.css']);
+const STATIC_DIRS = ['/ui/', '/engine/', '/data/', '/profiles/'];
+function isStaticPathAllowed(pathname) {
+  return STATIC_FILES.has(pathname) || STATIC_DIRS.some((d) => pathname.startsWith(d));
 }
 
 function sendJson(res, statusCode, data) {
@@ -44,9 +84,20 @@ function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
 async function readJsonBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      const err = new Error('Request body too large.');
+      err.statusCode = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
   return JSON.parse(raw);
@@ -91,13 +142,76 @@ export function createAcarsServer({
   port = 3210,
   host = '127.0.0.1',
   careerFilePath = path.join(ROOT_DIR, 'career-save.json'),
+  profilesDir = path.join(ROOT_DIR, 'profiles'),
+  openflightsDir = path.join(ROOT_DIR, 'cache', 'openflights'),
+  openflightsBaseUrl = process.env.OPENFLIGHTS_BASE_URL || undefined,
+  openflightsFetchText = null,
+  defaultProfileId = 'cathay-a321neo',
+  allowedOrigins = (process.env.DISPATCHX_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
   enableSimConnect = true,
   simbriefFetcher = null,
   scheduleFetcher = fetch
 } = {}) {
+  const profiles = createProfileStore({ dir: profilesDir });
+  const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
+
+  /** Attach the airport table of the flight's profile so the tracker/demo can compute distances. */
+  async function withAirports(ctx) {
+    if (ctx.airports) return ctx;
+    const profileId = ctx.profileId || defaultProfileId;
+    try {
+      const raw = await profiles.get(profileId);
+      return { ...ctx, profileId, airports: raw.airports };
+    } catch {
+      return ctx;
+    }
+  }
+
+  async function defaultDemoContext() {
+    const all = await profiles.list();
+    const meta = all.find((p) => p.id === defaultProfileId) || all[0];
+    if (!meta) throw new Error('No airline profile available for the demo flight.');
+    const raw = await profiles.get(meta.id);
+    const rot = raw.rotations[0];
+    const fleet = raw.fleets[raw.activeFleet];
+    const ac = fleet.aircraft[0];
+    return {
+      profileId: raw.id,
+      flightNumber: `${raw.airline.iata}${rot.outFlt}`,
+      orig: raw.hub,
+      dest: rot.dest,
+      scheduledBlockMin: rot.outBlockMin,
+      aircraftReg: ac.reg,
+      variantCode: ac.variant,
+      paxCount: 150,
+      freightKg: 2000,
+      loadFactorPct: 85,
+      airports: raw.airports
+    };
+  }
+
+  function sendError(res, err, fallbackStatus = 500) {
+    sendJson(res, err.statusCode || fallbackStatus, { error: err.message, ...(err.details ? { details: err.details } : {}) });
+  }
+
+  async function requireOpenFlightsIndex(res) {
+    const index = await openflights.getIndex();
+    if (!index) {
+      sendJson(res, 503, { error: 'OpenFlights data has not been downloaded yet. Use "Download OpenFlights data" first.' });
+      return null;
+    }
+    return index;
+  }
+
   const tracker = new AcarsFlightTracker();
+  const fuelRelease = new FuelReleaseTracker();
+  const ioc = new IocFlightMonitor();
+  let gsxRefuelState = null;
+  let fuelSimTimer = null;
   const sseClients = new Set();
   const scheduleCache = new Map();
+  let careerWriteChain = Promise.resolve();
+  let careerWriteSeq = 0;
   let demoRunner = null;
   let demoActive = false;
   let simStatus = {
@@ -114,6 +228,8 @@ export function createAcarsServer({
       demoActive,
       simStatus,
       tracker: tracker.getSnapshot(),
+      fuelRelease: fuelRelease.getSnapshot(),
+      ioc: ioc.getSnapshot(),
       ...extra
     };
   }
@@ -129,16 +245,133 @@ export function createAcarsServer({
     }
   }
 
+  function stopFuelSim() {
+    if (fuelSimTimer) {
+      clearInterval(fuelSimTimer);
+      fuelSimTimer = null;
+    }
+  }
+
+  /** Feed the fuel release monitor and carry out any GSX action it asks for. Returns true when its status changed. */
+  function feedFuelRelease(sample) {
+    const before = fuelRelease.status;
+    const { actions } = fuelRelease.ingest({
+      ts: sample.timestampMs,
+      fuelKg: sample.fuelWeightKg,
+      gsxRefuelState,
+      onGround: sample.onGround,
+      enginesRunning: sample.enginesRunning,
+      departed: tracker.oooi.outMs != null || sample.onGround === false
+    });
+    for (const action of actions) {
+      if (action.type === 'GSX_REQUEST_REFUEL') scClient?.requestGsxMenuChoice(action.menuChoice);
+    }
+    return actions.length > 0 || fuelRelease.status !== before;
+  }
+
+  /** Ops-data airports with coordinates can also be diversion candidates, even if not in the profile. */
+  function extraDiversionCandidates() {
+    return Object.entries(AIRPORT_OPS)
+      .filter(([, ops]) => ops && Number.isFinite(ops.lat) && Number.isFinite(ops.lon))
+      .map(([icao, ops]) => ({
+        icao,
+        iata: ops.iata || null,
+        city: ops.city || '',
+        name: ops.name || '',
+        lat: ops.lat,
+        lon: ops.lon
+      }));
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function seedFrom(text) {
+    let h = 2166136261;
+    for (let i = 0; i < String(text).length; i += 1) {
+      h ^= String(text).charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /** Arm IOC for the tracker's current flight. The schedule is fixed once, so it survives reconnects. */
+  function armIoc(context = {}) {
+    const flight = tracker.armedFlight;
+    if (!flight) {
+      ioc.disarm();
+      return;
+    }
+    const rng = mulberry32(seedFrom(`${flight.flightNumber}|${flight.legId}|${flight.dateStr}|${flight.aircraftReg}`));
+    ioc.arm({
+      events: Array.isArray(context.iocSchedule) ? context.iocSchedule : null,
+      frequency: context.iocFrequency || 'normal',
+      flightHours: Math.max(0.25, (Number(flight.scheduledBlockMin) || 110) / 60),
+      flight: {
+        ...flight,
+        blockMin: Number(flight.scheduledBlockMin) || 110,
+        burnKgPerHr: Number(context.burnKgPerHr) || undefined
+      },
+      airports: tracker.airportDb,
+      airportOps: AIRPORT_OPS,
+      settings: {
+        iocEvents: context.iocFrequency || 'normal',
+        applyFuelLeak: Boolean(context.applyFuelLeak),
+        // With the empty airport-ops stub, refusing every candidate would make diversion advice
+        // useless. Allow unknowns only while the dataset is absent; the seed restores strict minima.
+        allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
+      },
+      rng
+    });
+    tracker.setIocSchedule(ioc.getSnapshot().events);
+  }
+
   function handleTelemetrySample(sample, forceBroadcast = false) {
     const prevPhase = tracker.phase;
     const { state, justCompletedPirep } = tracker.ingestTelemetry(sample);
     const phaseChanged = state.phase !== prevPhase;
     const now = Date.now();
+    const fuelChanged = fuelSimTimer || demoActive ? false : feedFuelRelease(sample);
+
+    const iocResult = ioc.ingest({
+      timestampMs: sample.timestampMs,
+      lat: sample.lat,
+      lon: sample.lon,
+      fuelWeightKg: sample.fuelWeightKg,
+      onGround: sample.onGround,
+      phase: state.phase,
+      progressPct: state.telemetry?.progressPct ?? 0
+    });
+    for (const event of iocResult.fired) tracker.noteIocEvent(event);
+
+    let leakAppliedKg = 0;
+    if (iocResult.applyFuelLeakKg > 0 && iocResult.applyFuelLeakEnabled && !demoActive && scClient) {
+      // EXPERIMENTAL and unverified; never attempted in demo mode.
+      if (scClient.applyFuelLeak(iocResult.applyFuelLeakKg)) leakAppliedKg = iocResult.applyFuelLeakKg;
+    }
+
+    const iocActivity = iocResult.fired.length > 0 || iocResult.messages.length > 0;
+    if (iocActivity) {
+      broadcastEvent('ioc', {
+        ...buildPayload(),
+        events: iocResult.fired,
+        messages: iocResult.messages,
+        fuelLeakAppliedKg: leakAppliedKg
+      });
+    }
 
     if (justCompletedPirep) {
       broadcastEvent('pirep', { ...buildPayload(), completedPirep: justCompletedPirep });
     }
-    if (forceBroadcast || phaseChanged || justCompletedPirep || (now - lastBroadcastMs) >= 900) {
+    if (forceBroadcast || phaseChanged || fuelChanged || iocActivity || justCompletedPirep || (now - lastBroadcastMs) >= 900) {
       lastBroadcastMs = now;
       broadcastEvent('state', buildPayload());
     }
@@ -153,6 +386,10 @@ export function createAcarsServer({
         onTelemetry: (sample) => {
           if (demoActive) return; // Don't mix real sim ticks while demo runs
           handleTelemetrySample(sample);
+        },
+        onGsx: ({ refuelState }) => {
+          gsxRefuelState = refuelState;
+          broadcastEvent('state', buildPayload());
         }
       })
     : null;
@@ -171,6 +408,15 @@ export function createAcarsServer({
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || `${host}:${port}`}`);
     const pathname = reqUrl.pathname;
+
+    const origin = req.headers.origin || '';
+    const originOk = isAllowedOrigin(origin, req.headers.host, allowedOrigins);
+    res.corsOrigin = origin && originOk ? origin : null;
+
+    if (pathname.startsWith('/api/') && !originOk && req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJson(res, 403, { error: 'Cross-origin write requests are not allowed.' });
+      return;
+    }
 
     if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
       setCorsHeaders(res);
@@ -206,7 +452,14 @@ export function createAcarsServer({
           demoRunner = null;
           demoActive = false;
         }
-        tracker.arm(body);
+        tracker.arm({
+          ...(await withAirports(body)),
+          diversionCandidates: [
+            ...(Array.isArray(body.diversionCandidates) ? body.diversionCandidates : []),
+            ...extraDiversionCandidates()
+          ]
+        });
+        armIoc(body);
         const payload = buildPayload();
         broadcastEvent('state', payload);
         sendJson(res, 200, payload);
@@ -223,8 +476,117 @@ export function createAcarsServer({
         demoActive = false;
       }
       tracker.disarm();
+      ioc.disarm();
       const payload = buildPayload();
       broadcastEvent('state', payload);
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    // ---------- IOC (Integrated Operations Control) ----------
+    if (pathname === '/api/ioc/ack' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const ids = body.ids ?? body.id ?? '*';
+        ioc.ack(ids);
+        const payload = buildPayload();
+        broadcastEvent('state', payload);
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // Practice an IOC event without MSFS, mirroring the fuel-release /simulate behaviour.
+    if (pathname === '/api/ioc/test-event' && req.method === 'POST') {
+      if (simStatus.status === 'CONNECTED') {
+        sendJson(res, 409, { error: 'MSFS is connected — IOC events follow live telemetry.' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const result = ioc.fireTestEvent({ type: body.type || 'MEDICAL', severity: body.severity || 'severe' });
+        if (!result) {
+          sendJson(res, 400, { error: `Unknown IOC event type "${body.type}".` });
+          return;
+        }
+        tracker.noteIocEvent(result.event);
+        broadcastEvent('ioc', {
+          ...buildPayload(),
+          events: [result.event],
+          messages: result.messages
+        });
+        broadcastEvent('state', buildPayload());
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // ---------- FUEL RELEASE (GSX) ----------
+    if (pathname === '/api/fuel-release' && req.method === 'GET') {
+      sendJson(res, 200, { fuelRelease: fuelRelease.getSnapshot() });
+      return;
+    }
+
+    if (pathname === '/api/fuel-release/sign' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        stopFuelSim();
+        const { simulated: _ignored, ...input } = body;
+        fuelRelease.sign(input);
+        const payload = buildPayload();
+        broadcastEvent('state', payload);
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    if (pathname === '/api/fuel-release/cancel' && req.method === 'POST') {
+      stopFuelSim();
+      fuelRelease.cancel();
+      const payload = buildPayload();
+      broadcastEvent('state', payload);
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    // Practice the sign-off flow without MSFS: ramps fuel to the released quantity with a GSX-like state sequence.
+    if (pathname === '/api/fuel-release/simulate' && req.method === 'POST') {
+      if (simStatus.status === 'CONNECTED') {
+        sendJson(res, 409, { error: 'MSFS is connected — use the real refuelling instead of the simulation.' });
+        return;
+      }
+      if (fuelRelease.status !== FUEL_RELEASE_STATUS.RELEASED || !fuelRelease.release) {
+        sendJson(res, 409, { error: 'Sign a fuel release first.' });
+        return;
+      }
+      stopFuelSim();
+      const target = fuelRelease.release.finalFuelKg;
+      const startKg = Math.round((fuelRelease.fuelKg ?? target * 0.25) / 10) * 10;
+      fuelRelease.release.simulated = true;
+      fuelRelease.release.baselineKg = startKg;
+      const steps = 12;
+      let step = 0;
+      let simTs = Date.now();
+      fuelSimTimer = setInterval(() => {
+        step += 1;
+        simTs += 3000; // each tick stands for 3 s so the stability check resolves quickly
+        const fuel = step >= steps ? target : startKg + ((target - startKg) * step) / steps;
+        gsxRefuelState = step < 2 ? 4 : step < steps ? 5 : 6;
+        fuelRelease.ingest({ ts: simTs, fuelKg: fuel, gsxRefuelState, onGround: true, enginesRunning: false, departed: false });
+        if (step >= steps + 4) {
+          stopFuelSim();
+          gsxRefuelState = null;
+        }
+        broadcastEvent('state', buildPayload());
+      }, 500);
+      fuelSimTimer.unref?.();
+      const payload = buildPayload();
       sendJson(res, 200, payload);
       return;
     }
@@ -234,14 +596,27 @@ export function createAcarsServer({
         const body = await readJsonBody(req);
         if (demoRunner) demoRunner.stop();
         if (body.flightContext) {
-          tracker.arm(body.flightContext);
+          tracker.arm({
+            ...(await withAirports(body.flightContext)),
+            diversionCandidates: [
+              ...(Array.isArray(body.flightContext.diversionCandidates) ? body.flightContext.diversionCandidates : []),
+              ...extraDiversionCandidates()
+            ]
+          });
         } else if (!tracker.armedFlight) {
-          tracker.arm({ flightNumber: 'CX464', orig: 'HKG', dest: 'TPE', scheduledBlockMin: 110, aircraftReg: 'B-HQD', variantCode: '32P', paxCount: 182, freightKg: 2400, loadFactorPct: 93 });
+          tracker.arm({ ...(await defaultDemoContext()), diversionCandidates: extraDiversionCandidates() });
         }
+        armIoc({
+          ...(body.flightContext || {}),
+          iocFrequency: body.iocFrequency || body.flightContext?.iocFrequency || 'normal',
+          applyFuelLeak: false,
+          allowUnknownOps: body.allowUnknownOps
+        });
         demoActive = true;
         const tickMs = Number(body.tickMs) > 0 ? Number(body.tickMs) : 600;
         demoRunner = createDemoFlightRunner({
           armedFlight: tracker.armedFlight,
+          airports: tracker.airportDb,
           tickMs,
           onSample: (sample) => handleTelemetrySample(sample, true),
           onDone: () => {
@@ -283,7 +658,7 @@ export function createAcarsServer({
           sendJson(res, 200, customData);
           return;
         }
-        const qs = new URLSearchParams({ json: 'v2', client: 'CathayCrewLink' });
+        const qs = new URLSearchParams({ json: 'v2', client: 'DispatchX' });
         if (username) qs.set('username', username);
         else qs.set('userid', userid);
 
@@ -322,13 +697,20 @@ export function createAcarsServer({
     if (pathname === '/api/career' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        if (!body || !body.pilot || !body.careerStats) {
+        const isStore = body && body.version === 2 && body.careers && typeof body.careers === 'object';
+        const isLegacy = body && body.pilot && body.careerStats;
+        if (!isStore && !isLegacy) {
           sendJson(res, 400, { error: 'Invalid career state payload' });
           return;
         }
-        const tmpPath = `${careerFilePath}.tmp-${Date.now()}`;
-        await fs.writeFile(tmpPath, JSON.stringify(body, null, 2), 'utf8');
-        await fs.rename(tmpPath, careerFilePath);
+        // Serialize saves: concurrent POSTs must not share a temp file or rename over each other.
+        const serialized = JSON.stringify(body, null, 2);
+        careerWriteChain = careerWriteChain.catch(() => {}).then(async () => {
+          const tmpPath = `${careerFilePath}.tmp-${process.pid}-${Date.now()}-${careerWriteSeq += 1}`;
+          await fs.writeFile(tmpPath, serialized, 'utf8');
+          await fs.rename(tmpPath, careerFilePath);
+        });
+        await careerWriteChain;
         sendJson(res, 200, { saved: true });
       } catch (err) {
         sendJson(res, 500, { error: err.message });
@@ -336,9 +718,127 @@ export function createAcarsServer({
       return;
     }
 
+    // ---------- AIRLINE PROFILES ----------
+    if (pathname === '/api/profiles' && req.method === 'GET') {
+      try {
+        sendJson(res, 200, { profiles: await profiles.list(), ftlRulesets: Object.values(FTL_RULESETS).map(({ id, label }) => ({ id, label })) });
+      } catch (err) {
+        sendError(res, err);
+      }
+      return;
+    }
+
+    if (pathname === '/api/profiles' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const saved = await profiles.save(body.profile, { overwrite: Boolean(body.overwrite) });
+        sendJson(res, 200, { saved });
+      } catch (err) {
+        sendError(res, err, 400);
+      }
+      return;
+    }
+
+    const profileMatch = pathname.match(/^\/api\/profiles\/([^/]+)$/);
+    if (profileMatch && req.method === 'GET') {
+      try {
+        sendJson(res, 200, await profiles.get(decodeURIComponent(profileMatch[1])));
+      } catch (err) {
+        sendError(res, err);
+      }
+      return;
+    }
+    if (profileMatch && req.method === 'DELETE') {
+      try {
+        await profiles.remove(decodeURIComponent(profileMatch[1]));
+        sendJson(res, 200, { deleted: true });
+      } catch (err) {
+        sendError(res, err);
+      }
+      return;
+    }
+
+    // ---------- OPENFLIGHTS REAL-ROUTE DATA ----------
+    if (pathname === '/api/aircraft-types' && req.method === 'GET') {
+      sendJson(res, 200, { types: listAircraftTypes() });
+      return;
+    }
+
+    if (pathname === '/api/openflights/status' && req.method === 'GET') {
+      sendJson(res, 200, await openflights.status());
+      return;
+    }
+
+    if (pathname === '/api/openflights/refresh' && req.method === 'POST') {
+      try {
+        sendJson(res, 200, await openflights.refresh());
+      } catch (err) {
+        sendJson(res, 502, { error: `OpenFlights download failed: ${err.message}` });
+      }
+      return;
+    }
+
+    if (pathname.startsWith('/api/openflights/') && req.method === 'GET') {
+      const index = await requireOpenFlightsIndex(res);
+      if (!index) return;
+      const q = reqUrl.searchParams;
+      const limit = Math.max(1, Math.min(500, Number(q.get('limit')) || 100));
+
+      if (pathname === '/api/openflights/airlines') {
+        sendJson(res, 200, { airlines: searchAirlines(index, q.get('q') || '', { activeOnly: q.get('all') !== '1', limit: Math.min(limit, 50) }) });
+        return;
+      }
+      if (pathname === '/api/openflights/airports') {
+        sendJson(res, 200, { airports: searchAirports(index, q.get('q') || '', Math.min(limit, 50)) });
+        return;
+      }
+      if (pathname === '/api/openflights/routes') {
+        sendJson(res, 200, {
+          routes: searchRoutes(index, {
+            airlineId: q.get('airline') || '',
+            from: q.get('from') || '',
+            to: q.get('to') || '',
+            equipment: q.get('equipment') || '',
+            limit
+          })
+        });
+        return;
+      }
+      if (pathname === '/api/openflights/airline-info') {
+        const airlineId = q.get('airline') || '';
+        const hubs = listAirlineHubs(index, airlineId, 8);
+        const hub = (q.get('hub') || hubs[0]?.iata || '').toUpperCase();
+        sendJson(res, 200, { hubs, hub, fleetSuggestions: hub ? suggestFleetTypes(index, airlineId, hub) : [] });
+        return;
+      }
+    }
+
+    if (pathname === '/api/openflights/generate-profile' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const index = await requireOpenFlightsIndex(res);
+        if (!index) return;
+        const profile = generateProfileFromOpenFlights(index, body.options || {});
+        let saved = null;
+        if (body.save) saved = await profiles.save(profile, { overwrite: Boolean(body.overwrite) });
+        sendJson(res, 200, { profile, saved });
+      } catch (err) {
+        sendError(res, err, 400);
+      }
+      return;
+    }
+
     if (pathname === '/api/schedules/live' && req.method === 'GET') {
+      const profileId = (reqUrl.searchParams.get('profile') || defaultProfileId).trim();
+      let profile;
+      try {
+        profile = createProfile(await profiles.get(profileId));
+      } catch (err) {
+        sendError(res, err, 404);
+        return;
+      }
       const rawStart = (reqUrl.searchParams.get('startDate') || '').trim();
-      const startDateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : getTodayHkgDateStr();
+      const startDateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : getTodayHubDateStr(profile);
       const rawDays = Number(reqUrl.searchParams.get('days'));
       const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(14, Math.round(rawDays))) : 7;
       const scope = reqUrl.searchParams.get('scope') === 'all_cx' ? 'all_cx' : 'a21n';
@@ -346,7 +846,7 @@ export function createAcarsServer({
       const bypassCache = refreshParam === '1' || refreshParam === 'true';
       const airlabsApiKey = String(req.headers['x-airlabs-key'] || process.env.AIRLABS_API_KEY || '').trim();
       const keyTag = airlabsApiKey ? `${airlabsApiKey.length}:${airlabsApiKey.slice(-4)}` : 'nokey';
-      const cacheKey = `${startDateStr}|${days}|${scope}|${keyTag}`;
+      const cacheKey = `${profile.id}|${profile.rotations.length}|${startDateStr}|${days}|${scope}|${keyTag}`;
 
       const cachedEntry = scheduleCache.get(cacheKey);
       if (!bypassCache && cachedEntry && (Date.now() - cachedEntry.storedAtMs) < SCHEDULE_CACHE_TTL_MS) {
@@ -356,6 +856,7 @@ export function createAcarsServer({
 
       try {
         const result = await fetchUpcomingSchedules({
+          profile,
           startDateStr,
           days,
           scope,
@@ -384,7 +885,7 @@ export function createAcarsServer({
 
     const relPath = pathname === '/' ? '/index.html' : pathname;
     const resolved = path.resolve(ROOT_DIR, `.${relPath}`);
-    if (!resolved.startsWith(ROOT_DIR + path.sep) && resolved !== path.join(ROOT_DIR, 'index.html')) {
+    if (!isStaticPathAllowed(relPath) || !resolved.startsWith(ROOT_DIR + path.sep)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -411,14 +912,20 @@ export function createAcarsServer({
   return {
     server,
     tracker,
+    profiles,
+    openflights,
     async start() {
+      await profiles.ensureManifest();
       await new Promise((resolve) => server.listen(port, host, resolve));
       if (scClient) scClient.start();
       const addr = server.address();
       return { port: addr.port, host: addr.address };
     },
+    fuelRelease,
+    ioc,
     async close() {
       clearInterval(keepaliveTimer);
+      stopFuelSim();
       if (demoRunner) {
         demoRunner.stop();
         demoRunner = null;
@@ -444,7 +951,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const bridge = createAcarsServer({ port, host, enableSimConnect: !isDemoFlag });
 
   bridge.start().then((info) => {
-    console.log(`Cathay CrewLink ACARS Bridge listening on http://${info.host}:${info.port}`);
+    console.log(`DispatchX ACARS Bridge listening on http://${info.host}:${info.port}`);
     console.log(isDemoFlag
       ? 'Running in Demo Mode (SimConnect disabled).'
       : 'Listening for MSFS 2024 / 2020 via SimConnect...');

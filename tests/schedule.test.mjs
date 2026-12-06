@@ -13,6 +13,9 @@ import {
 } from '../engine/live-schedule.js';
 import { generateCrewRoster } from '../engine/roster-engine.js';
 import { createAcarsServer } from '../bridge/server.mjs';
+import { loadProfile, readProfileJson } from './helpers.mjs';
+
+const profile = loadProfile('cathay-a321neo');
 
 test('normalizeCxFlightNumber extracts 1-3 digit operating CX flights and rejects 4-digit codeshares', () => {
   assert.deepEqual(normalizeCxFlightNumber('CX 464'), { full: 'CX464', num: '464' });
@@ -154,6 +157,7 @@ test('pairLiveFlightsToRotations pairs same-day turns, cross-midnight red-eye tu
   ], { arrival: true });
 
   const a21nOnly = pairLiveFlightsToRotations({
+    profile,
     dateStr: '2026-12-07',
     departures: deps,
     arrivalsToday: arrToday,
@@ -179,6 +183,7 @@ test('pairLiveFlightsToRotations pairs same-day turns, cross-midnight red-eye tu
   assert.equal(tpeNight.patternType, 'turn'); // cross-midnight red-eye turnaround
 
   const allCx = pairLiveFlightsToRotations({
+    profile,
     dateStr: '2026-12-07',
     departures: deps,
     arrivalsToday: arrToday,
@@ -270,6 +275,7 @@ test('fetchUpcomingSchedules supports live HKIA dates, rolling DOW future projec
 
   // Start at 2026-12-06 for 9 days (so 2026-12-13 shares Sunday DOW with 2026-12-06 -> HKIA_ROLLING_DOW)
   const hkiaRes = await fetchUpcomingSchedules({
+    profile,
     startDateStr: '2026-12-06',
     days: 9,
     scope: 'a21n',
@@ -302,6 +308,7 @@ test('fetchUpcomingSchedules supports live HKIA dates, rolling DOW future projec
   assert.equal(parseAirLabsSchedules(airlabsDepJson, { direction: 'dep' }).length, 2);
 
   const airlabsRes = await fetchUpcomingSchedules({
+    profile,
     startDateStr: '2026-12-07',
     days: 1,
     scope: 'a21n',
@@ -323,6 +330,7 @@ test('fetchUpcomingSchedules supports live HKIA dates, rolling DOW future projec
 
   // Offline fallback
   const offlineRes = await fetchUpcomingSchedules({
+    profile,
     startDateStr: '2026-12-07',
     days: 3,
     fetcher: async () => { throw new Error('Network unreachable'); }
@@ -341,16 +349,15 @@ test('generateCrewRoster consumes liveScheduleByDate, skips cancelled flights, a
         dest: 'TPE',
         outFlt: '466',
         inFlt: '461',
-        depHkgLocal: '09:30',
+        depHubLocal: '09:30',
         outBlockMin: 110,
         inBlockMin: 125,
         turnMin: 65,
         patternType: 'turn',
         daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
-        prefer32P: false,
         marketType: 'trunk_business',
-        refEconomyFareHKD: 2150,
-        refBusinessFareHKD: 6800,
+        refEconomyFare: 2150,
+        refBusinessFare: 6800,
         baseYieldIndex: 1.06,
         cargoProfile: 'high',
         cargoCommodity: 'Semiconductors',
@@ -365,16 +372,15 @@ test('generateCrewRoster consumes liveScheduleByDate, skips cancelled flights, a
         dest: 'KHH',
         outFlt: '424',
         inFlt: '423',
-        depHkgLocal: '10:40',
+        depHubLocal: '10:40',
         outBlockMin: 95,
         inBlockMin: 105,
         turnMin: 60,
         patternType: 'turn',
         daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
-        prefer32P: false,
         marketType: 'regional_mixed',
-        refEconomyFareHKD: 1850,
-        refBusinessFareHKD: 5600,
+        refEconomyFare: 1850,
+        refBusinessFare: 5600,
         baseYieldIndex: 0.96,
         cargoProfile: 'medium',
         cargoCommodity: 'Precision Hardware',
@@ -387,6 +393,7 @@ test('generateCrewRoster consumes liveScheduleByDate, skips cancelled flights, a
   };
 
   const roster = generateCrewRoster({
+    profile,
     startDateStr: '2026-12-07',
     lengthDays: 2,
     bids: { regions: ['TW'], dutyStyle: 'turns_only', pinnedDestinations: ['TPE', 'KHH'] },
@@ -445,10 +452,14 @@ test('Bridge GET /api/schedules/live serves live parsed schedules with 15-min ca
     return { ok: true, async json() { return [{ date, arrival, cargo: false, list: [] }]; } };
   };
 
+  const profilesDir = path.join(tmpDir, 'profiles');
+  await fs.mkdir(profilesDir);
+  await fs.writeFile(path.join(profilesDir, 'cathay-a321neo.json'), JSON.stringify(readProfileJson('cathay-a321neo')));
   const bridge = createAcarsServer({
     port: 0,
     enableSimConnect: false,
     careerFilePath: path.join(tmpDir, 'career-save.json'),
+    profilesDir,
     scheduleFetcher: mockFetcher
   });
 
@@ -481,4 +492,29 @@ test('Bridge GET /api/schedules/live serves live parsed schedules with 15-min ca
     await bridge.close();
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Profiles without a live feed use their static timetable and never call the network', async () => {
+  const raw = readProfileJson('cathay-a321neo');
+  delete raw.liveSchedule;
+  raw.id = 'static-only';
+  raw.rotations = raw.rotations.map((r) => ({ ...r, scheduleSource: undefined }));
+  const staticProfile = (await import('../engine/profile.js')).createProfile(raw);
+
+  let calls = 0;
+  const res = await fetchUpcomingSchedules({
+    profile: staticProfile,
+    startDateStr: '2026-12-07',
+    days: 2,
+    todayDateStr: '2026-12-07',
+    fetcher: async () => { calls += 1; throw new Error('should not be called'); }
+  });
+  assert.equal(calls, 0);
+  assert.equal(res.provider, 'PROFILE_STATIC');
+  assert.equal(res.staticDateCount, 2);
+  assert.ok(res.byDate['2026-12-07'].every((r) => r.scheduleSource === 'PROFILE_STATIC'));
+
+  const roster = generateCrewRoster({ profile: staticProfile, startDateStr: '2026-12-07', lengthDays: 3, seed: 2, liveScheduleByDate: res.byDate });
+  assert.equal(roster.scheduleSummary.primarySource, 'PROFILE_STATIC');
+  assert.ok(roster.pairings.every((p) => p.scheduleSource === 'PROFILE_STATIC'));
 });

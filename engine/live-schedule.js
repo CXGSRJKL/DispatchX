@@ -1,31 +1,72 @@
 /**
- * Live Real-World Schedule Ingestion & Pairing Engine
- * - Primary (Zero-Config): Airport Authority Hong Kong (HKIA Open Data REST API)
- * - Optional (API Key): AirLabs Schedules API v9 (supports live A21N aircraft filter)
- * - Projection & Offline Fallback: HKIA 7-day Rolling Day-of-Week + Verified CX NW26 Timetable
+ * Live Real-World Schedule Ingestion & Pairing Engine (profile driven)
+ * - Zero-config: Airport Authority Hong Kong (HKIA Open Data REST API) for profiles whose hub is HKG
+ *   (profile.liveSchedule.hkia === true)
+ * - Optional (API key): AirLabs Schedules API v9 for any hub/airline (supports a live aircraft-type filter)
+ * - Projection & offline fallback: HKIA 7-day rolling day-of-week projection, then the profile's static timetable
+ *
+ * Every function that needs airports, rotations, airline or fleet data takes the airline `profile`.
  */
 
-import { AIRPORTS } from '../data/airports.js';
-import {
-  A321NEO_ROTATIONS,
-  VERIFIED_ROTATION_BY_OUT_FLT,
-  KNOWN_A21N_FLIGHT_NUMBERS
-} from '../data/routes-a321neo.js';
 import { calcDistanceAndBearing } from './loadsheet.js';
+
+const DEFAULT_STATIC_SOURCE = 'PROFILE_STATIC';
+
+/** The profile's static timetable source tag (e.g. VERIFIED_NW26 for the built-in Cathay profile). */
+export function getStaticScheduleSource(profile) {
+  return profile?.rotations?.[0]?.scheduleSource || DEFAULT_STATIC_SOURCE;
+}
+
+/** Whether the zero-config HKIA open-data feed applies to this profile. */
+export function profileSupportsHkia(profile) {
+  return Boolean(profile?.liveSchedule?.hkia) && profile.hub === 'HKG';
+}
+
+const lookupCache = new WeakMap();
+
+/** Real flight numbers the profile operates and the verified rotation keyed by outbound flight. */
+function getProfileLookups(profile) {
+  let cached = lookupCache.get(profile.rotations);
+  if (cached) return cached;
+  const code = profile.airline.iata;
+  const verifiedByOutFlt = new Map();
+  const knownFlights = new Set();
+  for (const r of profile.rotations) {
+    verifiedByOutFlt.set(`${code}${r.outFlt}`, r);
+    knownFlights.add(`${code}${r.outFlt}`);
+    knownFlights.add(`${code}${r.inFlt}`);
+  }
+  const fleet = profile.fleets[profile.activeFleet];
+  const aircraftCodes = new Set([
+    fleet.code,
+    ...Object.keys(fleet.variants || {}),
+    ...(fleet.aircraftIcaoAliases || [])
+  ].map((c) => String(c).toUpperCase()));
+  cached = { verifiedByOutFlt, knownFlights, aircraftCodes };
+  lookupCache.set(profile.rotations, cached);
+  return cached;
+}
 
 export const HKIA_API_BASE = 'https://www.hongkongairport.com/flightinfo-rest/rest/flights/past';
 export const AIRLABS_SCHEDULES_URL = 'https://airlabs.co/api/v9/schedules';
 
-export function normalizeCxFlightNumber(raw) {
+/** Extract a 1-3 digit operating flight number for the airline; 4-digit codeshare numbers are rejected. */
+export function normalizeFlightNumber(raw, airlineIata = 'CX') {
   if (!raw) return null;
+  const code = String(airlineIata).toUpperCase();
   const cleaned = String(raw).trim().toUpperCase().replace(/\s+/g, '');
-  const m = cleaned.match(/^CX(\d{1,3})$/);
+  if (!cleaned.startsWith(code)) return null;
+  const m = cleaned.slice(code.length).match(/^(\d{1,3})$/);
   if (!m) return null;
   const num = m[1];
   return {
-    full: `CX${num}`,
+    full: `${code}${num}`,
     num
   };
+}
+
+export function normalizeCxFlightNumber(raw) {
+  return normalizeFlightNumber(raw, 'CX');
 }
 
 export function addDaysToIsoDate(dateStr, deltaDays) {
@@ -41,11 +82,20 @@ export function getIsoDow(dateStr) {
   return dow === 0 ? 7 : dow; // 1=Mon..7=Sun
 }
 
-export function getTodayHkgDateStr(now = new Date()) {
-  const hkgMs = now.getTime() + 8 * 3600 * 1000;
-  const dt = new Date(hkgMs);
+/** Today's calendar date at a fixed UTC offset (hours). */
+export function getTodayDateStr(utcOffsetHours = 8, now = new Date()) {
+  const dt = new Date(now.getTime() + utcOffsetHours * 3600 * 1000);
   const pad2 = (n) => String(n).padStart(2, '0');
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function getTodayHkgDateStr(now = new Date()) {
+  return getTodayDateStr(8, now);
+}
+
+/** Today's date at the profile's hub. */
+export function getTodayHubDateStr(profile, now = new Date()) {
+  return getTodayDateStr(profile?.airports?.[profile.hub]?.utcOffset ?? 0, now);
 }
 
 function hhmmToMin(hhmm) {
@@ -61,27 +111,27 @@ function minToHHMM(totalMin) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
-export function estimateBlockMinFromAirports(destIata) {
-  const hkg = AIRPORTS.HKG;
-  const dest = AIRPORTS[destIata];
-  if (!hkg || !dest) return 150;
-  const { distanceNm } = calcDistanceAndBearing(hkg, dest);
+export function estimateBlockMinFromAirports(profile, destIata) {
+  const hub = profile.airports[profile.hub];
+  const dest = profile.airports[destIata];
+  if (!hub || !dest) return 150;
+  const { distanceNm } = calcDistanceAndBearing(hub, dest);
   return Math.max(60, Math.min(360, Math.round(distanceNm / 7.1) + 32));
 }
 
-function deriveDefaultEconomics(destAirport, outBlockMin) {
+// Reference economy fare per region in HKD; converted into the profile's currency below.
+const BASE_ECON_HKD_BY_REGION = { TW: 2050, JP_KR: 3650, SEA: 2650, CN: 1950 };
+const HKD_PER_USD = 7.8;
+
+function deriveDefaultEconomics(profile, destAirport, outBlockMin) {
   const region = destAirport?.region || 'CN';
-  const baseEconByRegion = {
-    TW: 2050,
-    JP_KR: 3650,
-    SEA: 2650,
-    CN: 1950
-  };
-  const refEcon = Math.round((baseEconByRegion[region] || 2200) + Math.max(0, outBlockMin - 110) * 6);
+  const hkd = (BASE_ECON_HKD_BY_REGION[region] || 2200) + Math.max(0, outBlockMin - 110) * 6;
+  const perUsd = profile.currency?.perUsd || 1;
+  const refEcon = Math.max(10, Math.round(((hkd / HKD_PER_USD) * perUsd) / 10) * 10);
   return {
     marketType: region === 'TW' ? 'trunk_business' : region === 'JP_KR' ? 'leisure_resort' : 'regional_mixed',
-    refEconomyFareHKD: refEcon,
-    refBusinessFareHKD: Math.round(refEcon * 3.1),
+    refEconomyFare: refEcon,
+    refBusinessFare: Math.round(refEcon * 3.1),
     baseYieldIndex: region === 'JP_KR' ? 1.06 : 1.0,
     cargoProfile: outBlockMin >= 150 ? 'high' : 'medium',
     cargoCommodity: `${destAirport?.city || 'Regional'} Belly Freight & Mail`
@@ -93,7 +143,7 @@ function deriveDefaultEconomics(destAirport, outBlockMin) {
  * Handles both top-level array `[ { date, arrival, cargo, list } ]` and single object.
  * Excludes cargo flights and 4-digit codeshares; extracts mainline operating 3-digit CX flights.
  */
-export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '' } = {}) {
+export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '', airlineIata = 'CX', airlineIcao = 'CPA', hub = 'HKG' } = {}) {
   const blocks = Array.isArray(payload) ? payload : (payload && typeof payload === 'object' ? [payload] : []);
   const records = [];
   const seen = new Set();
@@ -113,8 +163,8 @@ export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '' } =
       for (const fltObj of flights) {
         if (!fltObj) continue;
         const airline = fltObj.airline ? String(fltObj.airline).trim().toUpperCase() : '';
-        if (airline && airline !== 'CPA' && airline !== 'CX') continue;
-        const norm = normalizeCxFlightNumber(fltObj.no);
+        if (airline && airline !== airlineIcao && airline !== airlineIata) continue;
+        const norm = normalizeFlightNumber(fltObj.no, airlineIata);
         if (norm) {
           matchedFlt = norm;
           break;
@@ -125,7 +175,7 @@ export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '' } =
       const stationArr = arrival ? item.origin : item.destination;
       const stationRaw = Array.isArray(stationArr) ? stationArr[0] : stationArr;
       const station = String(stationRaw || '').trim().toUpperCase();
-      if (!/^[A-Z]{3}$/.test(station) || station === 'HKG') continue;
+      if (!/^[A-Z]{3}$/.test(station) || station === hub) continue;
 
       const timeStr = String(item.time || '').trim();
       if (!/^\d{2}:\d{2}$/.test(timeStr)) continue;
@@ -162,7 +212,7 @@ export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '' } =
  * Parse AirLabs `/api/v9/schedules` JSON response.
  * Filters out codeshares and non-CX operating carriers, preserving `aircraft_icao` when supplied.
  */
-export function parseAirLabsSchedules(payload, { direction = 'dep' } = {}) {
+export function parseAirLabsSchedules(payload, { direction = 'dep', airlineIata = 'CX', hub = 'HKG' } = {}) {
   const rows = Array.isArray(payload?.response) ? payload.response : [];
   const isArr = direction === 'arr';
   const records = [];
@@ -172,13 +222,13 @@ export function parseAirLabsSchedules(payload, { direction = 'dep' } = {}) {
     if (!row || typeof row !== 'object') continue;
     if (row.cs_airline_iata || row.cs_flight_iata) continue;
     const carrier = row.airline_iata ? String(row.airline_iata).trim().toUpperCase() : '';
-    if (carrier && carrier !== 'CX') continue;
+    if (carrier && carrier !== airlineIata) continue;
 
-    const norm = normalizeCxFlightNumber(row.flight_iata);
+    const norm = normalizeFlightNumber(row.flight_iata, airlineIata);
     if (!norm) continue;
 
     const station = String((isArr ? row.dep_iata : row.arr_iata) || '').trim().toUpperCase();
-    if (!/^[A-Z]{3}$/.test(station) || station === 'HKG') continue;
+    if (!/^[A-Z]{3}$/.test(station) || station === hub) continue;
 
     const rawTime = String((isArr ? row.arr_time : row.dep_time) || '').trim();
     const tm = rawTime.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
@@ -218,6 +268,7 @@ export function parseAirLabsSchedules(payload, { direction = 'dep' } = {}) {
  * Never fabricates flight numbers: only emits real paired rotations or verified static partners.
  */
 export function pairLiveFlightsToRotations({
+  profile,
   dateStr,
   departures = [],
   arrivalsToday = [],
@@ -226,6 +277,11 @@ export function pairLiveFlightsToRotations({
   sourceTag = 'HKIA_LIVE',
   observedDateStr = null
 }) {
+  const airports = profile.airports;
+  const hub = profile.hub;
+  const hubOffset = airports[hub]?.utcOffset ?? 0;
+  const { verifiedByOutFlt, knownFlights, aircraftCodes } = getProfileLookups(profile);
+  const fleetCode = profile.activeFleet;
   const nextDateStr = addDaysToIsoDate(dateStr, 1);
   const allArrivals = [
     ...arrivalsToday.map((arr, idx) => ({
@@ -240,31 +296,31 @@ export function pairLiveFlightsToRotations({
       absMin: 1440 + hhmmToMin(arr.timeHkgLocal),
       key: `1|${arr.dateStr || nextDateStr}|${arr.flightFull}|${arr.station}|${arr.timeHkgLocal}|${idx}`
     }))
-  ].filter((a) => a.absMin !== null && AIRPORTS[a.arr.station]);
+  ].filter((a) => a.absMin !== null && airports[a.arr.station]);
 
   const usedArrivalKeys = new Set();
   const rotations = [];
   const isoDow = getIsoDow(dateStr);
 
   const sortedDeps = [...departures]
-    .filter((d) => d && AIRPORTS[d.station] && d.station !== 'HKG' && hhmmToMin(d.timeHkgLocal) !== null)
+    .filter((d) => d && airports[d.station] && d.station !== hub && hhmmToMin(d.timeHkgLocal) !== null)
     .sort((a, b) => hhmmToMin(a.timeHkgLocal) - hhmmToMin(b.timeHkgLocal));
 
   for (const dep of sortedDeps) {
-    const verifiedRot = VERIFIED_ROTATION_BY_OUT_FLT.get(dep.flightFull) || null;
+    const verifiedRot = verifiedByOutFlt.get(dep.flightFull) || null;
     const isVerifiedDestMatch = verifiedRot && verifiedRot.dest === dep.station;
 
     if (scope === 'a21n') {
       if (dep.aircraftIcao) {
-        if (!/^(A21N|A321|32Q|32P)$/.test(dep.aircraftIcao)) continue;
-      } else if (!KNOWN_A21N_FLIGHT_NUMBERS.has(dep.flightFull)) {
+        if (!aircraftCodes.has(dep.aircraftIcao)) continue;
+      } else if (!knownFlights.has(dep.flightFull)) {
         continue;
       }
     }
 
     const depHkgMin = hhmmToMin(dep.timeHkgLocal);
-    const destAirport = AIRPORTS[dep.station];
-    const estBlock = estimateBlockMinFromAirports(dep.station);
+    const destAirport = airports[dep.station];
+    const estBlock = estimateBlockMinFromAirports(profile, dep.station);
     const outBlockMin = dep.durationMin || (isVerifiedDestMatch ? verifiedRot.outBlockMin : estBlock);
     const baseInBlock = isVerifiedDestMatch ? verifiedRot.inBlockMin : Math.min(360, estBlock + 10);
 
@@ -345,7 +401,7 @@ export function pairLiveFlightsToRotations({
         patternType = 'layover';
         turnMin = isVerifiedDestMatch ? verifiedRot.turnMin : 70;
         const arrMin = hhmmToMin(matchedArr.arr.timeHkgLocal);
-        const tzShift = (destAirport.utcOffset - 8) * 60;
+        const tzShift = (destAirport.utcOffset - hubOffset) * 60;
         layoverDepLocal = minToHHMM(arrMin - inBlockMin + tzShift);
       }
     } else {
@@ -353,28 +409,28 @@ export function pairLiveFlightsToRotations({
       inFlt = verifiedRot.inFlt;
     }
 
-    const econ = isVerifiedDestMatch ? verifiedRot : deriveDefaultEconomics(destAirport, outBlockMin);
+    const econ = isVerifiedDestMatch ? verifiedRot : deriveDefaultEconomics(profile, destAirport, outBlockMin);
     const id = isVerifiedDestMatch
       ? verifiedRot.id
       : `LIVE-${dep.flightFull}-${dep.station}`;
 
     const rotObj = {
       id,
-      fleet: 'A21N',
+      fleet: fleetCode,
       dest: dep.station,
       outFlt: dep.flightNum,
       inFlt,
-      depHkgLocal: dep.timeHkgLocal,
+      depHubLocal: dep.timeHkgLocal,
       outBlockMin,
       inBlockMin,
       turnMin,
       patternType,
       ...(layoverDepLocal ? { layoverDepLocal } : {}),
       daysOfWeek: isVerifiedDestMatch ? verifiedRot.daysOfWeek : [isoDow],
-      prefer32P: isVerifiedDestMatch ? verifiedRot.prefer32P : false,
+      ...(isVerifiedDestMatch && verifiedRot.preferVariant ? { preferVariant: verifiedRot.preferVariant } : {}),
       marketType: econ.marketType,
-      refEconomyFareHKD: econ.refEconomyFareHKD,
-      refBusinessFareHKD: econ.refBusinessFareHKD,
+      refEconomyFare: econ.refEconomyFare,
+      refBusinessFare: econ.refBusinessFare,
       baseYieldIndex: econ.baseYieldIndex,
       cargoProfile: econ.cargoProfile,
       cargoCommodity: econ.cargoCommodity,
@@ -386,7 +442,7 @@ export function pairLiveFlightsToRotations({
       liveStatus: dep.status || 'Scheduled',
       inLiveStatus,
       isCancelled: Boolean(dep.isCancelled || matchedArr?.arr?.isCancelled),
-      aircraftIcao: dep.aircraftIcao || (isVerifiedDestMatch ? 'A21N' : '')
+      aircraftIcao: dep.aircraftIcao || (isVerifiedDestMatch ? fleetCode : '')
     };
 
     rotations.push(rotObj);
@@ -402,6 +458,7 @@ export function pairLiveFlightsToRotations({
  * and automatic offline fallback to verified static CX A321neo NW26 schedules.
  */
 export async function fetchUpcomingSchedules({
+  profile,
   startDateStr,
   days = 7,
   scope = 'a21n',
@@ -409,8 +466,14 @@ export async function fetchUpcomingSchedules({
   todayDateStr = null,
   fetcher = globalThis.fetch
 } = {}) {
+  if (!profile) throw new Error('fetchUpcomingSchedules requires an airline profile.');
   const safeDays = Math.max(1, Math.min(14, Number(days) || 7));
-  const anchorToday = todayDateStr || getTodayHkgDateStr();
+  const anchorToday = todayDateStr || getTodayHubDateStr(profile);
+  const airlineIata = profile.airline.iata;
+  const airlineIcao = profile.airline.icao;
+  const hub = profile.hub;
+  const staticSource = getStaticScheduleSource(profile);
+  const useHkia = profileSupportsHkia(profile);
   const baseStart = /^\d{4}-\d{2}-\d{2}$/.test(startDateStr || '') ? startDateStr : anchorToday;
   const normalizedScope = scope === 'all_cx' ? 'all_cx' : 'a21n';
 
@@ -450,7 +513,7 @@ export async function fetchUpcomingSchedules({
     try {
       const json = await fetchJsonSafe(url, `HKIA ${date}`);
       consecutiveNetworkErrors = 0;
-      const records = parseHkiaDayPayload(json, { arrival, dateStr: date });
+      const records = parseHkiaDayPayload(json, { arrival, dateStr: date, airlineIata, airlineIcao, hub });
       const res = { ok: true, records };
       hkiaCache.set(cacheKey, res);
       return res;
@@ -467,8 +530,8 @@ export async function fetchUpcomingSchedules({
   const trimmedKey = String(airlabsApiKey || '').trim();
   if (trimmedKey) {
     try {
-      const depUrl = `${AIRLABS_SCHEDULES_URL}?dep_iata=HKG&airline_iata=CX&api_key=${encodeURIComponent(trimmedKey)}`;
-      const arrUrl = `${AIRLABS_SCHEDULES_URL}?arr_iata=HKG&airline_iata=CX&api_key=${encodeURIComponent(trimmedKey)}`;
+      const depUrl = `${AIRLABS_SCHEDULES_URL}?dep_iata=${hub}&airline_iata=${airlineIata}&api_key=${encodeURIComponent(trimmedKey)}`;
+      const arrUrl = `${AIRLABS_SCHEDULES_URL}?arr_iata=${hub}&airline_iata=${airlineIata}&api_key=${encodeURIComponent(trimmedKey)}`;
       const [depPayload, arrPayload] = await Promise.all([
         fetchJsonSafe(depUrl, 'AirLabs dep'),
         fetchJsonSafe(arrUrl, 'AirLabs arr')
@@ -478,8 +541,8 @@ export async function fetchUpcomingSchedules({
         throw new Error(depPayload.error.message || 'AirLabs API error');
       }
 
-      const deps = parseAirLabsSchedules(depPayload, { direction: 'dep' });
-      const arrs = parseAirLabsSchedules(arrPayload, { direction: 'arr' });
+      const deps = parseAirLabsSchedules(depPayload, { direction: 'dep', airlineIata, hub });
+      const arrs = parseAirLabsSchedules(arrPayload, { direction: 'arr', airlineIata, hub });
 
       const depsByDate = new Map();
       const arrsByDate = new Map();
@@ -497,6 +560,7 @@ export async function fetchUpcomingSchedules({
         if (dayDeps.length === 0) continue;
         const nextStr = addDaysToIsoDate(dStr, 1);
         const paired = pairLiveFlightsToRotations({
+          profile,
           dateStr: dStr,
           departures: dayDeps,
           arrivalsToday: arrsByDate.get(dStr) || [],
@@ -516,7 +580,7 @@ export async function fetchUpcomingSchedules({
 
   // Step B: Official HKIA Open Data API for remaining dates
   const uncoveredAfterAirLabs = targetDates.filter((d) => !byDate[d]);
-  if (uncoveredAfterAirLabs.length > 0 && typeof fetcher === 'function') {
+  if (useHkia && uncoveredAfterAirLabs.length > 0 && typeof fetcher === 'function') {
     for (const dStr of uncoveredAfterAirLabs) {
       const nextStr = addDaysToIsoDate(dStr, 1);
       const depRes = await getHkiaDay(dStr, false);
@@ -526,6 +590,7 @@ export async function fetchUpcomingSchedules({
       const arrTmrRes = await getHkiaDay(nextStr, true);
 
       const paired = pairLiveFlightsToRotations({
+        profile,
         dateStr: dStr,
         departures: depRes.records,
         arrivalsToday: arrTodayRes.records,
@@ -570,6 +635,7 @@ export async function fetchUpcomingSchedules({
         const obs = dowMap.get(targetDow);
         if (!obs) continue;
         const paired = pairLiveFlightsToRotations({
+          profile,
           dateStr: dStr,
           departures: obs.departures,
           arrivalsToday: obs.arrivalsToday,
@@ -586,18 +652,18 @@ export async function fetchUpcomingSchedules({
     }
   }
 
-  // Step C: Verified static Cathay A321neo NW26 fallback for any uncovered dates
+  // Step C: the profile's static timetable for any uncovered dates
   for (const dStr of targetDates) {
     if (byDate[dStr] && byDate[dStr].length > 0) continue;
     const dow = getIsoDow(dStr);
-    byDate[dStr] = A321NEO_ROTATIONS
+    byDate[dStr] = profile.rotations
       .filter((r) => r.daysOfWeek.includes(dow))
       .map((r) => ({
         ...r,
         liveDateStr: dStr,
-        scheduleSource: 'VERIFIED_NW26'
+        scheduleSource: r.scheduleSource || staticSource
       }));
-    sourceByDate[dStr] = 'VERIFIED_NW26';
+    sourceByDate[dStr] = staticSource;
   }
 
   let liveDateCount = 0;
@@ -621,13 +687,14 @@ export async function fetchUpcomingSchedules({
     }
   }
 
-  let provider = 'VERIFIED_NW26';
+  let provider = staticSource;
   if (hasAirlabs) provider = 'AIRLABS_LIVE';
   else if (liveDateCount > 0) provider = 'HKIA_LIVE';
   else if (rollingDateCount > 0) provider = 'HKIA_ROLLING_DOW';
 
   return {
     ok: true,
+    profileId: profile.id,
     provider,
     scope: normalizedScope,
     startDateStr: baseStart,

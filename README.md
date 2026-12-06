@@ -1,49 +1,188 @@
-# DispatchX / Cathay CrewLink // A321neo Flight Dispatch & MSFS 2024 ACARS
+# DispatchX // Multi-Airline Flight Dispatch & MSFS 2024 ACARS
 
-An airline-style crew rostering, seasonal pricing/demand simulator, SimBrief flight dispatch system, live real-world upcoming schedule synchronizer, and real-time **MSFS 2024 SimConnect ACARS tracker** built around Cathay Pacific's **Airbus A321neo (`32Q` / `32P`)** network from Hong Kong (`VHHH`), covering **33 verified A321neo outstations** and **45 verified real NW26 rotations (90 unique 3-digit `CX` flight numbers)**.
+Airline-style crew rostering, seasonal pricing/demand simulation, SimBrief dispatch and a real-time **MSFS 2024 SimConnect ACARS tracker**. Everything airline-specific lives in a **profile JSON file** in `profiles/`, so the same engine runs Cathay Pacific, a generated British Airways, or an airline you write yourself.
+
+Ships with one built-in profile: **Cathay Pacific A321neo** (Hong Kong hub, 33 A321neo outstations, 45 verified NW26 rotations, 18 real tails).
+
+
+## Real-world upcoming schedules
+
+With the bridge running (`npm start`), **My Roster → Sync Real Schedule** (and **Network → Sync Live Upcoming**) pull the airline's real upcoming flights via `GET /api/schedules/live?profile=<id>&startDate=YYYY-MM-DD&days=7&scope=a21n|all_cx`:
+
+1. **HKIA Open Data (zero-config)** — for profiles whose hub is Hong Kong (`"liveSchedule": {"hkia": true}`). Pulls official passenger departures and arrivals for the airline's operating (non-codeshare, non-cargo) flights with live gates and status. Dates beyond HKIA's horizon are projected from the recent 7-day real day-of-week pattern (`HKIA DOW`).
+2. **AirLabs (optional API key, any hub or airline)** — enter a key in **Fleet & Settings → Real-World Schedule Feed** (or set `AIRLABS_API_KEY`); the bridge forwards it in the `X-AirLabs-Key` header. Adds a live aircraft-type filter.
+3. **Static timetable fallback** — the profile's own rotations (for built-in Cathay: the verified NW26 timetable, 45 rotations / 90 flight numbers / 33 A321neo outstations) whenever offline or a feed has nothing for a date.
+
+Responses are cached for 15 minutes (`refresh=1` bypasses the cache). Real returns are only paired from real flights or the profile's verified partner flight; flight numbers are never invented.
 
 ---
 
-## Live Real-World Upcoming Schedule Retrieval
-
-When running via the local bridge (`npm start`), CrewLink exposes `GET /api/schedules/live` to retrieve real upcoming Cathay Pacific schedules automatically:
-1. **Zero-Config Primary (HKIA Open Data REST API)**: Pulls live/recent official Hong Kong International Airport passenger departures & arrivals (`CX` operating mainline 3-digit flights, excluding codeshares/cargo) with live HKG gate assignments and flight status. Future dates beyond HKIA's published horizon automatically project from HKIA's recent 7-day real Day-of-Week pattern (`HKIA DOW`).
-2. **Optional Multi-Day / Aircraft Filter (AirLabs API Key)**: Enter a free AirLabs API key under **Fleet & Settings → Real-World Schedule Feed** (or set `AIRLABS_API_KEY`) to filter upcoming schedules dynamically by real `A21N` aircraft type.
-3. **Offline Fallback**: Falls back seamlessly to the verified static Cathay Pacific NW26 A321neo timetable (`VERIFIED CX`) whenever offline.
-
----
-
-## Quick Start on Windows (with MSFS 2024)
+## Quick start (Windows + MSFS 2024)
 
 1. Install **Node.js 20+** from [nodejs.org](https://nodejs.org/).
-2. Copy or clone the `DispatchX` / `cathay-dispatch` folder onto your Windows PC.
-3. Double-click **`start-cathay-acars.bat`** (or run `npm install && npm start` in a terminal).
-4. Your browser opens **`http://127.0.0.1:3210`** automatically.
+2. Double-click **`start-cathay-acars.bat`** (name kept for compatibility) or run `npm install && npm start`.
+3. Your browser opens **http://127.0.0.1:3210**.
 
-### How Real-Time Flight Tracking Works
-1. Open **My Roster**, click **Sync Real Schedule** (or let CrewLink auto-sync on load), bid for a pairing (or pick up Open Time), and click **Open Dispatch Release →**.
-2. Click **Dispatch on SimBrief ↗** to generate your Operational Flight Plan.
-   - *(Optional)* Enter your **SimBrief Username** or **Pilot ID** in **Fleet & Settings** and click **Pull Latest SimBrief OFP** to load your route, block fuel, wind, and METARs back into CrewLink.
-3. Load your aircraft at the gate in **MSFS 2024** (`VHHH` or any assigned origin) and click **Arm ACARS** on the Dispatch Release card.
-4. CrewLink listens directly to MSFS 2024 via SimConnect (`node-simconnect` using `Protocol.SunRise` with `KittyHawk`/`FSX_SP2` fallback) and captures **OOOI** automatically:
-   - **OUT**: Engines started + parking brake released (or ground speed > 3 kt)
-   - **OFF**: Airborne > 35 ft AGL (2-tick debounce)
-   - **ON**: Touchdown at destination — captures pre-contact vertical speed (`fpm`) and verifies arrival airport proximity (`≤ 6 nm`)
-   - **IN**: Stationary (`GS < 2 kt`) and engines shut down at the arrival gate → automatically logs your **PIREP**, updates your pilot hours/rank, stamps the destination, updates the tail's station/hours, and saves to `career-save.json`.
+### Flying a roster
+1. **My Roster** → bid a pairing → **Open Dispatch Release**.
+2. **Dispatch on SimBrief** to build the OFP (optionally pull it back with your SimBrief username/pilot ID in *Fleet & Settings*).
+3. Load the aircraft in MSFS 2024 and press **Arm ACARS**. OOOI (OUT/OFF/ON/IN) is captured over SimConnect; at IN a PIREP is logged, hours/rank/stamps/tail location update, and the career is saved.
 
-### Testing Without MSFS Running
-Click **Run 30s Demo Flight** on the Dispatch Release card (or run `npm run demo`) to watch a full accelerated HKG → Dest OOOI flight complete and auto-log a PIREP.
+**No sim?** Use **Run 30s Demo Flight** (or `npm run demo`).
 
-### Optional: Running CrewLink on a Second PC Over LAN
-Set `SIMCONNECT_HOST` and `SIMCONNECT_PORT` before running `npm start` (and configure MSFS 2024 `SimConnect.xml` to listen on `0.0.0.0:5111`):
-```bat
-set SIMCONNECT_HOST=192.168.1.50
-set SIMCONNECT_PORT=5111
-node bridge/server.mjs
+**Second PC over LAN:** set `SIMCONNECT_HOST` / `SIMCONNECT_PORT` before `npm start` and make MSFS `SimConnect.xml` listen on `0.0.0.0:5111`.
+
+---
+
+## Airline profiles
+
+The header **profile selector** switches airline. *Fleet & Settings → Airline Profiles* lets you switch, rename/customise (FTL rules, header text, SimBrief ICAO, currency), save a copy, import/export JSON, and delete. Built-in profiles are read-only; save a copy to change them.
+
+### Profile JSON (`profiles/<id>.json`, `schemaVersion` 1)
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | File name must be `<id>.json`; id is lowercase letters/digits/hyphens |
+| `airline` | `iata`, `icao`, `name`, `callsign`, `country` |
+| `brand` | Header `title` / `subtitle` |
+| `hub` | IATA code of the home airport (must exist in `airports`) |
+| `currency` | `code`, `symbol`, `perUsd` (fares are stored in this currency) |
+| `ftl` | Duty-time rule set: `CAD371`, `EASA` or `FAR117` (simplified approximations, not legal advice) |
+| `staffIdPrefix`, `defaultPilot`, `ranks`, `regionLabels`, `defaultBids` | Pilot/career flavour |
+| `simbrief` | `airline` (ICAO code sent to SimBrief), `operatorName` |
+| `seasonality` | `monthly` factors, dated `events`, `dow` profile (defaults used when omitted) |
+| `activeFleet`, `fleets` | Fleet code → `variants` (weights, tanks, seating) and `aircraft` (reg, variant, SELCAL, start location) |
+| `airports` | IATA → `icao`, `name`, `lat`, `lon`, `elevation`, `utcOffset`, optional OpenFlights `dst` letter, `region` |
+| `rotations` | Hub round trips: `id`, `fleet`, `dest`, `outFlt`/`inFlt`, `depHubLocal`, block/turn minutes, `patternType` (`turn`/`layover`/`either`), `daysOfWeek`, reference fares, cargo profile |
+
+Profiles are validated on save and load; the API returns a list of problems for malformed files.
+
+### Real Flights tab (OpenFlights, no API key)
+
+The **Real Flights** tab searches real airlines, airports and routes from the [OpenFlights](https://openflights.org/data.html) dataset and can **generate a new profile** from any airline: pick the airline, hub, aircraft type and fleet size and DispatchX builds the rotations, fleet, airports and tails.
+
+- Nothing is downloaded until you click **Download OpenFlights data** (three files, cached in `cache/openflights/`, which is git-ignored). Re-download any time.
+- OpenFlights routes have **no schedules, flight numbers or fares**, and the data is from about 2017. The *route network and equipment types are real*; departure times, flight numbers, fares and tail registrations are **generated**. Block times come from distance and cruise speed.
+- Data © OpenFlights contributors, [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Aircraft data in `data/aircraft-types.js` is approximate.
+
+### Fuel release & GSX Pro refuelling
+
+On the **Dispatch Release** tab, the **Fuel Release** card works like a signed fuel slip:
+
+1. Review the planned block fuel and choose any captain extra fuel (Loadsheet & Fuel Planner).
+2. **Sign Fuel Release**: the signed *final fuel on board* is the go-ahead for refuelling.
+3. Enter that figure in your aircraft's own fuel planner / EFB / MCDU (FlyByWire, PMDG, Fenix, iniBuilds, etc.) and request refuelling in GSX. Tick *Ask GSX to start refuelling when I sign* to have DispatchX try to do the request for you.
+4. The card tracks fuel on board against the release: **Released → Refuelling → Complete**, or **Discrepancy** if loading stops outside tolerance (±1 %, minimum 100 kg). At OUT the result is frozen, so a short or over-fuelled departure is recorded. If you change the plan or tail after signing, the release is marked stale and must be signed again.
+
+What DispatchX can and cannot do:
+
+- GSX Pro has no documented way to ask it for a specific fuel quantity. The quantity comes from your aircraft's fuel system; DispatchX does not set it. Fuel on board (from SimConnect) is the source of truth for "complete".
+- GSX's refuel service state is read from `L:FSDT_GSX_REFUELING_STATE` and shown for information. The value meanings (1 not available … 5 in progress, 6 completed) come from community documentation, not FSDT, so the raw number is displayed too.
+- The optional automatic request writes `L:FSDT_GSX_MENU_OPEN` / `L:FSDT_GSX_MENU_CHOICE`. These are undocumented and GSX's menu order changes with context, so you must enter the menu entry number of "Refuelling" yourself (0 = first line). Only requested on the ground with engines off. If GSX does not react within 20 s the card tells you to request it manually.
+- **These GSX parts have not been tested against a real MSFS 2024 + GSX Pro install.** The sign-off, tracking and bridge logic are covered by tests; a *Simulate GSX Refuel (practice)* button lets you try the whole flow without the sim.
+
+### Maintenance: random defects, deferrals and releases
+
+After every logged flight there is a chance (set in *Fleet & Settings → Random technical defects*: Off / Rare ~1 in 33 / Normal ~1 in 14 / Frequent ~1 in 7) that the aircraft comes back with a tech log defect, for example a thrust reverser, autobrake, APU, pack, autoland or ADIRU fault, or a no-go item such as an anti-skid or hydraulic leak. Defects belong to the tail, so the next dispatch on that tail sees them.
+
+On the **Dispatch Release** tab, the **Tech Log** card for the selected tail offers:
+
+- **Engineer: attempt fix.** Costs engineering time (a technical delay shown on the card), and can fail. Each further attempt is likelier to work.
+- **Defer per MEL.** Only for MEL items. They get a repair interval in simulated days (cat A 1, B 3, C 10, D 120). If the sim date passes the due date the aircraft is grounded again.
+- **Sign Maintenance Release.** Required once every open item is rectified or deferred. Signing is invalidated if the set of deferred defects changes.
+- **No-go items** cannot be deferred: the tail is AOG until rectified. Pick another tail from the tail selector (tails show AOG / DEFECT / MEL tags).
+
+Deferred defects change the release: extra fuel, a lower maximum landing weight, a capped cruise level, unusable fuel, and a list of restrictions (also written into the SimBrief remarks and the MCDU brief). Arming ACARS and signing the fuel release are blocked until the aircraft is released.
+
+A defect that an engineer "fixed" may **reappear on the next flight** as a flagged repeat defect. Each recurrence makes a cure harder and the next recurrence likelier. The catalogue (`data/defects.js`) is simulation-grade, not a real MEL.
+
+### Maintenance Control (automatic engineering)
+
+*Fleet & Settings → Engineering mode* defaults to **Automatic**. In this mode the pilot never clicks *attempt fix*, *defer* or *sign release*:
+
+- **MEL item:** Maintenance Control makes up to two attempts. If it still cannot be rectified it is deferred under its MEL category, the release is signed by "Maintenance Control", and the restrictions appear on the release.
+- **No-go item:** up to three attempts. If it still cannot be fixed the tail is **AOG awaiting parts** with a return date (1–3 simulated days). A replacement tail at the same station is selected automatically, preferring the same variant; if none exists the Dispatch tab says so and blocks ACARS arming and fuel release.
+- **Expired MEL / due date / AOG expiry:** checked whenever the sim date changes and at app start. Expired items are worked automatically; a failure grounds the tail again.
+- Every action appears in the **Ops Control inbox** and the header unread badge. The Tech Log card becomes read-only ("Maintenance Control") and shows status, deferrals with due dates/restrictions, technical delay and recent messages.
+
+Choose **Manual** to get the original clickable buttons and behaviour back. The engine primitives in `engine/maintenance.js` are unchanged; `engine/maintenance-control.js` composes them.
+
+### IOC (Integrated Operations Control) events
+
+The **Ops Control · IOC Inbox** card at the top of Dispatch Release shows ACARS-style telex traffic, and the header shows unread/critical counts. CRITICAL messages need **Acknowledge**; other messages are marked read when the card is viewed. HTML in messages is escaped.
+
+*Fleet & Settings → IOC events*: **Off | Realistic | Normal (default) | Frequent**. Events are scheduled **once when the flight is armed**, so the sequence is reproducible and survives SSE reconnects:
+
+- **MEDICAL** (minor / moderate / severe): IOC ranks diversion airports ahead of the aircraft using runway length, ARFF category and distance, excludes airports behind the aircraft and (by default) airports without ops data, and posts a **DIVERT** or **CONTINUE** recommendation with concrete candidates and ETAs. The pilot decides; nothing is forced in the simulator. An actual diversion is recorded in the PIREP/logbook with `divertReason` and per-event outcomes (`DIVERTED` / `CONTINUED` / `NONE`). A medical diversion is not on time.
+- **FUEL_LEAK_INFLIGHT**: first a "FUEL CHECK" advisory; if fuel on board then falls faster than expected for three consecutive samples, a CRITICAL "SUSPECTED FUEL LEAK — CONSIDER DIVERSION" message with the nearest suitable airports.
+- **FUEL_LEAK_GROUND** is represented by defect `28-11-01` (no-go), so it flows through Maintenance Control rather than the in-flight monitor.
+
+Unknown/unimplemented event types from a future research catalogue are ignored safely. Event rates are **research-based simulation values**, not a safety or operational model.
+
+#### Fuel leak applied to the simulator (experimental)
+
+*Fleet & Settings → Apply fuel leak to simulator* is **Off by default**. When On, the bridge asks `SimConnectClient.applyFuelLeak(kg)` to write reduced tank quantities. This path is **experimental and unverified**: whether MSFS 2024 and add-on aircraft honour the writes depends on the aircraft. It is a **no-op returning `false`** when the simulator is not connected or tank data is unavailable, and it **never runs in demo mode**. The pure IOC advisories work with the setting Off.
+
+### Tankering (IOC)
+
+For an outbound leg with a return sector, DispatchX compares the dated origin/destination fuel price index and models the cost of carrying fuel:
+
+- carrying `X` kg for `T` hours burns `X·p·T` extra (`p` = burn penalty per hour, default 0.03);
+- the remaining `X·(1 − p·T)` replaces fuel bought at the destination;
+- recommendation requires `Pdest/Porig > 1/(1 − p·T)` and a minimum net saving.
+
+Extra fuel is rounded down to 50 kg and capped by the return sector's trip+contingency need, remaining tank capacity, MTOW headroom and **MLW headroom at destination**. Every binding cap is explained in the advice and in the Ops inbox.
+
+*Fleet & Settings → Tankering*: **Auto (default)** adds the recommendation to the release automatically; **Advise only** shows an **Apply** button; **Off** ignores it. Tankered fuel is a separate **"Tankering (IOC)"** line, is **not** part of the captain's 2,500 kg extra-fuel clamp, and is still subject to MTOW/MLW/max-fuel protection. The fuel-release card compares fuel on board against `blockFuelKg`, which includes tankered fuel. `tankerFuelKg` / `tankerSavingUsd` are recorded in the PIREP/logbook and the career stat `tankerSavingsUsd`.
+
+### Data files and limits
+
+| File | Contents | Limit |
+|---|---|---|
+| `data/fuel-prices.js` (`FUEL_PRICES`) | `asOf`, USD/kg baseline and per-ICAO index (from `docs/research/fuel-prices.seed.json`) | A **dated index, not live prices**. The baseline is derived from the US Gulf Coast jet fuel spot price; per-airport indices are **estimates** because airline contract prices are confidential. A banner warns when the data is older than 90 days. |
+| `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway and surface for 35 airports (OurAirports) | ARFF category and 24 h flag are **not published** and stay unknown. VDTI (Phnom Penh) has no runway data and is only offered when "allow unknown ops" is on. |
+| `data/ioc-events.js` (`IOC_EVENTS`) | event labels, per-flight game rates, severity mix, phases, typical delays (research) plus simulator tuning (trigger window, diversion timing, leak kg/min) | Real-world rates for fuel leaks, tail swaps, MEL and AOG are **estimates**; this is a game model, not an operational risk model. |
+| `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |
+
+The three research modules import generated files in `data/generated/`. To refresh them from an updated seed:
+
+```bash
+node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/generated/fuel-prices.seed.js FUEL_PRICES_SEED
+node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/generated/airport-ops.seed.js AIRPORT_OPS_SEED
+node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/generated/ioc-events.seed.js IOC_EVENTS_SEED
 ```
 
-### Automated Tests
+The runtime **never** fetches prices or catalogues over the network. SimConnect fuel-write and failure triggering on third-party airliners has not been tested against the simulator, so the in-sim fuel-leak effect is experimental.
+
+### Career modes
+
+*Fleet & Settings → Career mode*:
+
+- **Separate career per airline**: each profile has its own hours, rank, logbook and stamps.
+- **One shared pilot career**: pilot record, hours, logbook and stamps follow you; tails, bids and roster settings stay per airline.
+
+Switching modes keeps your data: moving to shared mode adopts the career of the airline you are currently on as the shared pilot record (other airlines' separate careers are kept and come back if you switch to per-airline mode). Saves are stored in the browser (`dispatchx_career_store_v2`) and mirrored to `career-save.json` by the bridge. Old single-airline saves are migrated automatically.
+
+---
+
+## Bridge API & security
+
+`bridge/server.mjs` serves the UI and a small local API (SSE for live ACARS). Compared with earlier versions:
+
+- Cross-origin browser **writes are rejected (403)**, and CORS is granted only to the bridge's own origin and localhost/same-host origins. No wildcard.
+- Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
+- Request bodies are limited to 8 MB.
+
+Main endpoints: `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
+
+IOC SSE: the common payload now includes `ioc: { events, messages, fired, leak }`, and newly fired events are also broadcast as a named `ioc` SSE event. `/api/ioc/test-event` is a practice endpoint available only when the simulator is not connected; `/api/ioc/ack` marks messages read.
+
+## Tests
+
 ```bash
 npm test
 ```
 
+Covers the engine (demand, loadsheet, roster/FTL, career), the ACARS tracker and bridge, profile API and protection, career-store modes, static allowlist/CORS, and OpenFlights parsing/generation using offline fixtures. The live OpenFlights download is not exercised by the tests.
+
+New in the IOC/automation build: `tests/maintenance-control.test.mjs` (automatic fix/defer/release/AOG, expiry, replacement tail, messages), `tests/tankering.test.mjs` (break-even, caps, rounding, unchanged release, fuel data), `tests/ioc.test.mjs` (inbox, diversion ranking, fuel deviation, leak simulator, bridge `/api/ioc/*`, career defaults) and `tests/ioc-monitor.test.mjs` (deterministic scheduling, fire-once, staged leak). All tests use injected RNG/clock and offline fixtures; the bridge tests use loopback HTTP only.

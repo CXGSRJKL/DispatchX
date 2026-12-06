@@ -2,8 +2,7 @@
  * Flight Dispatch Loadsheet, Navigation Geometry, Fuel Planner & Weight/Balance Engine
  */
 
-import { AIRPORTS, getEffectiveIcao } from '../data/airports.js';
-import { getActiveFleet, getVariantSpec } from '../data/fleets.js';
+import { getFleet, getVariantSpec, getEffectiveIcao, airportUtcOffset, formatFlightNumber } from './profile.js';
 
 const EARTH_RADIUS_NM = 3440.065;
 const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -66,7 +65,7 @@ export function localToUtc(localDateStr, localTimeHHMM, utcOffsetHours) {
   };
 }
 
-export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport) {
+export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport, maxFl = null) {
   const eastbound = bearingDeg >= 0 && bearingDeg < 180;
   let fl;
 
@@ -82,8 +81,18 @@ export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, des
     fl = eastbound ? 370 : 380;
   }
 
+  // A deferred defect may cap the cruise level: take the highest level for this direction at or below it
+  if (maxFl && fl > maxFl) {
+    const levels = eastbound ? [210, 290, 310, 330, 350, 370] : [220, 300, 320, 340, 360, 380];
+    fl = levels.filter((l) => l <= maxFl).pop() || (maxFl >= 280 ? 280 : 240);
+  }
+
   const metricAirspace = Boolean(origAirport.metricAirspace || destAirport.metricAirspace);
   const metricMap = {
+    240: 'S0730',
+    280: 'S0850',
+    310: 'S0950',
+    320: 'S0980',
     210: 'S0630',
     220: 'S0660',
     290: 'S0890',
@@ -115,26 +124,35 @@ export function computeDynamicCostIndex(demandTier, blockMin, baseCI = 25) {
 }
 
 /**
- * Build a complete Cathay Pacific operational flight dispatch release & loadsheet.
+ * Build a complete operational flight dispatch release & loadsheet for the given airline profile.
  */
 export function buildDispatchRelease({
+  profile,
   leg,
   aircraft,
   demand,
   extraFuelKg = 0,
-  pilotProfile = { name: 'A. WONG', staffId: 'CX84210', rank: 'SO' },
-  useLegacyKti = false
+  tankerFuelKg = 0,
+  pilotProfile = null,
+  useLegacyKti = false,
+  maintenance = null
 }) {
-  const fleet = getActiveFleet();
-  const variant = getVariantSpec(aircraft.variant, fleet.code);
-  const origAirport = AIRPORTS[leg.orig];
-  const destAirport = AIRPORTS[leg.dest];
+  const fleet = getFleet(profile, leg.fleetCode || aircraft.fleet);
+  const variant = getVariantSpec(profile, aircraft.variant, fleet.code);
+  const origAirport = profile.airports[leg.orig];
+  const destAirport = profile.airports[leg.dest];
+  const pilot = pilotProfile || profile.defaultPilot;
+  const fmtKg = (n) => Number(n).toLocaleString('en-US');
   const origIcao = getEffectiveIcao(origAirport, useLegacyKti);
   const destIcao = getEffectiveIcao(destAirport, useLegacyKti);
   const altnIcao = destAirport.altn;
 
   const { distanceNm, bearingDeg } = calcDistanceAndBearing(origAirport, destAirport);
-  const cruise = selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport);
+  // Deferred defects (accepted under the simulated MEL) restrict the operation
+  const mx = maintenance?.effects || null;
+  const mlwKg = variant.mlwKg - (mx?.mlwPenaltyKg || 0);
+  const maxFuelKg = variant.maxFuelKg - (mx?.usableFuelPenaltyKg || 0);
+  const cruise = selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport, mx?.maxFlightLevel || null);
   const costIndex = computeDynamicCostIndex(demand.demandTier, leg.blockMin, fleet.baseCI);
 
   // Block time & estimated air time
@@ -143,17 +161,19 @@ export function buildDispatchRelease({
   const airMin = Math.max(35, leg.blockMin - taxiOutMin - taxiInMin);
   const airHours = airMin / 60;
 
-  // Weights: 84 kg standard adult+carry-on ICAO/Cathay regional mass
+  // Weights: standard adult + carry-on mass (84 kg unless the profile overrides it)
   const oewKg = variant.oewKg;
-  const paxWeightKg = demand.totalPax * 84;
+  const paxMassKg = profile.paxMassKg || 84;
+  const paxWeightKg = demand.totalPax * paxMassKg;
   const baggageKg = demand.baggageKg;
 
   // Fuel calculation (iterative adjustment for payload weight)
   const taxiFuelKg = Math.round((taxiOutMin * 14 + 30) / 10) * 10;
   const rawTripBurn = airHours * fleet.burnKgPerHr + fleet.climbBiasKg + (distanceNm * 0.14);
-  const alternateFuelKg = destAirport.region === 'CN' ? 1280 : 1380;
+  const alternateFuelKg = destAirport.altnFuelKg || 1380;
   const finalReserveKg = fleet.finalReserveKg; // 1,150 kg (30 min hold)
   const clampedExtraKg = Math.max(0, Math.min(2500, Math.round(extraFuelKg / 50) * 50));
+  const requestedTankerKg = Math.max(0, Math.round(Number(tankerFuelKg) / 50) * 50 || 0);
 
   // Initial freight capped to hold limit
   let freightKg = Math.min(demand.targetFreightKg, variant.maxCargoHoldKg);
@@ -164,25 +184,28 @@ export function buildDispatchRelease({
   if (baseNonFreightZfw + freightKg > variant.mzfwKg) {
     freightKg = Math.max(0, variant.mzfwKg - baseNonFreightZfw);
     payloadRestricted = true;
-    restrictionReason = 'Capped by MZFW (75,600 kg)';
+    restrictionReason = `Capped by MZFW (${fmtKg(variant.mzfwKg)} kg)`;
   }
 
   // Refine trip fuel using actual ZFW factor
   let zfwKg = baseNonFreightZfw + freightKg;
   const weightMultiplier = 0.92 + ((zfwKg - oewKg) / (variant.mzfwKg - oewKg)) * 0.14;
-  const tripFuelKg = Math.round((rawTripBurn * weightMultiplier) / 10) * 10;
+  const baseTripFuelKg = Math.round((rawTripBurn * weightMultiplier) / 10) * 10;
+  const mxFuelPenaltyKg = mx?.fuelPenaltyPct ? Math.round((baseTripFuelKg * mx.fuelPenaltyPct) / 10) * 10 : 0;
+  const tripFuelKg = baseTripFuelKg + mxFuelPenaltyKg;
   const contingencyFuelKg = Math.max(200, Math.round((tripFuelKg * 0.05) / 10) * 10);
-  const takeoffFuelKg = tripFuelKg + contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
-  const landingFuelKg = contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
-  let blockFuelKg = takeoffFuelKg + taxiFuelKg;
+  let takeoffFuelKg = tripFuelKg + contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
+  let landingFuelKg = contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
+  const baseBlockFuelKg = takeoffFuelKg + taxiFuelKg;
+  let blockFuelKg = baseBlockFuelKg;
 
   // Enforce MLW and MTOW structural protection by trimming freight if ever needed
-  if (zfwKg + landingFuelKg > variant.mlwKg) {
-    const excessMlw = zfwKg + landingFuelKg - variant.mlwKg;
+  if (zfwKg + landingFuelKg > mlwKg) {
+    const excessMlw = zfwKg + landingFuelKg - mlwKg;
     freightKg = Math.max(0, freightKg - excessMlw);
     zfwKg = baseNonFreightZfw + freightKg;
     payloadRestricted = true;
-    restrictionReason = 'Freight trimmed for MLW (79,200 kg)';
+    restrictionReason = `Freight trimmed for MLW (${fmtKg(mlwKg)} kg${mx?.mlwPenaltyKg ? ', reduced by deferred defects' : ''})`;
   }
 
   if (zfwKg + takeoffFuelKg > variant.mtowKg) {
@@ -190,26 +213,41 @@ export function buildDispatchRelease({
     freightKg = Math.max(0, freightKg - excessMtow);
     zfwKg = baseNonFreightZfw + freightKg;
     payloadRestricted = true;
-    restrictionReason = 'Freight trimmed for MTOW (93,500 kg)';
+    restrictionReason = `Freight trimmed for MTOW (${fmtKg(variant.mtowKg)} kg)`;
   }
 
-  if (blockFuelKg > variant.maxFuelKg) {
-    blockFuelKg = variant.maxFuelKg;
-  }
+  // IOC tankered fuel is separate from captain extra fuel and is not subject to the 2,500 kg clamp.
+  // It is still limited by the remaining tank capacity, MTOW headroom and MLW headroom; if a limit
+  // binds, the tankered quantity is reduced (freight is never trimmed for tankering).
+  const tankerCaps = [
+    requestedTankerKg,
+    Math.max(0, maxFuelKg - baseBlockFuelKg),
+    Math.max(0, variant.mtowKg - (zfwKg + takeoffFuelKg)),
+    Math.max(0, mlwKg - (zfwKg + landingFuelKg))
+  ];
+  const tankerLimitKg = Math.min(...tankerCaps);
+  const tankerFuelKgFinal = tankerLimitKg >= 50 ? Math.floor(tankerLimitKg / 50) * 50 : 0;
+  const tankerCapped = tankerFuelKgFinal < requestedTankerKg;
+
+  takeoffFuelKg += tankerFuelKgFinal;
+  landingFuelKg += tankerFuelKgFinal;
+  blockFuelKg = baseBlockFuelKg + tankerFuelKgFinal;
+  if (blockFuelKg > maxFuelKg) blockFuelKg = maxFuelKg;
 
   const towKg = zfwKg + takeoffFuelKg;
   const lwKg = zfwKg + landingFuelKg;
   const totalPayloadKg = paxWeightKg + baggageKg + freightKg;
 
-  // Realistic A321neo CG (%MAC) and Stabilizer Trim calculation
+  // Approximate narrowbody-style CG (%MAC) and stabilizer trim estimate
   const payloadRatio = totalPayloadKg / (variant.mzfwKg - oewKg);
-  const zfwMacPct = Number((25.2 + payloadRatio * 4.4 + (demand.paxJ / 12) * 0.8).toFixed(1));
+  const zfwMacPct = Number((25.2 + payloadRatio * 4.4 + (variant.businessSeats > 0 ? demand.paxJ / variant.businessSeats : 0) * 0.8).toFixed(1));
   const stabTrimVal = Number((0.4 - (zfwMacPct - 27.0) * 0.14).toFixed(1));
   const stabTrim = stabTrimVal >= 0 ? `UP ${stabTrimVal.toFixed(1)}` : `DN ${Math.abs(stabTrimVal).toFixed(1)}`;
 
   // UTC conversions
-  const depUtc = localToUtc(leg.dateStr, leg.stdLocal, origAirport.utcOffset);
-  const arrUtc = localToUtc(leg.arrDateStr || leg.dateStr, leg.staLocal, destAirport.utcOffset);
+  const depUtc = localToUtc(leg.dateStr, leg.stdLocal, airportUtcOffset(origAirport, leg.dateStr));
+  const arrDate = leg.arrDateStr || leg.dateStr;
+  const arrUtc = localToUtc(arrDate, leg.staLocal, airportUtcOffset(destAirport, arrDate));
 
   const steh = Math.floor(leg.blockMin / 60);
   const stem = String(leg.blockMin % 60).padStart(2, '0');
@@ -219,14 +257,26 @@ export function buildDispatchRelease({
   const destGateIdx = (Number(leg.fltNumDigits) + destAirport.iata.charCodeAt(1)) % destAirport.gates.length;
 
   return {
-    releaseId: `CX-REL-${leg.dateStr.replace(/-/g, '')}-${leg.fltNumDigits}`,
+    releaseId: `${profile.airline.iata}-REL-${leg.dateStr.replace(/-/g, '')}-${leg.fltNumDigits}`,
+    profileId: profile.id,
     fleetCode: fleet.code,
     fleetName: fleet.name,
-    airlineIata: 'CX',
-    airlineIcao: 'CPA',
+    fleetSpec: {
+      simbriefDefaultType: fleet.simbriefDefaultType,
+      cat: fleet.cat,
+      equip: fleet.equip,
+      transponder: fleet.transponder,
+      pbn: fleet.pbn
+    },
+    airlineIata: profile.airline.iata,
+    airlineIcao: profile.airline.icao,
+    airlineName: profile.airline.name || profile.name,
+    simbriefAirline: profile.simbrief.airline,
+    operatorName: profile.simbrief.operatorName,
+    currencyCode: profile.currency.code,
     fltNumDigits: leg.fltNumDigits,
-    flightNumber: `CX${leg.fltNumDigits}`,
-    callsign: `CPA${leg.fltNumDigits}`,
+    flightNumber: formatFlightNumber(profile, leg.fltNumDigits),
+    callsign: `${profile.airline.icao}${leg.fltNumDigits}`,
     orig: leg.orig,
     dest: leg.dest,
     origIcao,
@@ -235,9 +285,9 @@ export function buildDispatchRelease({
     origName: origAirport.city,
     destName: destAirport.city,
     origGate: leg.liveGate || leg.depGate || origAirport.gates[gateIdx],
-    destGate: origAirport.iata === 'HKG' ? destAirport.gates[destGateIdx] : (leg.liveStand || destAirport.gates[destGateIdx]),
+    destGate: origAirport.iata === profile.hub ? destAirport.gates[destGateIdx] : (leg.liveStand || destAirport.gates[destGateIdx]),
     liveStatus: leg.liveStatus || null,
-    scheduleSource: leg.scheduleSource || 'VERIFIED_NW26',
+    scheduleSource: leg.scheduleSource || 'PROFILE_STATIC',
     dateStr: leg.dateStr,
     stdLocal: leg.stdLocal,
     staLocal: leg.staLocal,
@@ -271,7 +321,7 @@ export function buildDispatchRelease({
       towKg,
       mtowKg: variant.mtowKg,
       lwKg,
-      mlwKg: variant.mlwKg,
+      mlwKg,
       zfwMacPct,
       stabTrim,
       payloadRestricted,
@@ -283,12 +333,26 @@ export function buildDispatchRelease({
       alternateFuelKg,
       finalReserveKg,
       extraFuelKg: clampedExtraKg,
+      tankerFuelKg: tankerFuelKgFinal,
+      tankerRequestedKg: requestedTankerKg,
+      tankerCapped,
       taxiFuelKg,
       takeoffFuelKg,
       landingFuelKg,
       blockFuelKg,
-      maxFuelKg: variant.maxFuelKg
+      maxFuelKg,
+      mxPenaltyKg: mxFuelPenaltyKg
     },
-    pilotProfile
+    maintenance: maintenance
+      ? {
+          status: maintenance.status,
+          techDelayMin: maintenance.techDelayMin || 0,
+          restrictions: [...(mx?.restrictions || [])],
+          landingDistFactor: mx?.landingDistFactor || 1,
+          maxFlightLevel: mx?.maxFlightLevel || null,
+          deferred: (maintenance.deferred || []).map((d) => ({ id: d.id, title: d.title, category: d.category, dueDate: d.dueDate }))
+        }
+      : null,
+    pilotProfile: pilot
   };
 }

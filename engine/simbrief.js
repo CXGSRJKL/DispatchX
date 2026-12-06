@@ -2,8 +2,6 @@
  * SimBrief Dispatch Redirect URL Builder & MCDU / EFB Scratchpad Formatter
  */
 
-import { getActiveFleet } from '../data/fleets.js';
-
 const KG_TO_KLBS = 2.20462262 / 1000;
 
 function toKlbs(kg) {
@@ -16,10 +14,10 @@ function toKlbs(kg) {
  * and `cargo` is sent in metric tonnes when `units=KGS`.
  */
 export function buildSimBriefUrl(release, settings = {}) {
-  const fleet = getActiveFleet();
+  const fleet = release.fleetSpec;
   const params = new URLSearchParams();
 
-  params.set('airline', 'CPA');
+  params.set('airline', release.simbriefAirline);
   params.set('fltnum', String(release.fltNumDigits));
   params.set('callsign', release.callsign);
   params.set('orig', release.origIcao);
@@ -66,10 +64,11 @@ export function buildSimBriefUrl(release, settings = {}) {
   }
 
   const remarks = [
-    `CATHAY DISPATCH ${release.releaseId}`,
+    `${release.airlineName.toUpperCase()} DISPATCH ${release.releaseId}`,
     `CFG ${release.variant.code} (${release.demand.paxJ}J/${release.demand.paxY}Y LF ${release.demand.loadFactorPct}%)`,
-    `DEMAND ${release.demand.demandTier} (EST Y HKD${release.demand.estEconomyFareHKD})`,
-    `FREIGHT ${release.weights.freightKg}KG (${release.demand.cargoCommodity})`
+    `DEMAND ${release.demand.demandTier} (EST Y ${release.currencyCode}${release.demand.estEconomyFare})`,
+    `FREIGHT ${release.weights.freightKg}KG (${release.demand.cargoCommodity})`,
+    ...(release.maintenance?.deferred?.length ? [`MEL ${release.maintenance.deferred.map((d) => d.title.toUpperCase()).join('; ')}`] : [])
   ].join(' | ');
   params.set('manualrmk', remarks);
 
@@ -85,7 +84,7 @@ export function buildSimBriefUrl(release, settings = {}) {
       equip: fleet.equip,
       transponder: fleet.transponder,
       pbn: fleet.pbn,
-      extrarmk: `OPR/CATHAY PACIFIC REG/${release.aircraft.reg.replace('-', '')} SEL/${release.aircraft.selcal}`,
+      extrarmk: `OPR/${release.operatorName} REG/${release.aircraft.reg.replace('-', '')} SEL/${release.aircraft.selcal}`,
       maxpax: String(release.variant.seats),
       oew: toKlbs(release.variant.oewKg),
       mzfw: toKlbs(release.variant.mzfwKg),
@@ -109,7 +108,7 @@ export function formatMcduBriefing(release) {
   const w = release.weights;
   const f = release.fuel;
   return [
-    `CATHAY PACIFIC FLIGHT DISPATCH RELEASE // ${release.releaseId}`,
+    `${release.airlineName.toUpperCase()} FLIGHT DISPATCH RELEASE // ${release.releaseId}`,
     `FLT: ${release.flightNumber} (${release.callsign})   DATE: ${release.simbriefDate}`,
     `ROUTE: ${release.origIcao}/${release.orig} (GATE ${release.origGate}) -> ${release.destIcao}/${release.dest} (GATE ${release.destGate})   ALTN: ${release.altnIcao}`,
     `SCHED: STD ${release.stdUtc}Z (${release.stdLocal}L)  STA ${release.staUtc}Z (${release.staLocal}L)  BLK ${Math.floor(release.blockMin / 60)}:${String(release.blockMin % 60).padStart(2, '0')}`,
@@ -117,6 +116,9 @@ export function formatMcduBriefing(release) {
     `INIT: CRZ ${release.cruise.display}  CI ${release.costIndex}  DIST ${release.distanceNm} NM`,
     `LOAD: ${release.demand.paxJ}J + ${release.demand.paxY}Y = ${release.demand.totalPax}/${release.variant.seats} (${release.demand.loadFactorPct}%)  BAGS ${release.demand.checkedBagsCount} (${w.baggageKg} KG)  FREIGHT ${w.freightKg} KG`,
     `MASS: OEW ${w.oewKg}  ZFW ${w.zfwKg}/${w.mzfwKg} (${w.zfwMacPct}% MAC / ${w.stabTrim})  TOW ${w.towKg}/${w.mtowKg}  LW ${w.lwKg}/${w.mlwKg}`,
-    `FUEL: TRIP ${f.tripFuelKg}  CONT ${f.contingencyFuelKg}  ALTN ${f.alternateFuelKg}  FINRES ${f.finalReserveKg}  EXTRA ${f.extraFuelKg}  TAXI ${f.taxiFuelKg}  BLOCK ${f.blockFuelKg} KG`
+    `FUEL: TRIP ${f.tripFuelKg}  CONT ${f.contingencyFuelKg}  ALTN ${f.alternateFuelKg}  FINRES ${f.finalReserveKg}  EXTRA ${f.extraFuelKg}  TAXI ${f.taxiFuelKg}  BLOCK ${f.blockFuelKg} KG`,
+    ...(release.maintenance?.deferred?.length
+      ? [`MEL: ${release.maintenance.deferred.map((d) => `${d.title} (CAT ${d.category}, DUE ${d.dueDate})`).join('; ')}`, ...release.maintenance.restrictions.map((r) => `MEL RESTRICTION: ${r}`)]
+      : [])
   ].join('\n');
 }

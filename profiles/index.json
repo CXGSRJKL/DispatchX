@@ -1,0 +1,21 @@
+{
+  "profiles": [
+    {
+      "id": "cathay-a321neo",
+      "name": "Cathay Pacific · A321neo Regional",
+      "builtin": true,
+      "airline": {
+        "iata": "CX",
+        "icao": "CPA",
+        "name": "Cathay Pacific"
+      },
+      "hub": "HKG",
+      "fleetName": "Airbus A321neo",
+      "aircraftCount": 18,
+      "rotationCount": 45,
+      "airportCount": 42,
+      "ftl": "CAD371",
+      "sourceType": "builtin"
+    }
+  ]
+}

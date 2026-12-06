@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cathay CrewLink // A321neo Flight Dispatch System</title>
-  <meta name="description" content="Cathay Pacific CrewLink Flight Dispatch System with A321neo regional network, seasonal pricing & load modeling, PBS crew rostering, CAD 371 FTL checks, loadsheet, and one-click SimBrief dispatch." />
+  <title>DispatchX // Multi-Airline Flight Dispatch</title>
+  <meta name="description" content="DispatchX multi-airline flight dispatch: switchable airline profiles, real-route search, seasonal pricing & load modeling, PBS crew rostering, FTL checks, loadsheets, MSFS 2024 ACARS, and one-click SimBrief dispatch." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -13,15 +13,16 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">CX</div>
+        <div id="brand-mark" class="brand-mark" aria-hidden="true">CX</div>
         <div>
-          <h1 class="brand-title">Cathay CrewLink // Flight Dispatch</h1>
-          <div class="brand-sub">VHHH Crew Base · Airbus A321neo (32Q / 32P) Line Operations</div>
+          <h1 id="brand-title" class="brand-title">Cathay CrewLink // Flight Dispatch</h1>
+          <div id="brand-sub" class="brand-sub">VHHH Crew Base · Airbus A321neo (32Q / 32P) Line Operations</div>
         </div>
       </div>
 
       <div class="pilot-bar">
         <span id="hdr-acars-pill" class="status-chip mono">ACARS: Offline</span>
+        <button id="hdr-ops-badge" type="button" class="status-chip mono" style="display:none;border:none;cursor:pointer;" title="Unread operations messages">OPS</button>
         <span id="hdr-schedule-pill" class="badge badge-slate mono">Schedule: Verified CX NW26</span>
         <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
         <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
@@ -30,12 +31,8 @@
           <span>Sim Date:</span>
           <input id="global-sim-date" type="date" class="mono" style="border:none;background:transparent;color:inherit;font-size:12px;font-weight:600;" />
         </label>
-        <select id="global-fleet-select" class="select" style="width:auto;padding:5px 8px;font-size:12px;" aria-label="Active Fleet Selection">
-          <option value="A21N">A321neo (Active)</option>
-          <option value="A333" disabled>A330-300 (Unlocks @ SFO 85h)</option>
-          <option value="A359" disabled>A350-900 (Unlocks @ CAPT 150h)</option>
-          <option value="B77W" disabled>B777-300ER (Unlocks @ STC 250h)</option>
-        </select>
+        <select id="global-profile-select" class="select" style="width:auto;max-width:260px;padding:5px 8px;font-size:12px;" aria-label="Active Airline Profile"></select>
+        <select id="global-fleet-select" class="select" style="width:auto;padding:5px 8px;font-size:12px;" aria-label="Active Fleet Selection"></select>
         <button id="theme-toggle-btn" type="button" class="btn btn-sm" aria-label="Toggle Light or Dark theme">Dark Mode</button>
       </div>
     </div>
@@ -45,6 +42,7 @@
       <button id="tab-dispatch" type="button" class="nav-tab" data-tab="dispatch">Dispatch Release</button>
       <button id="tab-network" type="button" class="nav-tab" data-tab="network">Network &amp; Open Time</button>
       <button id="tab-logbook" type="button" class="nav-tab" data-tab="logbook">Logbook &amp; Career</button>
+      <button id="tab-flights" type="button" class="nav-tab" data-tab="flights">Real Flights</button>
       <button id="tab-fleet" type="button" class="nav-tab" data-tab="fleet">Fleet &amp; Settings</button>
     </nav>
   </header>
@@ -54,6 +52,7 @@
     <section id="view-dispatch" class="hidden"></section>
     <section id="view-network" class="hidden"></section>
     <section id="view-logbook" class="hidden"></section>
+    <section id="view-flights" class="hidden"></section>
     <section id="view-fleet" class="hidden"></section>
   </main>
 
@@ -76,7 +75,7 @@
           </div>
           <div>
             <label for="pirep-fuel-rem" class="field-label">Fuel Remaining on Blocks (kg)</label>
-            <input id="pirep-fuel-rem" type="number" min="400" max="15000" step="10" class="input mono" required />
+            <input id="pirep-fuel-rem" type="number" min="0" max="80000" step="10" class="input mono" required />
           </div>
           <div>
             <label for="pirep-ontime" class="field-label">Schedule Performance</label>
