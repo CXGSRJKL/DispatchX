@@ -34,6 +34,9 @@ function minToHHMM(totalMin) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+/** Source tag for rotations that come straight from the profile's static timetable. */
+const DEFAULT_SCHEDULE_SOURCE = 'PROFILE_STATIC';
+
 export { ftlMaxFdp as getMaxFdpMinutes };
 
 function maxFdp(profile, signOnMin, sectorCount) {
@@ -83,10 +86,24 @@ function pickTailForRotation(rotation, usedRegsToday, allAircraft, seedStr) {
   return pool[idx];
 }
 
+/** Live-feed metadata carried from a schedule rotation onto its legs (gates, status, source). */
+function extractLiveMeta(profile, rotation) {
+  return {
+    scheduleSource: rotation.scheduleSource || DEFAULT_SCHEDULE_SOURCE,
+    observedDateStr: rotation.observedDateStr || null,
+    liveGate: rotation.outGate || null,
+    liveStand: rotation.inStand || null,
+    liveStatus: rotation.liveStatus || null,
+    inLiveStatus: rotation.inLiveStatus || null,
+    aircraftIcao: rotation.aircraftIcao || profile.activeFleet
+  };
+}
+
 function buildTurnLegs(profile, rotation, dateStr, aircraft) {
   const destAirport = profile.airports[rotation.dest];
   const tzDiffMin = tzDiffMinutes(profile, destAirport, dateStr);
   const hub = profile.hub;
+  const liveMeta = extractLiveMeta(profile, rotation);
 
   const outDepHubMin = hhmmToMin(rotation.depHubLocal);
   const outArrHubAbs = outDepHubMin + rotation.outBlockMin;
@@ -115,6 +132,8 @@ function buildTurnLegs(profile, rotation, dateStr, aircraft) {
     aircraftVariant: aircraft.variant,
     hubStartMin: outDepHubMin,
     hubEndMin: outArrHubAbs,
+    depGate: liveMeta.liveGate || undefined,
+    ...liveMeta,
     status: 'SCHEDULED'
   };
 
@@ -135,6 +154,9 @@ function buildTurnLegs(profile, rotation, dateStr, aircraft) {
     aircraftVariant: aircraft.variant,
     hubStartMin: outArrHubAbs + rotation.turnMin,
     hubEndMin: inArrHubAbs,
+    ...liveMeta,
+    liveGate: null, // the HKG gate belongs to the outbound departure only
+    liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
   };
 
@@ -145,6 +167,7 @@ function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
   const destAirport = profile.airports[rotation.dest];
   const tzDiffMin = tzDiffMinutes(profile, destAirport, dateStr);
   const hub = profile.hub;
+  const liveMeta = extractLiveMeta(profile, rotation);
 
   const outDepHubMin = hhmmToMin(rotation.depHubLocal);
   const outArrHubAbs = outDepHubMin + rotation.outBlockMin;
@@ -178,6 +201,8 @@ function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
     aircraftVariant: outAircraft.variant,
     hubStartMin: outDepHubMin,
     hubEndMin: outArrHubAbs,
+    depGate: liveMeta.liveGate || undefined,
+    ...liveMeta,
     status: 'SCHEDULED'
   };
 
@@ -198,13 +223,16 @@ function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
     aircraftVariant: inAircraft.variant,
     hubStartMin: inDepDestMin - tzDiffMin,
     hubEndMin: inArrHubAbs,
+    ...liveMeta,
+    liveGate: null, // the HKG gate belongs to the outbound departure only
+    liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
   };
 
   return { leg1, leg2, restHoursNum };
 }
 
-function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatched, bidReason, hotelInfo }) {
+function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatched, bidReason, hotelInfo, scheduleSource }) {
   const totalBlockMin = legs.reduce((s, l) => s + l.blockMin, 0);
   const fdpLegal = days.every((d) => d.ftlLegal);
   return {
@@ -219,6 +247,7 @@ function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatc
     ftlLegal: fdpLegal,
     bidMatched,
     bidReason,
+    scheduleSource: scheduleSource || legs[0]?.scheduleSource || DEFAULT_SCHEDULE_SOURCE,
     hotelInfo: hotelInfo || null
   };
 }
@@ -266,7 +295,8 @@ export function generateCrewRoster({
   lengthDays = 7,
   bids = {},
   fleetState = null,
-  seed = 1
+  seed = 1,
+  liveScheduleByDate = null
 }) {
   const allAircraft = fleetState && fleetState.length > 0
     ? fleetState
@@ -289,6 +319,24 @@ export function generateCrewRoster({
   let consecutiveWorkDays = 0;
   let bidHits = 0;
   let workingPairings = 0;
+  let liveDays = 0;
+  let rollingDays = 0;
+  let staticDays = 0;
+  let hasAirlabs = false;
+  const staticSource = profile.rotations[0]?.scheduleSource || DEFAULT_SCHEDULE_SOURCE;
+
+  const recordDaySource = (src) => {
+    if (src === 'AIRLABS_LIVE') {
+      liveDays += 1;
+      hasAirlabs = true;
+    } else if (src === 'HKIA_LIVE') {
+      liveDays += 1;
+    } else if (src === 'HKIA_ROLLING_DOW') {
+      rollingDays += 1;
+    } else {
+      staticDays += 1;
+    }
+  };
 
   while (dayIdx < lengthDays) {
     const dateStr = addDays(startDateStr, dayIdx);
@@ -318,15 +366,24 @@ export function generateCrewRoster({
         }],
         legs: [],
         bidMatched: true,
-        bidReason: rules.restLabel
+        bidReason: rules.restLabel,
+        scheduleSource: staticSource
       }));
       consecutiveWorkDays = 0;
       dayIdx += 1;
       continue;
     }
 
-    const flyingRotations = profile.rotations.filter((r) => r.daysOfWeek.includes(isoDow));
+    // Live feed rotations for this date (cancelled flights and unknown airports are skipped);
+    // otherwise fall back to the profile's static timetable.
+    const liveDay = liveScheduleByDate && Array.isArray(liveScheduleByDate[dateStr])
+      ? liveScheduleByDate[dateStr].filter((r) => r && !r.isCancelled && profile.airports[r.dest])
+      : [];
+    const flyingRotations = liveDay.length > 0
+      ? liveDay
+      : profile.rotations.filter((r) => r.daysOfWeek.includes(isoDow));
     const dayRotations = flyingRotations.length > 0 ? flyingRotations : profile.rotations;
+    const daySource = liveDay.length > 0 ? (liveDay[0].scheduleSource || 'HKIA_LIVE') : staticSource;
     const noFeasibleTurns = !dayRotations.some((r) => r.patternType !== 'layover' && isTurnFeasible(profile, r));
 
     // Decide pairing pattern for this block
@@ -381,6 +438,7 @@ export function generateCrewRoster({
         const bidMatched = chosen.reasons.length > 0;
         if (bidMatched) bidHits += 1;
         workingPairings += 1;
+        recordDaySource(r.scheduleSource || daySource);
         recentDests.add(r.dest);
 
         pairings.push(buildPairingSummary({
@@ -412,7 +470,8 @@ export function generateCrewRoster({
           ],
           legs: [leg1, leg2],
           bidMatched,
-          bidReason: chosen.reasons.join(' · ') || `${destAirport.city} Overnight Pairing`,
+        bidReason: chosen.reasons.join(' · ') || `${destAirport.city} Overnight Pairing`,
+          scheduleSource: r.scheduleSource || daySource,
           hotelInfo: {
             airport: r.dest,
             city: destAirport.city,
@@ -484,6 +543,7 @@ export function generateCrewRoster({
         const bidMatched = reasons.length > 0;
         if (bidMatched) bidHits += 1;
         workingPairings += 1;
+        recordDaySource(first.r.scheduleSource || daySource);
         recentDests.add(first.r.dest);
         recentDests.add(second.r2.dest);
 
@@ -504,7 +564,8 @@ export function generateCrewRoster({
           }],
           legs: allLegs,
           bidMatched,
-          bidReason: reasons.join(' · ') || `High-Efficiency Double Turn (${first.r.dest}/${second.r2.dest})`
+          bidReason: reasons.join(' · ') || `High-Efficiency Double Turn (${first.r.dest}/${second.r2.dest})`,
+          scheduleSource: first.r.scheduleSource || daySource
         }));
         consecutiveWorkDays += 1;
         dayIdx += 1;
@@ -533,6 +594,7 @@ export function generateCrewRoster({
     const bidMatched = chosenTurn.reasons.length > 0;
     if (bidMatched) bidHits += 1;
     workingPairings += 1;
+    recordDaySource(rot.scheduleSource || daySource);
     recentDests.add(rot.dest);
 
     pairings.push(buildPairingSummary({
@@ -552,7 +614,8 @@ export function generateCrewRoster({
       }],
       legs,
       bidMatched,
-      bidReason: chosenTurn.reasons.join(' · ') || `${profile.airports[rot.dest].city} Turnaround`
+      bidReason: chosenTurn.reasons.join(' · ') || `${profile.airports[rot.dest].city} Turnaround`,
+      scheduleSource: rot.scheduleSource || daySource
     }));
 
     consecutiveWorkDays += 1;
@@ -565,12 +628,18 @@ export function generateCrewRoster({
     ? Math.round((bidHits / workingPairings) * 100)
     : 100;
 
+  let primarySource = staticSource;
+  if (hasAirlabs) primarySource = 'AIRLABS_LIVE';
+  else if (liveDays > 0) primarySource = 'HKIA_LIVE';
+  else if (rollingDays > 0) primarySource = 'HKIA_ROLLING_DOW';
+
   return {
     rosterId: `ROSTER-${startDateStr}-${lengthDays}D-S${seed}`,
     startDateStr,
     lengthDays,
     bids: normalizedBids,
     pairings,
+    scheduleSummary: { liveDays, rollingDays, staticDays, primarySource },
     summary: {
       totalBlockMin,
       totalBlockHours: Number((totalBlockMin / 60).toFixed(1)),

@@ -2,7 +2,18 @@
 
 Airline-style crew rostering, seasonal pricing/demand simulation, SimBrief dispatch and a real-time **MSFS 2024 SimConnect ACARS tracker**. Everything airline-specific lives in a **profile JSON file** in `profiles/`, so the same engine runs Cathay Pacific, a generated British Airways, or an airline you write yourself.
 
-Ships with one built-in profile: **Cathay Pacific A321neo** (Hong Kong hub, 34 outstations, 48 rotations, 18 real tails).
+Ships with one built-in profile: **Cathay Pacific A321neo** (Hong Kong hub, 33 A321neo outstations, 45 verified NW26 rotations, 18 real tails).
+
+
+## Real-world upcoming schedules
+
+With the bridge running (`npm start`), **My Roster → Sync Real Schedule** (and **Network → Sync Live Upcoming**) pull the airline's real upcoming flights via `GET /api/schedules/live?profile=<id>&startDate=YYYY-MM-DD&days=7&scope=a21n|all_cx`:
+
+1. **HKIA Open Data (zero-config)** — for profiles whose hub is Hong Kong (`"liveSchedule": {"hkia": true}`). Pulls official passenger departures and arrivals for the airline's operating (non-codeshare, non-cargo) flights with live gates and status. Dates beyond HKIA's horizon are projected from the recent 7-day real day-of-week pattern (`HKIA DOW`).
+2. **AirLabs (optional API key, any hub or airline)** — enter a key in **Fleet & Settings → Real-World Schedule Feed** (or set `AIRLABS_API_KEY`); the bridge forwards it in the `X-AirLabs-Key` header. Adds a live aircraft-type filter.
+3. **Static timetable fallback** — the profile's own rotations (for built-in Cathay: the verified NW26 timetable, 45 rotations / 90 flight numbers / 33 A321neo outstations) whenever offline or a feed has nothing for a date.
+
+Responses are cached for 15 minutes (`refresh=1` bypasses the cache). Real returns are only paired from real flights or the profile's verified partner flight; flight numbers are never invented.
 
 ---
 

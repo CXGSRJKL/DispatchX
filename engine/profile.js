@@ -153,7 +153,7 @@ export function getHubAirport(profile) {
 }
 
 export function getOutstations(profile) {
-  return Object.values(profile.airports).filter((a) => a.iata !== profile.hub);
+  return Object.values(profile.airports).filter((a) => a.iata !== profile.hub && a.network !== false);
 }
 
 export function getFleet(profile, fleetCode) {

@@ -12,8 +12,8 @@
       "hub": "HKG",
       "fleetName": "Airbus A321neo",
       "aircraftCount": 18,
-      "rotationCount": 48,
-      "airportCount": 35,
+      "rotationCount": 45,
+      "airportCount": 42,
       "ftl": "CAD371",
       "sourceType": "builtin"
     }

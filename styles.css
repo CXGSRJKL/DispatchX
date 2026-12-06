@@ -374,7 +374,7 @@ label.field-label {
 .badge-success { background: var(--success-soft); color: var(--success); }
 .badge-warn { background: var(--warn-soft); color: var(--warn); }
 .badge-danger { background: var(--danger-soft); color: var(--danger); }
-.badge-neutral { background: var(--surface-alt); color: var(--muted); }
+.badge-neutral, .badge-slate { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
 
 /* Roster Strip */
 .roster-strip {

@@ -48,6 +48,8 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       simbriefPilotId: '',
       customSimbriefAirframeId: '',
       acarsBridgeUrl: '',
+      airlabsApiKey: '',
+      liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
       gsxAutoRefuel: false,
       gsxRefuelMenuChoice: '',
