@@ -35,26 +35,39 @@ cannot satisfy a requirement, say which and why. Do not silently drop requiremen
 API key is passed), `ui/app.js` (settings + dispatch + arm parts), `ui/ioc-panel.js`, `tests/ops-events.test.mjs`,
 `tests/helpers.mjs`, `README.md`.
 
-## 2. What Jev is (verified from the vendor docs; do not assume more)
+## 2. What Jev is (verified from TypeSafe's official API reference; do not assume more)
 
-Jev (TypeSafe AI, "System One") is a hosted model that returns **typed decisions with probabilities**, not text. Docs:
-`https://docs.aimlapi.com/api-references/decision-models/typesafe/jev`.
+Jev (TypeSafe AI, "System One") is a hosted model that returns **typed decisions with probabilities**, not text. The user has a
+**direct TypeSafe API key**, so call TypeSafe directly. Official reference: `https://docs.typesafe.ai/api` (OpenAPI spec:
+`https://api.typesafe.ai/openapi.json`).
 
-- **Endpoint:** `POST https://api.aimlapi.com/v1/decisions`, `Content-Type: application/json`, `Authorization: Bearer <key>`.
-- **Request:** `{ "model": "typesafe/jev-1.14", "state": <string|object|array>, "questions": { "<key>": <question>, ... } }`.
-  Question types:
-  - `{"type":"noul","instructions":"..."}` → yes/no. Optional `criteria: {true, false}` descriptions.
+- **Endpoint:** `POST https://api.typesafe.ai/v1/systemone`, `Content-Type: application/json`, `Authorization: Bearer <key>`.
+  `GET https://api.typesafe.ai/v1/models` lists model names and is the cheapest way to test a key (it sends no data to the model).
+  Make the full URL configurable (`JEV_BASE_URL`, default the URL above) so a gateway could be substituted later; the answer
+  shapes below are the same on the OpenRouter gateway but **paths, model ids and the error envelope differ** — do not build gateway
+  support now, just keep the URL a constant.
+- **Request:** `{ "model": "jev-latest", "state": <string|object|array>, "questions": { "<name>": <question>, ... } }`.
+  Question types (field `type`):
+  - `{"type":"noul","instructions":"..."}` → yes/no. (The word `boolean` is **not** a TypeSafe type and is rejected with 422.)
   - `{"type":"choice","instructions":"...","criteria":{"optionKey":"description|null", ...}}` (1–255 options).
-  - `{"type":"score","instructions":"...","criteria":["lowest level", ..., "highest level"]}` (2–10 levels, lowest first).
-  - (`box` is image-only: do not use it.) Do not send images.
-- **Response:** `{ "model": "...", "answers": { "<key>": ... }, "usage": {...}, "meta": {...} }` where each answer is:
+  - `{"type":"score","instructions":"...","criteria":["lowest level", ..., "highest level"]}` (ordered, lowest first; use 2–10 levels).
+  - Do not use `box` or images or the `TypeSafe-Danger-Zone-*` headers.
+- **Response:** `{ "model": "...", "answers": { "<name>": ... }, "usage": {"input_tokens": n, "output_tokens": n} }`:
   - noul: `{ "type":"noul", "noul": 0..1 }` (P(yes); no confidence field)
-  - choice: `{ "choice": "<key>", "confidence": 0..1, "probabilities": {"<key>": p, ...} }` (sums to 1)
-  - score: `{ "score": <fractional level index>, "confidence": 0..1, "legend": {...}, "probabilities": {"0": p, ...} }` (sums to 1)
-- **Pin the model** (`typesafe/jev-1.14`) in one exported constant, overridable by the `JEV_MODEL` env var, and store the model
-  string the API returns with every saved decision.
-- **Unknown to the vendor docs:** rate limits, pricing, data retention, seeding/determinism, free tier. Therefore: treat answers as
-  **non-repeatable**; save them when received; never retry in a loop; cap calls; and document the data-sharing disclosure (section 5).
+  - choice: `{ "type":"choice", "choice":"<key>", "confidence":0..1, "probabilities":{"<key>":p,...} }` (sums to 1)
+  - score: `{ "type":"score", "score":<fractional level index>, "confidence":0..1, "legend":{...}, "probabilities":{"0":p,...} }` (sums to 1)
+- **Errors:** documented: 400 `{"detail": "<string>"|{...}}` and 422 `{"detail":[{"loc":[...],"msg":"...","type":"..."}]}`. A third-party
+  guide reports 401/403 for a bad key, 429 (honour `Retry-After`; never retry more than once per call), 529 (overloaded). Treat **any**
+  non-2xx as "fall back"; read the message from `detail` **or** `error.message` for the log; never include the request body or key.
+- **Models:** `model` defaults to the floating alias `jev-latest`, overridable with env `JEV_MODEL`. A third-party guide says the pinned
+  name `jev-1.13.0` also works although it is absent from `/v1/models`; this is **unverified** — implement `JEV_MODEL` so the user can
+  pin, but do not hard-code a pinned name as the default. Always store the `model` string the API **returns** with every saved decision
+  (the response model may differ from the alias sent).
+- **Cost/limits:** output tokens are documented as currently free; input is cheap (a third party quotes ~$0.042 per million input
+  tokens). Rate limit reported by a third party: ~80 requests/s. Neither is in the official reference: still cap calls (section 4.2).
+- **Not stated by the vendor:** data retention, whether inputs are used for training, seeding/determinism, free credits, and whether
+  new sign-ups are open (a third party reports they were paused in late September 2026; existing keys keep working). Therefore:
+  treat answers as **non-repeatable**; save them when received; never retry in a loop; document the data-sharing disclosure (section 5).
 - The probabilities are the **vendor's claim of calibration** and are unverified here. Hence the logging in section 4.4.
 
 ## 3. Principle: the engine proposes, Jev weights, the engine validates
@@ -71,7 +84,7 @@ unreachable, slow (> 4 s), over its call budget, or returns anything invalid, **
 
 ```js
 // Pure helpers + the contract. No network here.
-export const JEV_DEFAULT_MODEL = 'typesafe/jev-1.14';
+export const JEV_DEFAULT_MODEL = 'jev-latest';
 export function buildQuestions({ scenarios, ctx })        // -> { key: question } using the templates below
 export function parseAnswers(raw, questions)             // -> validated, normalised answers or null (never throws)
 export function applyAdjustments({ scenarios, answers }) // -> { rateMultipliers, severityWeights, assisted }
@@ -82,11 +95,12 @@ choice keys not in the question, probabilities that do not sum to 1 ±0.02, or n
 
 ### 4.2 Bridge client (new `bridge/jev-client.mjs`)
 
-`createJevClient({ apiKey, model, fetchImpl = fetch, timeoutMs = 4000, maxQuestionsPerCall = 25 })` → `{ decide({state, questions}) }`.
+`createJevClient({ apiKey, model, baseUrl, fetchImpl = fetch, timeoutMs = 4000, maxQuestionsPerCall = 25 })` → `{ decide({state, questions}) }`.
 `decide` chunks `questions`, uses `AbortController` for the timeout, **never throws** (returns `{ ok:false, reason }`), makes **at
 most 2 HTTP calls per flight arm**, never logs the key or the `Authorization` header, and never echoes the key in any
-response/SSE/snapshot. Key sources, in order: env `JEV_API_KEY` / `AIMLAPI_KEY`, then the request header `X-Jev-Key` (the same
-pattern as the AirLabs key in `bridge/server.mjs` — copy it).
+response/SSE/snapshot. Key sources, in order: env `TYPESAFE_API_KEY` / `JEV_API_KEY`, then the request header `X-Jev-Key` (the same
+pattern as the AirLabs key in `bridge/server.mjs` — copy it). Add a `testJevKey()` that does `GET /v1/models` (no flight data sent) so the
+settings card can show "key OK / rejected / unreachable" without making a decision call.
 
 ### 4.3 Where Jev is consulted (phase 1 = arm time only)
 
@@ -136,8 +150,8 @@ remaining duty minutes, scenarios already fired this flight. A unit test must as
   context-aware event odds and decision outcomes (optional)", a password-type key field, a status line (`off`, `ready`, `fallback:
   <reason>`, `used on N events`), and the calibration table from 4.4.
 - Events whose odds/severity/outcome were influenced by Jev get a visible **`AI-assisted`** badge with the p values in the details.
-- README: a section stating exactly what is sent (the whitelist), that it goes to a third party (AIML API → TypeSafe), that data
-  retention terms are not stated in the vendor docs, that the feature is off by default, and how to turn it off.
+- README: a section stating exactly what is sent (the whitelist), that it goes to a third party (TypeSafe AI, `api.typesafe.ai`), that data
+  retention and training-on-data terms are not stated in the vendor docs, that the feature is off by default, and how to turn it off.
 
 ## 6. Non-goals
 
