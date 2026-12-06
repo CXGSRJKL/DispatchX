@@ -1,39 +1,100 @@
-# Cathay CrewLink // A321neo Flight Dispatch & MSFS 2024 ACARS
+# DispatchX // Multi-Airline Flight Dispatch & MSFS 2024 ACARS
 
-An airline-style crew rostering, seasonal pricing/demand simulator, SimBrief flight dispatch system, and real-time **MSFS 2024 SimConnect ACARS tracker** built around Cathay Pacific's **Airbus A321neo (`32Q` / `32P`)** network from Hong Kong (`VHHH`).
+Airline-style crew rostering, seasonal pricing/demand simulation, SimBrief dispatch and a real-time **MSFS 2024 SimConnect ACARS tracker**. Everything airline-specific lives in a **profile JSON file** in `profiles/`, so the same engine runs Cathay Pacific, a generated British Airways, or an airline you write yourself.
+
+Ships with one built-in profile: **Cathay Pacific A321neo** (Hong Kong hub, 34 outstations, 48 rotations, 18 real tails).
 
 ---
 
-## Quick Start on Windows (with MSFS 2024)
+## Quick start (Windows + MSFS 2024)
 
 1. Install **Node.js 20+** from [nodejs.org](https://nodejs.org/).
-2. Copy or clone the `cathay-dispatch` folder onto your Windows PC.
-3. Double-click **`start-cathay-acars.bat`** (or run `npm install && npm start` in a terminal).
-4. Your browser opens **`http://127.0.0.1:3210`** automatically.
+2. Double-click **`start-cathay-acars.bat`** (name kept for compatibility) or run `npm install && npm start`.
+3. Your browser opens **http://127.0.0.1:3210**.
 
-### How Real-Time Flight Tracking Works
-1. Open **My Roster**, bid for a pairing (or pick up Open Time), and click **Open Dispatch Release →**.
-2. Click **Dispatch on SimBrief ↗** to generate your Operational Flight Plan.
-   - *(Optional)* Enter your **SimBrief Username** or **Pilot ID** in **Fleet & Settings** and click **Pull Latest SimBrief OFP** to load your route, block fuel, wind, and METARs back into CrewLink.
-3. Load your aircraft at the gate in **MSFS 2024** (`VHHH` or any assigned origin) and click **Arm ACARS** on the Dispatch Release card.
-4. CrewLink listens directly to MSFS 2024 via SimConnect (`node-simconnect` using `Protocol.SunRise` with `KittyHawk`/`FSX_SP2` fallback) and captures **OOOI** automatically:
-   - **OUT**: Engines started + parking brake released (or ground speed > 3 kt)
-   - **OFF**: Airborne > 35 ft AGL (2-tick debounce)
-   - **ON**: Touchdown at destination — captures pre-contact vertical speed (`fpm`) and verifies arrival airport proximity (`≤ 6 nm`)
-   - **IN**: Stationary (`GS < 2 kt`) and engines shut down at the arrival gate → automatically logs your **PIREP**, updates your pilot hours/rank, stamps the destination, updates the tail's station/hours, and saves to `career-save.json`.
+### Flying a roster
+1. **My Roster** → bid a pairing → **Open Dispatch Release**.
+2. **Dispatch on SimBrief** to build the OFP (optionally pull it back with your SimBrief username/pilot ID in *Fleet & Settings*).
+3. Load the aircraft in MSFS 2024 and press **Arm ACARS**. OOOI (OUT/OFF/ON/IN) is captured over SimConnect; at IN a PIREP is logged, hours/rank/stamps/tail location update, and the career is saved.
 
-### Testing Without MSFS Running
-Click **Run 30s Demo Flight** on the Dispatch Release card (or run `npm run demo`) to watch a full accelerated HKG → Dest OOOI flight complete and auto-log a PIREP.
+**No sim?** Use **Run 30s Demo Flight** (or `npm run demo`).
 
-### Optional: Running CrewLink on a Second PC Over LAN
-Set `SIMCONNECT_HOST` and `SIMCONNECT_PORT` before running `npm start` (and configure MSFS 2024 `SimConnect.xml` to listen on `0.0.0.0:5111`):
-```bat
-set SIMCONNECT_HOST=192.168.1.50
-set SIMCONNECT_PORT=5111
-node bridge/server.mjs
-```
+**Second PC over LAN:** set `SIMCONNECT_HOST` / `SIMCONNECT_PORT` before `npm start` and make MSFS `SimConnect.xml` listen on `0.0.0.0:5111`.
 
-### Automated Tests
+---
+
+## Airline profiles
+
+The header **profile selector** switches airline. *Fleet & Settings → Airline Profiles* lets you switch, rename/customise (FTL rules, header text, SimBrief ICAO, currency), save a copy, import/export JSON, and delete. Built-in profiles are read-only; save a copy to change them.
+
+### Profile JSON (`profiles/<id>.json`, `schemaVersion` 1)
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | File name must be `<id>.json`; id is lowercase letters/digits/hyphens |
+| `airline` | `iata`, `icao`, `name`, `callsign`, `country` |
+| `brand` | Header `title` / `subtitle` |
+| `hub` | IATA code of the home airport (must exist in `airports`) |
+| `currency` | `code`, `symbol`, `perUsd` (fares are stored in this currency) |
+| `ftl` | Duty-time rule set: `CAD371`, `EASA` or `FAR117` (simplified approximations, not legal advice) |
+| `staffIdPrefix`, `defaultPilot`, `ranks`, `regionLabels`, `defaultBids` | Pilot/career flavour |
+| `simbrief` | `airline` (ICAO code sent to SimBrief), `operatorName` |
+| `seasonality` | `monthly` factors, dated `events`, `dow` profile (defaults used when omitted) |
+| `activeFleet`, `fleets` | Fleet code → `variants` (weights, tanks, seating) and `aircraft` (reg, variant, SELCAL, start location) |
+| `airports` | IATA → `icao`, `name`, `lat`, `lon`, `elevation`, `utcOffset`, optional OpenFlights `dst` letter, `region` |
+| `rotations` | Hub round trips: `id`, `fleet`, `dest`, `outFlt`/`inFlt`, `depHubLocal`, block/turn minutes, `patternType` (`turn`/`layover`/`either`), `daysOfWeek`, reference fares, cargo profile |
+
+Profiles are validated on save and load; the API returns a list of problems for malformed files.
+
+### Real Flights tab (OpenFlights, no API key)
+
+The **Real Flights** tab searches real airlines, airports and routes from the [OpenFlights](https://openflights.org/data.html) dataset and can **generate a new profile** from any airline: pick the airline, hub, aircraft type and fleet size and DispatchX builds the rotations, fleet, airports and tails.
+
+- Nothing is downloaded until you click **Download OpenFlights data** (three files, cached in `cache/openflights/`, which is git-ignored). Re-download any time.
+- OpenFlights routes have **no schedules, flight numbers or fares**, and the data is from about 2017. The *route network and equipment types are real*; departure times, flight numbers, fares and tail registrations are **generated**. Block times come from distance and cruise speed.
+- Data © OpenFlights contributors, [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Aircraft data in `data/aircraft-types.js` is approximate.
+
+### Fuel release & GSX Pro refuelling
+
+On the **Dispatch Release** tab, the **Fuel Release** card works like a signed fuel slip:
+
+1. Review the planned block fuel and choose any captain extra fuel (Loadsheet & Fuel Planner).
+2. **Sign Fuel Release**: the signed *final fuel on board* is the go-ahead for refuelling.
+3. Enter that figure in your aircraft's own fuel planner / EFB / MCDU (FlyByWire, PMDG, Fenix, iniBuilds, etc.) and request refuelling in GSX. Tick *Ask GSX to start refuelling when I sign* to have DispatchX try to do the request for you.
+4. The card tracks fuel on board against the release: **Released → Refuelling → Complete**, or **Discrepancy** if loading stops outside tolerance (±1 %, minimum 100 kg). At OUT the result is frozen, so a short or over-fuelled departure is recorded. If you change the plan or tail after signing, the release is marked stale and must be signed again.
+
+What DispatchX can and cannot do:
+
+- GSX Pro has no documented way to ask it for a specific fuel quantity. The quantity comes from your aircraft's fuel system; DispatchX does not set it. Fuel on board (from SimConnect) is the source of truth for "complete".
+- GSX's refuel service state is read from `L:FSDT_GSX_REFUELING_STATE` and shown for information. The value meanings (1 not available … 5 in progress, 6 completed) come from community documentation, not FSDT, so the raw number is displayed too.
+- The optional automatic request writes `L:FSDT_GSX_MENU_OPEN` / `L:FSDT_GSX_MENU_CHOICE`. These are undocumented and GSX's menu order changes with context, so you must enter the menu entry number of "Refuelling" yourself (0 = first line). Only requested on the ground with engines off. If GSX does not react within 20 s the card tells you to request it manually.
+- **These GSX parts have not been tested against a real MSFS 2024 + GSX Pro install.** The sign-off, tracking and bridge logic are covered by tests; a *Simulate GSX Refuel (practice)* button lets you try the whole flow without the sim.
+
+### Career modes
+
+*Fleet & Settings → Career mode*:
+
+- **Separate career per airline**: each profile has its own hours, rank, logbook and stamps.
+- **One shared pilot career**: pilot record, hours, logbook and stamps follow you; tails, bids and roster settings stay per airline.
+
+Switching modes keeps your data: moving to shared mode adopts the career of the airline you are currently on as the shared pilot record (other airlines' separate careers are kept and come back if you switch to per-airline mode). Saves are stored in the browser (`dispatchx_career_store_v2`) and mirrored to `career-save.json` by the bridge. Old single-airline saves are migrated automatically.
+
+---
+
+## Bridge API & security
+
+`bridge/server.mjs` serves the UI and a small local API (SSE for live ACARS). Compared with earlier versions:
+
+- Cross-origin browser **writes are rejected (403)**, and CORS is granted only to the bridge's own origin and localhost/same-host origins. No wildcard.
+- Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
+- Request bodies are limited to 8 MB.
+
+Main endpoints: `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/simbrief`.
+
+## Tests
+
 ```bash
 npm test
 ```
+
+Covers the engine (demand, loadsheet, roster/FTL, career), the ACARS tracker and bridge, profile API and protection, career-store modes, static allowlist/CORS, and OpenFlights parsing/generation using offline fixtures. The live OpenFlights download is not exercised by the tests.

@@ -2,10 +2,12 @@
  * Real-Time ACARS OOOI Flight State Machine
  * Processes MSFS 2024 SimConnect (or Demo) telemetry ticks and automatically detects
  * OUT, OFF, ON (with pre-contact touchdown VS capture), and IN (engine shutdown at gate),
- * producing a complete PIREP for Cathay CrewLink.
+ * producing a complete PIREP for the armed airline profile.
+ *
+ * Airport coordinates come from the `airports` map supplied when arming (the active profile's
+ * airports), so the tracker itself is airline-agnostic.
  */
 
-import { AIRPORTS } from '../data/airports.js';
 import { calcDistanceAndBearing } from './loadsheet.js';
 
 export const ACARS_PHASES = {
@@ -37,12 +39,12 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
-export function findNearestAirport(lat, lon, maxRangeNm = 25) {
+export function findNearestAirport(lat, lon, maxRangeNm = 25, airports = {}) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   let best = null;
   let bestDist = Infinity;
   const pt = { lat, lon };
-  for (const ap of Object.values(AIRPORTS)) {
+  for (const ap of Object.values(airports)) {
     const { distanceNm } = calcDistanceAndBearing(pt, ap);
     if (distanceNm < bestDist) {
       bestDist = distanceNm;
@@ -60,6 +62,7 @@ export class AcarsFlightTracker {
 
   _resetState() {
     this.armedFlight = null;
+    this.airportDb = {};
     this.phase = ACARS_PHASES.IDLE;
     this.oooi = {
       outMs: null, outIso: null,
@@ -88,16 +91,19 @@ export class AcarsFlightTracker {
 
   arm(flightContext) {
     this._resetState();
+    this.airportDb = flightContext.airports && typeof flightContext.airports === 'object' ? flightContext.airports : {};
+    const db = this.airportDb;
     this.armedFlight = {
+      profileId: flightContext.profileId || '',
       legId: flightContext.legId || '',
-      flightNumber: flightContext.flightNumber || 'CX000',
-      orig: flightContext.orig || 'HKG',
-      origIcao: flightContext.origIcao || AIRPORTS[flightContext.orig || 'HKG']?.icao || 'VHHH',
-      dest: flightContext.dest || 'TPE',
-      destIcao: flightContext.destIcao || AIRPORTS[flightContext.dest || 'TPE']?.icao || 'RCTP',
+      flightNumber: flightContext.flightNumber || 'XX000',
+      orig: flightContext.orig || '',
+      origIcao: flightContext.origIcao || db[flightContext.orig]?.icao || '',
+      dest: flightContext.dest || '',
+      destIcao: flightContext.destIcao || db[flightContext.dest]?.icao || '',
       scheduledBlockMin: Number(flightContext.scheduledBlockMin) || 110,
-      aircraftReg: flightContext.aircraftReg || 'B-HPB',
-      variantCode: flightContext.variantCode || '32Q',
+      aircraftReg: flightContext.aircraftReg || '',
+      variantCode: flightContext.variantCode || '',
       paxCount: Number(flightContext.paxCount) || 0,
       freightKg: Number(flightContext.freightKg) || 0,
       loadFactorPct: Number(flightContext.loadFactorPct) || 0,
@@ -148,8 +154,8 @@ export class AcarsFlightTracker {
     let progressPct = 0;
 
     if (this.armedFlight && Number.isFinite(lat) && Number.isFinite(lon)) {
-      const origAp = AIRPORTS[this.armedFlight.orig];
-      const destAp = AIRPORTS[this.armedFlight.dest];
+      const origAp = this.airportDb[this.armedFlight.orig];
+      const destAp = this.airportDb[this.armedFlight.dest];
       if (origAp && destAp) {
         totalDistNm = Math.max(1, calcDistanceAndBearing(origAp, destAp).distanceNm);
         distFromOrigNm = calcDistanceAndBearing(origAp, { lat, lon }).distanceNm;
@@ -158,7 +164,7 @@ export class AcarsFlightTracker {
       }
     }
 
-    const nearestAirport = findNearestAirport(lat, lon, 25);
+    const nearestAirport = findNearestAirport(lat, lon, 25, this.airportDb);
 
     this.telemetry = {
       timestampMs: ts,
@@ -291,6 +297,7 @@ export class AcarsFlightTracker {
           : '';
 
         const pirep = {
+          profileId: this.armedFlight.profileId,
           legId: this.armedFlight.legId,
           dateStr: this.armedFlight.dateStr,
           flightNumber: this.armedFlight.flightNumber,

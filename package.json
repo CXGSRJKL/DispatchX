@@ -1,12 +1,12 @@
 {
-  "name": "cathay-dispatch",
-  "version": "1.1.0",
-  "description": "Cathay Pacific CrewLink & Flight Dispatch System starting with the A321neo regional network + MSFS 2024 SimConnect ACARS bridge",
+  "name": "dispatchx",
+  "version": "2.0.0",
+  "description": "DispatchX: multi-airline crew rostering, flight dispatch and MSFS 2024 SimConnect ACARS bridge driven by airline profile JSON files",
   "type": "module",
   "scripts": {
     "start": "node bridge/server.mjs",
     "demo": "node bridge/server.mjs --demo",
-    "test": "node --test tests/engine.test.mjs tests/acars.test.mjs"
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "node-simconnect": "^4.2.1"

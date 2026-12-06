@@ -1,5 +1,5 @@
 @echo off
-title Cathay CrewLink // MSFS 2024 ACARS Bridge
+title DispatchX // MSFS 2024 ACARS Bridge
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -19,7 +19,7 @@ if not exist "node_modules\node-simconnect" (
   )
 )
 
-echo Starting Cathay CrewLink ACARS Bridge on http://127.0.0.1:3210 ...
+echo Starting DispatchX ACARS Bridge on http://127.0.0.1:3210 ...
 start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:3210"
 node bridge/server.mjs
 pause

@@ -1,27 +1,19 @@
 /**
- * Cathay Pacific Pilot Career Progression, Logbook (PIREPs), Fleet State & Persistence
+ * Pilot Career Progression, Logbook (PIREPs) and Fleet State for one airline profile.
+ * (Multi-profile persistence and the shared/per-profile career modes live in career-store.js.)
  */
 
-import { FLEET_REGISTRY } from '../data/fleets.js';
+import { getActiveFleet, buildDefaultRanks } from './profile.js';
 
-export const STORAGE_KEY = 'cathay_crewlink_dispatch_v1';
+export const DEFAULT_RANKS = buildDefaultRanks(['A21N']);
 
-export const RANKS = [
-  { code: 'SO', title: 'Second Officer', minHours: 0, badge: '1 Stripe · Cruise / Regional', unlocks: ['A21N'] },
-  { code: 'JFO', title: 'Junior First Officer', minHours: 15, badge: '2 Stripes · Line Regional', unlocks: ['A21N'] },
-  { code: 'FO', title: 'First Officer', minHours: 40, badge: '2.5 Stripes · Senior Narrowbody', unlocks: ['A21N'] },
-  { code: 'SFO', title: 'Senior First Officer', minHours: 85, badge: '3 Stripes · Widebody Ready', unlocks: ['A21N', 'A333'] },
-  { code: 'CAPT', title: 'Captain', minHours: 150, badge: '4 Stripes · Fleet Command', unlocks: ['A21N', 'A333', 'A359', 'A35K'] },
-  { code: 'STC', title: 'Senior Training Captain', minHours: 250, badge: '4 Stripes Gold · Fleet Examiner', unlocks: ['A21N', 'A333', 'A359', 'A35K', 'B77W'] }
-];
-
-export function getRankForHours(totalHours) {
-  let current = RANKS[0];
-  let next = RANKS[1] || null;
-  for (let i = 0; i < RANKS.length; i += 1) {
-    if (totalHours >= RANKS[i].minHours) {
-      current = RANKS[i];
-      next = RANKS[i + 1] || null;
+export function getRankForHours(totalHours, ranks = DEFAULT_RANKS) {
+  let current = ranks[0];
+  let next = ranks[1] || null;
+  for (let i = 0; i < ranks.length; i += 1) {
+    if (totalHours >= ranks[i].minHours) {
+      current = ranks[i];
+      next = ranks[i + 1] || null;
     }
   }
   const progressPct = next
@@ -30,27 +22,30 @@ export function getRankForHours(totalHours) {
   return { current, next, progressPct };
 }
 
-export function createInitialFleetState() {
-  return FLEET_REGISTRY.A21N.aircraft.map((ac) => ({
+export function createInitialFleetState(profile) {
+  return getActiveFleet(profile).aircraft.map((ac) => ({
     ...ac,
     currentStation: ac.homeBase,
     hours: ac.initialHours
   }));
 }
 
-export function createDefaultCareerState(defaultDateStr = '2026-12-06') {
+export function createDefaultCareerState(defaultDateStr, profile) {
   return {
-    version: 1,
+    version: 2,
+    profileId: profile.id,
     pilot: {
-      name: 'A. WONG',
-      staffId: 'CX84210',
+      name: profile.defaultPilot.name,
+      staffId: profile.defaultPilot.staffId,
       simbriefUsername: '',
       simbriefPilotId: '',
       customSimbriefAirframeId: '',
       acarsBridgeUrl: '',
       autoFileAcarsPirep: true,
+      gsxAutoRefuel: false,
+      gsxRefuelMenuChoice: '',
       useLegacyKti: false,
-      homeBase: 'HKG'
+      homeBase: profile.hub
     },
     simDateStr: defaultDateStr,
     careerStats: {
@@ -66,12 +61,12 @@ export function createDefaultCareerState(defaultDateStr = '2026-12-06') {
     visitedAirports: [],
     completedLegIds: [],
     logbook: [],
-    fleetState: createInitialFleetState(),
+    fleetState: createInitialFleetState(profile),
     rosterSeed: 1,
     rosterLengthDays: 7,
     bids: {
-      regions: ['TW', 'JP_KR', 'SEA', 'CN'],
-      pinnedDestinations: ['TPE', 'KIX'],
+      regions: [...profile.defaultBids.regions],
+      pinnedDestinations: [...profile.defaultBids.pinnedDestinations],
       dutyStyle: 'balanced',
       lengthPref: 'any',
       timeOfDay: 'any'
@@ -81,21 +76,23 @@ export function createDefaultCareerState(defaultDateStr = '2026-12-06') {
 
 /**
  * Record a completed flight PIREP and update pilot rank, hours, visited stations, and tail state.
+ * `profile` is optional; when given, the hub is not counted as a visited stamp.
  */
-export function recordCompletedFlight(state, pirep) {
+export function recordCompletedFlight(state, pirep, profile = null) {
   const actualBlockMin = Math.max(20, Number(pirep.actualBlockMin) || 90);
   const landingRateFpm = Number(pirep.landingRateFpm) || -145;
   const paxCount = Number(pirep.paxCount) || 0;
   const freightKg = Number(pirep.freightKg) || 0;
   const loadFactorPct = Number(pirep.loadFactorPct) || 0;
+  const hub = profile?.hub || null;
 
   const newTotalBlockMin = state.careerStats.totalBlockMin + actualBlockMin;
   const newTotalHours = Number((newTotalBlockMin / 60).toFixed(2));
   const newSectors = state.careerStats.sectorsFlown + 1;
 
   const visitedSet = new Set(state.visitedAirports);
-  if (pirep.orig && pirep.orig !== 'HKG') visitedSet.add(pirep.orig);
-  if (pirep.dest && pirep.dest !== 'HKG') visitedSet.add(pirep.dest);
+  if (pirep.orig && pirep.orig !== hub) visitedSet.add(pirep.orig);
+  if (pirep.dest && pirep.dest !== hub) visitedSet.add(pirep.dest);
 
   const completedSet = new Set(state.completedLegIds);
   if (pirep.legId) completedSet.add(pirep.legId);
@@ -112,6 +109,8 @@ export function recordCompletedFlight(state, pirep) {
   const entry = {
     pirepId: `PIR-${Date.now()}-${newSectors}`,
     loggedAtIso: new Date().toISOString(),
+    profileId: profile?.id || state.profileId || '',
+    airlineCode: profile?.airline?.iata || '',
     legId: pirep.legId || '',
     dateStr: pirep.dateStr,
     flightNumber: pirep.flightNumber,
@@ -153,15 +152,20 @@ export function exportCareerJson(state) {
   return JSON.stringify(state, null, 2);
 }
 
-export function importCareerJson(jsonStr) {
-  const parsed = JSON.parse(jsonStr);
+/**
+ * Parse a single flat career document (current or legacy v1 format) and fill any missing fields
+ * from the profile's defaults.
+ */
+export function importCareerJson(jsonStr, profile) {
+  const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
   if (!parsed || typeof parsed !== 'object' || !parsed.pilot || !parsed.careerStats || !Array.isArray(parsed.logbook)) {
-    throw new Error('Invalid Cathay CrewLink backup JSON structure.');
+    throw new Error('Invalid DispatchX career backup JSON structure.');
   }
-  const base = createDefaultCareerState(parsed.simDateStr || '2026-12-06');
+  const base = createDefaultCareerState(parsed.simDateStr || '2026-12-06', profile);
   return {
     ...base,
     ...parsed,
+    profileId: profile.id,
     pilot: { ...base.pilot, ...parsed.pilot },
     careerStats: { ...base.careerStats, ...parsed.careerStats },
     bids: { ...base.bids, ...(parsed.bids || {}) },
@@ -169,27 +173,4 @@ export function importCareerJson(jsonStr) {
       ? parsed.fleetState
       : base.fleetState
   };
-}
-
-export function loadCareerState(defaultDateStr = '2026-12-06') {
-  try {
-    if (typeof localStorage === 'undefined') {
-      return createDefaultCareerState(defaultDateStr);
-    }
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultCareerState(defaultDateStr);
-    return importCareerJson(raw);
-  } catch {
-    return createDefaultCareerState(defaultDateStr);
-  }
-}
-
-export function saveCareerState(state) {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    }
-  } catch {
-    // Ignore storage quota errors in private browsing
-  }
 }

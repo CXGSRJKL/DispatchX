@@ -7,12 +7,27 @@
 const DEFINITION_ID = 1;
 const REQUEST_ID = 1;
 const EVENT_PAUSE_ID = 1;
+// GSX Pro (FSDT) exposes its state as L-vars. They live in their own definitions so a problem with
+// them can never disturb the main telemetry stream.
+const GSX_STATE_DEFINITION_ID = 2;
+const GSX_STATE_REQUEST_ID = 2;
+const GSX_MENU_OPEN_DEFINITION_ID = 3;
+const GSX_MENU_CHOICE_DEFINITION_ID = 4;
+export const GSX_LVARS = {
+  refuelState: 'L:FSDT_GSX_REFUELING_STATE',
+  menuOpen: 'L:FSDT_GSX_MENU_OPEN',
+  menuChoice: 'L:FSDT_GSX_MENU_CHOICE'
+};
 const LBS_TO_KG = 0.45359237;
 
 export class SimConnectClient {
-  constructor({ onStatus, onTelemetry, reconnectMs = 4000 } = {}) {
+  constructor({ onStatus, onTelemetry, onGsx, reconnectMs = 4000 } = {}) {
     this.onStatus = onStatus || (() => {});
     this.onTelemetry = onTelemetry || (() => {});
+    this.onGsx = onGsx || (() => {});
+    this._gsxState = null;
+    this._sc = null;
+    this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
 
     this._running = false;
@@ -59,7 +74,82 @@ export class SimConnectClient {
       this._handle = null;
     }
     this._simName = '';
+    this._clearGsxTimers();
+    this._gsxState = null;
     this._emitStatus('DISCONNECTED');
+  }
+
+  _registerGsx(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      handle.addToDataDefinition(GSX_STATE_DEFINITION_ID, GSX_LVARS.refuelState, 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(GSX_MENU_OPEN_DEFINITION_ID, GSX_LVARS.menuOpen, 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(GSX_MENU_CHOICE_DEFINITION_ID, GSX_LVARS.menuChoice, 'number', SimConnectDataType.FLOAT64);
+      handle.requestDataOnSimObject(
+        GSX_STATE_REQUEST_ID,
+        GSX_STATE_DEFINITION_ID,
+        SimConnectConstants.OBJECT_ID_USER,
+        SimConnectPeriod.SECOND
+      );
+    } catch {
+      // GSX L-vars unavailable: the fuel release then relies on fuel quantity alone.
+    }
+  }
+
+  _handleGsxData(recvData) {
+    try {
+      const value = Math.round(recvData.data.readFloat64());
+      if (value !== this._gsxState) {
+        this._gsxState = value;
+        this.onGsx({ refuelState: value });
+      }
+    } catch {
+      // Ignore malformed GSX packets
+    }
+  }
+
+  getGsxRefuelState() {
+    return this._gsxState;
+  }
+
+  _clearGsxTimers() {
+    for (const t of this._gsxTimers) clearTimeout(t);
+    this._gsxTimers.clear();
+  }
+
+  _writeLvar(definitionId, value) {
+    const { RawBuffer, SimConnectConstants } = this._sc;
+    const buf = new RawBuffer(16);
+    buf.writeFloat64(value);
+    this._handle.setDataOnSimObject(definitionId, SimConnectConstants.OBJECT_ID_USER, {
+      buffer: buf,
+      arrayCount: 0,
+      tagged: false
+    });
+  }
+
+  /**
+   * Best-effort: open the GSX menu and pick the given entry (0-based) via GSX's menu L-vars.
+   * Returns false when the sim is not connected. GSX's menu layout changes with context, so the caller
+   * must verify the result through the refuel state.
+   */
+  requestGsxMenuChoice(menuChoice) {
+    if (!this._handle || !this._sc) return false;
+    try {
+      this._writeLvar(GSX_MENU_OPEN_DEFINITION_ID, 1);
+      const timer = setTimeout(() => {
+        this._gsxTimers.delete(timer);
+        try {
+          if (this._handle) this._writeLvar(GSX_MENU_CHOICE_DEFINITION_ID, menuChoice);
+        } catch {
+          // Connection dropped between the two writes
+        }
+      }, 600);
+      this._gsxTimers.add(timer);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   _scheduleReconnect() {
@@ -83,6 +173,7 @@ export class SimConnectClient {
     }
 
     const { open, Protocol, SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    this._sc = sc;
 
     const host = process.env.SIMCONNECT_HOST;
     const port = process.env.SIMCONNECT_PORT ? Number(process.env.SIMCONNECT_PORT) : null;
@@ -99,7 +190,7 @@ export class SimConnectClient {
     for (const proto of protocols) {
       if (!this._running) return;
       try {
-        opened = await open('Cathay CrewLink ACARS', proto.val, options);
+        opened = await open('DispatchX ACARS', proto.val, options);
         break;
       } catch (err) {
         lastErr = err;
@@ -144,6 +235,8 @@ export class SimConnectClient {
       SimConnectPeriod.VISUAL_FRAME
     );
 
+    this._registerGsx(handle, sc);
+
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
 
     handle.on('event', (recvEvent) => {
@@ -153,6 +246,10 @@ export class SimConnectClient {
     });
 
     handle.on('simObjectData', (recvData) => {
+      if (recvData.requestID === GSX_STATE_REQUEST_ID) {
+        this._handleGsxData(recvData);
+        return;
+      }
       if (recvData.requestID !== REQUEST_ID) return;
       try {
         const buf = recvData.data;
@@ -207,6 +304,8 @@ export class SimConnectClient {
       if (this._handle === handle) {
         this._handle = null;
       }
+      this._clearGsxTimers();
+      this._gsxState = null;
       this._simName = '';
       if (this._running) {
         this._emitStatus('WAITING_FOR_SIM', reason);

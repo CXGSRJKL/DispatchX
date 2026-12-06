@@ -5,13 +5,7 @@
  * named Asia-Pacific events, and day-of-week business/leisure curves.
  */
 
-import { AIRPORTS } from '../data/airports.js';
-import { getVariantSpec } from '../data/fleets.js';
-import {
-  MONTHLY_SEASONALITY,
-  DOW_PROFILES,
-  getActiveEventsForDate
-} from '../data/seasonality.js';
+import { getVariantSpec, getMonthlyFactor, getActiveEventsForDate } from './profile.js';
 
 export function hashString(str) {
   let h = 2166136261;
@@ -86,26 +80,27 @@ function buildFareBuckets(fareIndex, lfPct) {
  * Estimate passenger, fare, baggage, and cargo demand for one flight sector.
  */
 export function estimateSectorDemand({
+  profile,
   rotation,
   direction = 'outbound',
   dateStr,
   depLocal,
-  aircraftVariant = '32Q',
+  aircraftVariant = null,
   rerollSalt = 0
 }) {
-  const destAirport = AIRPORTS[rotation.dest];
+  const destAirport = profile.airports[rotation.dest];
   const region = destAirport.region;
-  const variant = getVariantSpec(aircraftVariant, rotation.fleet || 'A21N');
+  const variant = getVariantSpec(profile, aircraftVariant, rotation.fleet);
   const { monthIndex, dow } = parseUtcDayOfWeekAndMonth(dateStr);
 
   const fltNum = direction === 'outbound' ? rotation.outFlt : rotation.inFlt;
-  const effectiveDep = depLocal || rotation.depHkgLocal;
+  const effectiveDep = depLocal || rotation.depHubLocal;
 
-  const monthlyFactor = (MONTHLY_SEASONALITY[region] && MONTHLY_SEASONALITY[region][monthIndex]) || 1.0;
-  const activeEvents = getActiveEventsForDate(dateStr, region);
+  const monthlyFactor = getMonthlyFactor(profile, region, monthIndex);
+  const activeEvents = getActiveEventsForDate(profile, dateStr, region);
   const maxEventBoost = activeEvents.reduce((acc, evt) => Math.max(acc, evt.boost), 0);
 
-  const dowProfile = DOW_PROFILES[rotation.marketType] || DOW_PROFILES.regional_mixed;
+  const dowProfile = profile.seasonality.dow[rotation.marketType] || profile.seasonality.dow.regional_mixed;
   const dirProfile = direction === 'outbound' ? dowProfile.outbound : dowProfile.inbound;
   const dowFactorY = dirProfile.Y[dow];
   const dowFactorJ = dirProfile.J[dow];
@@ -113,7 +108,7 @@ export function estimateSectorDemand({
   const waveFactor = getTimeWaveFactor(effectiveDep, rotation.marketType);
 
   // Small reproducible stochastic micro-variance (+/- 5% around market trend)
-  const seedBase = `CX${fltNum}|${dateStr}|${direction}|${rerollSalt}`;
+  const seedBase = `${profile.airline.iata}${fltNum}|${dateStr}|${direction}|${rerollSalt}`;
   const noiseY = (seededFloat(`${seedBase}|Y`) - 0.5) * 0.09;
   const noiseJ = (seededFloat(`${seedBase}|J`) - 0.5) * 0.14;
   const noiseCargo = 0.85 + seededFloat(`${seedBase}|C`) * 0.32;
@@ -135,9 +130,9 @@ export function estimateSectorDemand({
     (1 + noiseJ);
 
   // Pricing estimation (market fare responds strongly to seasonal & event compression)
-  const estEconomyFareHKD = Math.round((rotation.refEconomyFareHKD * clamp(marketPressureY, 0.78, 1.72)) / 10) * 10;
-  const estBusinessFareHKD = Math.round((rotation.refBusinessFareHKD * clamp(marketPressureJ, 0.82, 1.58)) / 50) * 50;
-  const fareIndex = Number((estEconomyFareHKD / rotation.refEconomyFareHKD).toFixed(2));
+  const estEconomyFare = Math.round((rotation.refEconomyFare * clamp(marketPressureY, 0.78, 1.72)) / 10) * 10;
+  const estBusinessFare = Math.round((rotation.refBusinessFare * clamp(marketPressureJ, 0.82, 1.58)) / 50) * 50;
+  const fareIndex = Number((estEconomyFare / rotation.refEconomyFare).toFixed(2));
 
   // Revenue-managed load factors (high fare index implies strong demand -> tighter buckets & higher LF)
   const lfY = logisticLoadFactor(marketPressureY, 0.54, 4.3, 0.56, 0.99);
@@ -200,9 +195,10 @@ export function estimateSectorDemand({
   }
 
   return {
-    fltNum: `CX${fltNum}`,
+    fltNum: `${profile.airline.iata}${fltNum}`,
     direction,
     dateStr,
+    currencyCode: profile.currency.code,
     variantCode: variant.code,
     seatsJ: variant.businessSeats,
     seatsY: variant.economySeats,
@@ -211,12 +207,12 @@ export function estimateSectorDemand({
     paxY,
     totalPax,
     loadFactorPct,
-    lfJPct: Math.round((paxJ / variant.businessSeats) * 100),
-    lfYPct: Math.round((paxY / variant.economySeats) * 100),
-    estEconomyFareHKD,
-    estBusinessFareHKD,
-    refEconomyFareHKD: rotation.refEconomyFareHKD,
-    refBusinessFareHKD: rotation.refBusinessFareHKD,
+    lfJPct: variant.businessSeats > 0 ? Math.round((paxJ / variant.businessSeats) * 100) : 0,
+    lfYPct: variant.economySeats > 0 ? Math.round((paxY / variant.economySeats) * 100) : 0,
+    estEconomyFare,
+    estBusinessFare,
+    refEconomyFare: rotation.refEconomyFare,
+    refBusinessFare: rotation.refBusinessFare,
     fareIndex,
     fareBuckets: buildFareBuckets(fareIndex, loadFactorPct),
     demandTier,

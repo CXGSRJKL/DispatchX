@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { FLEET_REGISTRY, getAircraftByReg, getVariantSpec } from '../data/fleets.js';
-import { AIRPORTS, getOutstations, getEffectiveIcao } from '../data/airports.js';
-import { A321NEO_ROTATIONS } from '../data/routes-a321neo.js';
+import { getAircraftByReg, getVariantSpec, getOutstations, getEffectiveIcao } from '../engine/profile.js';
+import { loadProfile } from './helpers.mjs';
 import { estimateSectorDemand } from '../engine/demand-model.js';
 import { buildDispatchRelease, localToUtc } from '../engine/loadsheet.js';
 import { buildSimBriefUrl, formatMcduBriefing } from '../engine/simbrief.js';
@@ -16,8 +15,13 @@ import {
   importCareerJson
 } from '../engine/career.js';
 
+const profile = loadProfile('cathay-a321neo');
+const AIRPORTS = profile.airports;
+const A321NEO_ROTATIONS = profile.rotations;
+const FLEET_REGISTRY = profile.fleets;
+
 test('Network completeness: all 34 outstations exist in AIRPORTS and are covered by rotations', () => {
-  const outstations = getOutstations();
+  const outstations = getOutstations(profile);
   assert.equal(outstations.length, 34, 'Expected 34 A321neo outstations');
 
   const servedDests = new Set(A321NEO_ROTATIONS.map((r) => r.dest));
@@ -60,39 +64,40 @@ test('Pricing & seasonal demand model: peak seasons yield strictly higher fares 
   const pekRot = A321NEO_ROTATIONS.find((r) => r.id === 'PEK-M1');
 
   // Sakura Saturday vs June Tuesday
-  const fukPeak = estimateSectorDemand({ rotation: fukRot, direction: 'outbound', dateStr: '2026-04-04', aircraftVariant: '32P' });
-  const fukShoulder = estimateSectorDemand({ rotation: fukRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32P' });
-  assert.ok(fukPeak.estEconomyFareHKD > fukShoulder.estEconomyFareHKD, 'Sakura fare should exceed June shoulder');
+  const fukPeak = estimateSectorDemand({ profile, rotation: fukRot, direction: 'outbound', dateStr: '2026-04-04', aircraftVariant: '32P' });
+  const fukShoulder = estimateSectorDemand({ profile, rotation: fukRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32P' });
+  assert.ok(fukPeak.estEconomyFare > fukShoulder.estEconomyFare, 'Sakura fare should exceed June shoulder');
   assert.ok(fukPeak.loadFactorPct > fukShoulder.loadFactorPct, 'Sakura LF should exceed June shoulder');
 
   // Christmas vs June Tuesday
-  const hktPeak = estimateSectorDemand({ rotation: hktRot, direction: 'outbound', dateStr: '2026-12-23', aircraftVariant: '32Q' });
-  const hktShoulder = estimateSectorDemand({ rotation: hktRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32Q' });
-  assert.ok(hktPeak.estEconomyFareHKD > hktShoulder.estEconomyFareHKD);
+  const hktPeak = estimateSectorDemand({ profile, rotation: hktRot, direction: 'outbound', dateStr: '2026-12-23', aircraftVariant: '32Q' });
+  const hktShoulder = estimateSectorDemand({ profile, rotation: hktRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32Q' });
+  assert.ok(hktPeak.estEconomyFare > hktShoulder.estEconomyFare);
   assert.ok(hktPeak.loadFactorPct > hktShoulder.loadFactorPct);
 
   // Lunar New Year vs June Tuesday
-  const pekPeak = estimateSectorDemand({ rotation: pekRot, direction: 'outbound', dateStr: '2027-02-05', aircraftVariant: '32Q' });
-  const pekShoulder = estimateSectorDemand({ rotation: pekRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32Q' });
-  assert.ok(pekPeak.estEconomyFareHKD > pekShoulder.estEconomyFareHKD);
+  const pekPeak = estimateSectorDemand({ profile, rotation: pekRot, direction: 'outbound', dateStr: '2027-02-05', aircraftVariant: '32Q' });
+  const pekShoulder = estimateSectorDemand({ profile, rotation: pekRot, direction: 'outbound', dateStr: '2026-06-09', aircraftVariant: '32Q' });
+  assert.ok(pekPeak.estEconomyFare > pekShoulder.estEconomyFare);
   assert.ok(pekPeak.loadFactorPct > pekShoulder.loadFactorPct);
 
   // Determinism & cabin capacity bounds
-  const fukPeakRepeat = estimateSectorDemand({ rotation: fukRot, direction: 'outbound', dateStr: '2026-04-04', aircraftVariant: '32P' });
+  const fukPeakRepeat = estimateSectorDemand({ profile, rotation: fukRot, direction: 'outbound', dateStr: '2026-04-04', aircraftVariant: '32P' });
   assert.deepEqual(fukPeak, fukPeakRepeat);
 
   assert.ok(fukPeak.paxJ <= 12 && fukPeak.paxY <= 183);
   assert.ok(hktPeak.paxJ <= 12 && hktPeak.paxY <= 190);
 });
 
-test('Loadsheet structural legality across all 44 rotations, both directions, both variants, peak season + 1500kg extra fuel', () => {
-  const ac32Q = getAircraftByReg('B-HPB');
-  const ac32P = getAircraftByReg('B-HQD');
+test('Loadsheet structural legality across all 48 rotations, both directions, both variants, peak season + 1500kg extra fuel', () => {
+  const ac32Q = getAircraftByReg(profile, 'B-HPB');
+  const ac32P = getAircraftByReg(profile, 'B-HQD');
 
   for (const rot of A321NEO_ROTATIONS) {
     for (const dir of ['outbound', 'inbound']) {
       for (const ac of [ac32Q, ac32P]) {
         const demand = estimateSectorDemand({
+          profile,
           rotation: rot,
           direction: dir,
           dateStr: '2026-12-24',
@@ -106,19 +111,20 @@ test('Loadsheet structural legality across all 44 rotations, both directions, bo
           dest: dir === 'outbound' ? rot.dest : 'HKG',
           dateStr: '2026-12-24',
           arrDateStr: '2026-12-24',
-          stdLocal: rot.depHkgLocal,
+          stdLocal: rot.depHubLocal,
           staLocal: '14:00',
           blockMin: dir === 'outbound' ? rot.outBlockMin : rot.inBlockMin
         };
 
         const rel = buildDispatchRelease({
+          profile,
           leg,
           aircraft: ac,
           demand,
           extraFuelKg: 1500
         });
 
-        const v = getVariantSpec(ac.variant);
+        const v = getVariantSpec(profile, ac.variant);
         assert.ok(rel.weights.zfwKg <= v.mzfwKg, `${rot.id} ${dir} ${ac.variant} ZFW exceeded`);
         assert.ok(rel.weights.towKg <= v.mtowKg, `${rot.id} ${dir} ${ac.variant} TOW exceeded`);
         assert.ok(rel.weights.lwKg <= v.mlwKg, `${rot.id} ${dir} ${ac.variant} LW exceeded`);
@@ -138,8 +144,8 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
   assert.equal(utcRoll.simbriefDate, '05DEC26');
 
   const kixRot = A321NEO_ROTATIONS.find((r) => r.id === 'KIX-M1');
-  const ac = getAircraftByReg('B-HQD');
-  const demand = estimateSectorDemand({ rotation: kixRot, direction: 'outbound', dateStr: '2026-12-06', aircraftVariant: '32P' });
+  const ac = getAircraftByReg(profile, 'B-HQD');
+  const demand = estimateSectorDemand({ profile, rotation: kixRot, direction: 'outbound', dateStr: '2026-12-06', aircraftVariant: '32P' });
   const leg = {
     legId: '2026-12-06-CX598',
     fltNumDigits: '598',
@@ -152,7 +158,7 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
     blockMin: 235
   };
 
-  const rel = buildDispatchRelease({ leg, aircraft: ac, demand, extraFuelKg: 500 });
+  const rel = buildDispatchRelease({ profile, leg, aircraft: ac, demand, extraFuelKg: 500 });
   const urlStr = buildSimBriefUrl(rel, { pilotName: 'A. WONG', simbriefPilotId: '991234' });
   const parsed = new URL(urlStr);
 
@@ -178,7 +184,7 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
   assert.ok(acdata.oew > 107 && acdata.oew < 109, `32P OEW in klbs expected ~108.357, got ${acdata.oew}`);
 
   // Test 32Q OEW ~ 107.806 klbs
-  const rel32Q = buildDispatchRelease({ leg, aircraft: getAircraftByReg('B-HPB'), demand });
+  const rel32Q = buildDispatchRelease({ profile, leg, aircraft: getAircraftByReg(profile, 'B-HPB'), demand });
   const acdataQ = JSON.parse(new URL(buildSimBriefUrl(rel32Q)).searchParams.get('acdata'));
   assert.equal(acdataQ.oew, 107.806);
 
@@ -196,6 +202,7 @@ test('Roster engine & HKCAD CAD 371 legality across all duty styles and lengths'
   for (const dutyStyle of styles) {
     for (const lengthDays of [7, 14]) {
       const roster = generateCrewRoster({
+        profile,
         startDateStr: '2026-12-06',
         lengthDays,
         bids: {
@@ -228,18 +235,18 @@ test('Roster engine & HKCAD CAD 371 legality across all duty styles and lengths'
 
   // Ad-hoc open time pickup test
   const ktiRot = A321NEO_ROTATIONS.find((r) => r.dest === 'KTI');
-  const adhoc = createAdHocPairing({ rotation: ktiRot, dateStr: '2026-12-10', isLayover: false });
+  const adhoc = createAdHocPairing({ profile, rotation: ktiRot, dateStr: '2026-12-10', isLayover: false });
   assert.equal(adhoc.legs[0].orig, 'HKG');
   assert.equal(adhoc.legs[1].orig, 'KTI');
   assert.equal(adhoc.ftlLegal, true);
 });
 
 test('Career progression, rank thresholds, fleet tracking, and JSON export/import round-trip', () => {
-  let state = createDefaultCareerState('2026-12-06');
-  assert.equal(getRankForHours(0).current.code, 'SO');
-  assert.equal(getRankForHours(15).current.code, 'JFO');
-  assert.equal(getRankForHours(85).current.code, 'SFO');
-  assert.equal(getRankForHours(150).current.code, 'CAPT');
+  let state = createDefaultCareerState('2026-12-06', profile);
+  assert.equal(getRankForHours(0, profile.ranks).current.code, 'SO');
+  assert.equal(getRankForHours(15, profile.ranks).current.code, 'JFO');
+  assert.equal(getRankForHours(85, profile.ranks).current.code, 'SFO');
+  assert.equal(getRankForHours(150, profile.ranks).current.code, 'CAPT');
 
   const initialHpbHours = state.fleetState.find((a) => a.reg === 'B-HPB').hours;
 
@@ -261,7 +268,7 @@ test('Career progression, rank thresholds, fleet tracking, and JSON export/impor
     loadFactorPct: 91,
     onTime: true,
     remarks: 'Smooth vector onto RWY 05L'
-  });
+  }, profile);
 
   assert.equal(state.careerStats.sectorsFlown, 1);
   assert.equal(state.careerStats.totalBlockMin, 114);
@@ -272,6 +279,6 @@ test('Career progression, rank thresholds, fleet tracking, and JSON export/impor
   assert.ok(state.fleetState.find((a) => a.reg === 'B-HPB').hours > initialHpbHours);
 
   const json = exportCareerJson(state);
-  const restored = importCareerJson(json);
+  const restored = importCareerJson(json, profile);
   assert.deepEqual(restored, state);
 });

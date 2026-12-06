@@ -4,15 +4,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { AIRPORTS } from '../data/airports.js';
+import { loadProfile, readProfileJson } from './helpers.mjs';
 import { ACARS_PHASES, AcarsFlightTracker } from '../engine/acars-tracker.js';
 import { createAcarsServer } from '../bridge/server.mjs';
 
-const HKG = AIRPORTS.HKG;
-const TPE = AIRPORTS.TPE;
-const KHH = AIRPORTS.KHH;
+const profile = loadProfile('cathay-a321neo');
+const HKG = profile.airports.HKG;
+const TPE = profile.airports.TPE;
+const KHH = profile.airports.KHH;
 
 const FLIGHT_CTX = {
+  profileId: 'cathay-a321neo',
   legId: 'LEG-CX464-20261206',
   flightNumber: 'CX464',
   orig: 'HKG',
@@ -27,12 +29,14 @@ const FLIGHT_CTX = {
   loadFactorPct: 93,
   dateStr: '2026-12-06'
 };
+// Direct tracker use supplies the airport table itself; the bridge resolves it from profileId
+const TRACKER_CTX = { ...FLIGHT_CTX, airports: profile.airports };
 
 test('AcarsFlightTracker tracks full OOOI flight, captures pre-contact landing rate, protects hold-short, and emits PIREP', () => {
   const tracker = new AcarsFlightTracker();
   const baseMs = Date.UTC(2026, 11, 6, 4, 0, 0);
 
-  let snap = tracker.arm(FLIGHT_CTX);
+  let snap = tracker.arm(TRACKER_CTX);
   assert.equal(snap.phase, ACARS_PHASES.PREFLIGHT);
 
   // At gate with brake set: stays PREFLIGHT
@@ -276,7 +280,7 @@ test('AcarsFlightTracker tracks full OOOI flight, captures pre-contact landing r
 test('AcarsFlightTracker captures firmer bounce rate and flags airport diversions', () => {
   const tracker = new AcarsFlightTracker();
   const baseMs = Date.UTC(2026, 11, 6, 8, 0, 0);
-  tracker.arm(FLIGHT_CTX);
+  tracker.arm(TRACKER_CTX);
 
   // Push / Taxi Out -> Airborne
   tracker.ingestTelemetry({ timestampMs: baseMs, lat: HKG.lat, lon: HKG.lon, altFt: 28, aglFt: 0, gsKt: 8, vsFpm: 0, onGround: true, parkingBrake: false, enginesRunning: true, fuelWeightKg: 8000 });
@@ -305,7 +309,7 @@ test('AcarsFlightTracker captures firmer bounce rate and flags airport diversion
 });
 
 test('ACARS Bridge HTTP/SSE server streams demo OOOI PIREP, proxies SimBrief, and persists career state', async () => {
-  const careerFile = path.join(os.tmpdir(), `cathay-career-test-${Date.now()}.json`);
+  const careerFile = path.join(os.tmpdir(), `dispatchx-career-test-${Date.now()}.json`);
   const bridge = createAcarsServer({
     port: 0,
     host: '127.0.0.1',
@@ -334,7 +338,7 @@ test('ACARS Bridge HTTP/SSE server streams demo OOOI PIREP, proxies SimBrief, an
     const indexResp = await fetch(`${baseUrl}/`);
     assert.equal(indexResp.status, 200);
     const indexHtml = await indexResp.text();
-    assert.match(indexHtml, /Cathay CrewLink/);
+    assert.match(indexHtml, /DispatchX/);
 
     // 2. ACARS initial status
     const statusResp = await fetch(`${baseUrl}/api/acars/status`);

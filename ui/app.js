@@ -1,29 +1,137 @@
-import { FLEET_REGISTRY, getAircraftByReg, getVariantSpec } from '../data/fleets.js';
-import { AIRPORTS, REGION_LABELS, getOutstations } from '../data/airports.js';
-import { A321NEO_ROTATIONS } from '../data/routes-a321neo.js';
+import {
+  getOutstations,
+  getAircraftByReg,
+  getVariantSpec,
+  getHubAirport,
+  getRotationById,
+  getActiveFleet,
+  formatMoney,
+  formatFlightNumber,
+  createProfile
+} from '../engine/profile.js';
+import { getFtlRuleset } from '../engine/ftl.js';
 import { estimateSectorDemand } from '../engine/demand-model.js';
 import { buildDispatchRelease } from '../engine/loadsheet.js';
 import { buildSimBriefUrl, formatMcduBriefing } from '../engine/simbrief.js';
 import { generateCrewRoster, createAdHocPairing } from '../engine/roster-engine.js';
+import { getRankForHours, recordCompletedFlight, createDefaultCareerState } from '../engine/career.js';
 import {
-  RANKS,
-  getRankForHours,
-  recordCompletedFlight,
-  exportCareerJson,
-  importCareerJson,
-  loadCareerState,
-  saveCareerState,
-  createDefaultCareerState
-} from '../engine/career.js';
+  STORE_KEY,
+  loadStore,
+  saveStore,
+  getCareer,
+  putCareer,
+  setActiveProfile,
+  setCareerMode,
+  removeProfileCareer,
+  normalizeStore,
+  exportStoreJson
+} from '../engine/career-store.js';
+import { renderFlightsTab } from './flights-tab.js';
+import { renderFuelReleasePanel } from './fuel-release-panel.js';
+import { renderProfilePanel } from './profile-panel.js';
 
-let state = loadCareerState('2026-12-06');
-let roster = generateCrewRoster({
-  startDateStr: state.simDateStr,
-  lengthDays: state.rosterLengthDays || 7,
-  bids: state.bids,
-  fleetState: state.fleetState,
-  seed: state.rosterSeed || 1
-});
+const DEFAULT_PROFILE_ID = 'cathay-a321neo';
+const DEFAULT_SIM_DATE = '2026-12-06';
+
+// ==================== PROFILE & CAREER BOOTSTRAP ====================
+function apiBase() {
+  if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
+    return window.location.origin;
+  }
+  return 'http://127.0.0.1:3210';
+}
+
+async function fetchJsonFirst(urls) {
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) return await resp.json();
+      lastErr = new Error(`HTTP ${resp.status} for ${url}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Request failed');
+}
+
+async function fetchProfileList() {
+  const data = await fetchJsonFirst([`${apiBase()}/api/profiles`, './profiles/index.json']);
+  return { profiles: data.profiles || [], ftlRulesets: data.ftlRulesets || [] };
+}
+
+async function fetchProfile(id) {
+  const raw = await fetchJsonFirst([`${apiBase()}/api/profiles/${encodeURIComponent(id)}`, `./profiles/${encodeURIComponent(id)}.json`]);
+  return createProfile(raw);
+}
+
+function peekActiveProfileId() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    return raw ? JSON.parse(raw).activeProfileId || null : null;
+  } catch {
+    return null;
+  }
+}
+
+let profileList = [];
+let ftlRulesets = [];
+let profile = null;
+let store = null;
+let state = null;
+let roster = null;
+
+async function bootstrap() {
+  try {
+    const listing = await fetchProfileList();
+    profileList = listing.profiles;
+    ftlRulesets = listing.ftlRulesets;
+    const known = new Set(profileList.map((p) => p.id));
+    const wanted = peekActiveProfileId();
+    const activeId = wanted && known.has(wanted) ? wanted : (known.has(DEFAULT_PROFILE_ID) ? DEFAULT_PROFILE_ID : profileList[0]?.id);
+    if (!activeId) throw new Error('No airline profiles found in the profiles/ folder.');
+
+    profile = await fetchProfile(activeId);
+    // Legacy single-airline saves belong to the Cathay profile
+    let legacyProfile = profile;
+    if (!localStorage.getItem(STORE_KEY) && known.has(DEFAULT_PROFILE_ID) && activeId !== DEFAULT_PROFILE_ID) {
+      legacyProfile = await fetchProfile(DEFAULT_PROFILE_ID);
+    }
+    store = loadStore(legacyProfile);
+    store = setActiveProfile(store, activeId);
+    state = getCareer(store, profile, DEFAULT_SIM_DATE);
+  } catch (err) {
+    document.getElementById('view-roster').innerHTML = `
+      <div class="card">
+        <h2 class="card-title">Unable to load airline profiles</h2>
+        <p class="muted">${err.message}</p>
+        <p>Start the DispatchX bridge (<code>start-cathay-acars.bat</code> or <code>npm start</code>) and reload this page.</p>
+      </div>`;
+    throw err;
+  }
+}
+
+await bootstrap();
+
+function buildRoster() {
+  return generateCrewRoster({
+    profile,
+    startDateStr: state.simDateStr,
+    lengthDays: state.rosterLengthDays || 7,
+    bids: state.bids,
+    fleetState: state.fleetState,
+    seed: state.rosterSeed || 1
+  });
+}
+
+roster = buildRoster();
+
+const fmtMoney = (val) => formatMoney(profile, val);
+const rankOf = (hours) => getRankForHours(hours, profile.ranks);
+const regionKeys = () => [...new Set(getOutstations(profile).map((a) => a.region))];
+const regionLabel = (key) => profile.regionLabels[key] || key;
+const flightNo = (digits) => formatFlightNumber(profile, digits);
 
 let ui = {
   activeTab: 'roster',
@@ -50,6 +158,7 @@ let acars = {
   demoActive: false,
   simStatus: { status: 'OFFLINE', simName: '', paused: false, detail: 'Local bridge not detected' },
   tracker: { phase: 'IDLE', armedFlight: null, oooi: {}, fuel: {}, telemetry: null },
+  fuelRelease: { status: 'NONE', gsx: {} },
   lastHandledPirepKey: null
 };
 
@@ -63,12 +172,13 @@ function getBridgeBaseUrl() {
 }
 
 function persistState() {
-  saveCareerState(state);
+  store = putCareer(store, profile.id, state);
+  saveStore(store);
   if (acars.bridgeOnline) {
     fetch(`${getBridgeBaseUrl()}/api/career`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state)
+      body: JSON.stringify(store)
     }).catch(() => {});
   }
 }
@@ -94,7 +204,7 @@ function findFirstPendingLeg() {
 function setActiveLeg(leg) {
   if (!leg) return;
   ui.activeLeg = { ...leg };
-  ui.activeRotation = A321NEO_ROTATIONS.find((r) => r.id === leg.rotationId) || A321NEO_ROTATIONS[0];
+  ui.activeRotation = getRotationById(profile, leg.rotationId) || profile.rotations[0];
   ui.dispatchDateOverride = leg.dateStr;
   ui.overrideTailReg = leg.aircraftReg;
   ui.extraFuelKg = 0;
@@ -116,10 +226,6 @@ function fmtMins(mins) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}h ${String(m).padStart(2, '0')}m`;
-}
-
-function fmtHkd(val) {
-  return `HK$${Number(val).toLocaleString('en-US')}`;
 }
 
 function getDemandBadgeClass(tier) {
@@ -152,18 +258,27 @@ function updateAcarsHeaderPill() {
 }
 
 function updateHeader() {
-  const { current } = getRankForHours(state.careerStats.totalHours);
+  const { current } = rankOf(state.careerStats.totalHours);
   document.getElementById('hdr-rank-badge').textContent = `${current.code} · ${current.title}`;
   document.getElementById('hdr-pilot-info').textContent = `${state.pilot.name} (${state.pilot.staffId})`;
   document.getElementById('hdr-hours-chip').textContent = `${state.careerStats.totalHours.toFixed(1)} HRS`;
   document.getElementById('global-sim-date').value = state.simDateStr;
   updateAcarsHeaderPill();
 
+  document.getElementById('brand-mark').textContent = profile.airline.iata;
+  document.getElementById('brand-title').textContent = profile.brand.title;
+  document.getElementById('brand-sub').textContent = profile.brand.subtitle;
+  document.title = `${profile.brand.title} | DispatchX`;
+
+  const profileSel = document.getElementById('global-profile-select');
+  profileSel.innerHTML = profileList.map((p) => (
+    `<option value="${p.id}" ${p.id === profile.id ? 'selected' : ''}>${p.airline.iata || ''} · ${p.name}</option>`
+  )).join('');
+
   const fleetSel = document.getElementById('global-fleet-select');
-  const hrs = state.careerStats.totalHours;
-  fleetSel.options[1].disabled = hrs < 85;
-  fleetSel.options[2].disabled = hrs < 150;
-  fleetSel.options[3].disabled = hrs < 250;
+  fleetSel.innerHTML = Object.values(profile.fleets).map((f) => (
+    `<option value="${f.code}" ${f.code === profile.activeFleet ? 'selected' : ''} ${f.active ? '' : 'disabled'}>${f.name}${f.active ? ' (Active)' : ` (Unlocks @ ${f.unlockRank} ${f.unlockHours}h)`}</option>`
+  )).join('');
 }
 
 function switchTab(tabName) {
@@ -171,7 +286,7 @@ function switchTab(tabName) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
-  ['roster', 'dispatch', 'network', 'logbook', 'fleet'].forEach((id) => {
+  ['roster', 'dispatch', 'network', 'logbook', 'flights', 'fleet'].forEach((id) => {
     const sec = document.getElementById(`view-${id}`);
     sec.classList.toggle('hidden', id !== tabName);
   });
@@ -184,18 +299,19 @@ function renderCurrentTab() {
   else if (ui.activeTab === 'dispatch') renderDispatchTab();
   else if (ui.activeTab === 'network') renderNetworkTab();
   else if (ui.activeTab === 'logbook') renderLogbookTab();
+  else if (ui.activeTab === 'flights') renderFlightsView();
   else if (ui.activeTab === 'fleet') renderFleetTab();
 }
 
 // ==================== TAB 1: MY ROSTER ====================
 function renderRosterTab() {
   const root = document.getElementById('view-roster');
-  const outstations = getOutstations().sort((a, b) => a.iata.localeCompare(b.iata));
+  const outstations = getOutstations(profile).sort((a, b) => a.iata.localeCompare(b.iata));
   const selectedPairing = roster.pairings.find((p) => p.id === ui.selectedPairingId) || roster.pairings[0];
 
-  const regionChipsHtml = ['TW', 'JP_KR', 'SEA', 'CN'].map((reg) => {
+  const regionChipsHtml = regionKeys().map((reg) => {
     const active = state.bids.regions.includes(reg);
-    return `<button type="button" class="chip-toggle ${active ? 'active' : ''}" data-bid-region="${reg}">${REGION_LABELS[reg]}</button>`;
+    return `<button type="button" class="chip-toggle ${active ? 'active' : ''}" data-bid-region="${reg}">${regionLabel(reg)}</button>`;
   }).join('');
 
   const pinnedChipsHtml = state.bids.pinnedDestinations.map((iata) => (
@@ -206,8 +322,8 @@ function renderRosterTab() {
     const isSel = selectedPairing && p.id === selectedPairing.id;
     const allDone = p.legs.length > 0 && p.legs.every((l) => state.completedLegIds.includes(l.legId));
     const destList = p.legs.length > 0
-      ? [...new Set(p.legs.map((l) => l.dest).filter((d) => d !== 'HKG'))].join(' / ')
-      : 'HKG Rest';
+      ? [...new Set(p.legs.map((l) => l.dest).filter((d) => d !== profile.hub))].join(' / ')
+      : `${profile.hub} Rest`;
     return `
       <button type="button" class="pairing-tile ${isSel ? 'selected' : ''} ${p.type === 'RDO' ? 'rdo' : ''}" data-select-pairing="${p.id}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -228,7 +344,7 @@ function renderRosterTab() {
         <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center;">
             <strong>${d.label} (${d.dateStr})</strong>
-            <span class="badge ${d.ftlLegal ? 'badge-success' : 'badge-danger'}">${d.ftlLegal ? 'CAD 371 LEGAL' : 'FTL EXCEEDED'}</span>
+            <span class="badge ${d.ftlLegal ? 'badge-success' : 'badge-danger'}">${d.ftlLegal ? getFtlRuleset(profile.ftl).legalLabel : 'FTL EXCEEDED'}</span>
           </div>
           <div class="muted mono" style="margin-top:4px;">Sign-On ${d.signOnLocal}L · Off-Duty ${d.offDutyLocal}L · FDP ${fmtMins(d.fdpMinutes)} / Max ${fmtMins(d.maxFdpMinutes)} · Block ${fmtMins(d.blockMinutes)}</div>
           <div class="progress-track" style="margin-top:6px;">
@@ -246,10 +362,11 @@ function renderRosterTab() {
     ` : '';
 
     const legsHtml = selectedPairing.legs.length === 0
-      ? `<div class="muted" style="padding:12px 0;">Scheduled Rest Day Off at Hong Kong Base (VHHH). No flight duties assigned.</div>`
+      ? `<div class="muted" style="padding:12px 0;">Scheduled Rest Day Off at ${getHubAirport(profile).city} base (${getHubAirport(profile).icao}). No flight duties assigned.</div>`
       : selectedPairing.legs.map((leg) => {
-          const rot = A321NEO_ROTATIONS.find((r) => r.id === leg.rotationId) || A321NEO_ROTATIONS[0];
+          const rot = getRotationById(profile, leg.rotationId) || profile.rotations[0];
           const demand = estimateSectorDemand({
+            profile,
             rotation: rot,
             direction: leg.direction,
             dateStr: leg.dateStr,
@@ -268,7 +385,7 @@ function renderRosterTab() {
                   ${isLogged ? '<span class="badge badge-success">LOGGED</span>' : ''}
                 </div>
                 <div class="muted mono" style="margin-top:4px;">
-                  ${leg.dateStr} · STD ${leg.stdLocal}L → STA ${leg.staLocal}L (${fmtMins(leg.blockMin)}) · Est. Market ${fmtHkd(demand.estEconomyFareHKD)} · ${demand.totalPax}/${demand.seatsTotal} Pax
+                  ${leg.dateStr} · STD ${leg.stdLocal}L → STA ${leg.staLocal}L (${fmtMins(leg.blockMin)}) · Est. Market ${fmtMoney(demand.estEconomyFare)} · ${demand.totalPax}/${demand.seatsTotal} Pax
                 </div>
               </div>
               <div style="display:flex;gap:8px;">
@@ -318,7 +435,7 @@ function renderRosterTab() {
               <label for="bid-duty-style" class="field-label">Duty Pattern</label>
               <select id="bid-duty-style" class="select">
                 <option value="balanced" ${state.bids.dutyStyle === 'balanced' ? 'selected' : ''}>Balanced Mix</option>
-                <option value="turns_only" ${state.bids.dutyStyle === 'turns_only' ? 'selected' : ''}>HKG Turns Only</option>
+                <option value="turns_only" ${state.bids.dutyStyle === 'turns_only' ? 'selected' : ''}>${profile.hub} Turns Only</option>
                 <option value="layovers_preferred" ${state.bids.dutyStyle === 'layovers_preferred' ? 'selected' : ''}>Layovers Preferred</option>
                 <option value="high_sector" ${state.bids.dutyStyle === 'high_sector' ? 'selected' : ''}>High-Sector Double Turns</option>
               </select>
@@ -356,7 +473,7 @@ function renderRosterTab() {
             <div style="display:flex;gap:6px;margin-bottom:6px;">
               <select id="bid-pin-dest" class="select">
                 <option value="">+ Pin an outstation...</option>
-                ${outstations.map((a) => `<option value="${a.iata}">${a.iata} — ${a.city} (${a.region})</option>`).join('')}
+                ${outstations.map((a) => `<option value="${a.iata}">${a.iata} — ${a.city} (${regionLabel(a.region)})</option>`).join('')}
               </select>
             </div>
             <div class="chip-group">${pinnedChipsHtml}</div>
@@ -450,16 +567,10 @@ function renderRosterTab() {
   document.getElementById('award-roster-btn')?.addEventListener('click', () => {
     state.rosterSeed = (state.rosterSeed || 1) + 1;
     persistState();
-    roster = generateCrewRoster({
-      startDateStr: state.simDateStr,
-      lengthDays: state.rosterLengthDays,
-      bids: state.bids,
-      fleetState: state.fleetState,
-      seed: state.rosterSeed
-    });
+    roster = buildRoster();
     ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
     setActiveLeg(findFirstPendingLeg());
-    showToast(`New ${state.rosterLengthDays}-day A321neo roster awarded (${roster.summary.totalSectors} sectors).`);
+    showToast(`New ${state.rosterLengthDays}-day ${getActiveFleet(profile).name} roster awarded (${roster.summary.totalSectors} sectors).`);
     renderRosterTab();
   });
 
@@ -487,6 +598,36 @@ function renderRosterTab() {
 
 // ==================== TAB 2: DISPATCH RELEASE ====================
 let currentDispatchRelease = null;
+
+async function postToBridge(apiPath, body) {
+  const resp = await fetch(`${getBridgeBaseUrl()}${apiPath}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `Bridge returned ${resp.status}`);
+  handleAcarsPayload(data);
+  return data;
+}
+
+function renderFuelRelease(release) {
+  const rel = release || currentDispatchRelease;
+  if (!rel) return;
+  renderFuelReleasePanel(document.getElementById('fuel-release-panel'), {
+    release: rel,
+    fuelRelease: acars.fuelRelease,
+    pilot: state.pilot,
+    bridgeOnline: acars.bridgeOnline,
+    simConnected: acars.simStatus?.status === 'CONNECTED',
+    showToast,
+    post: postToBridge,
+    savePilotSettings: (patch) => {
+      Object.assign(state.pilot, patch);
+      persistState();
+    }
+  });
+}
 
 function renderAcarsPanelContent(release) {
   const panel = document.getElementById('acars-live-panel');
@@ -564,6 +705,7 @@ function renderAcarsPanelContent(release) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          profileId: profile.id,
           legId: ui.activeLeg?.legId || rel.releaseId,
           flightNumber: rel.flightNumber,
           orig: rel.orig,
@@ -610,7 +752,8 @@ function renderAcarsPanelContent(release) {
         body: JSON.stringify({
           tickMs: 800,
           flightContext: {
-            legId: ui.activeLeg?.legId || rel.releaseId,
+            profileId: profile.id,
+          legId: ui.activeLeg?.legId || rel.releaseId,
             flightNumber: rel.flightNumber,
             orig: rel.orig,
             origIcao: rel.origIcao,
@@ -656,7 +799,7 @@ function renderDispatchTab() {
   }
 
   const effectiveDate = ui.dispatchDateOverride || ui.activeLeg.dateStr;
-  const activeTail = getAircraftByReg(ui.overrideTailReg || ui.activeLeg.aircraftReg);
+  const activeTail = getAircraftByReg(profile, ui.overrideTailReg || ui.activeLeg.aircraftReg);
   const legForCalc = {
     ...ui.activeLeg,
     dateStr: effectiveDate,
@@ -666,6 +809,7 @@ function renderDispatchTab() {
   };
 
   const demand = estimateSectorDemand({
+    profile,
     rotation: ui.activeRotation,
     direction: legForCalc.direction,
     dateStr: effectiveDate,
@@ -675,6 +819,7 @@ function renderDispatchTab() {
   });
 
   const release = buildDispatchRelease({
+    profile,
     leg: legForCalc,
     aircraft: activeTail,
     demand,
@@ -690,7 +835,7 @@ function renderDispatchTab() {
   const isCompleted = state.completedLegIds.includes(ui.activeLeg.legId);
 
   const tailOptionsHtml = state.fleetState.map((ac) => {
-    const v = getVariantSpec(ac.variant);
+    const v = getVariantSpec(profile, ac.variant);
     return `<option value="${ac.reg}" ${ac.reg === activeTail.reg ? 'selected' : ''}>${ac.reg} · ${ac.variant} (${v.seats} seats) · ${ac.currentStation}</option>`;
   }).join('');
 
@@ -736,6 +881,7 @@ function renderDispatchTab() {
     </div>
 
     <div id="acars-live-panel" class="card" style="margin-bottom:16px;"></div>
+    <div id="fuel-release-panel" class="card" style="margin-bottom:16px;"></div>
 
     <div class="grid-2">
       <div class="card">
@@ -753,13 +899,13 @@ function renderDispatchTab() {
         <div class="grid-3" style="gap:10px;margin-bottom:14px;">
           <div class="kpi-card">
             <div class="kpi-label">Est. Economy Fare</div>
-            <div class="kpi-val mono">${fmtHkd(demand.estEconomyFareHKD)}</div>
-            <div class="muted mono">Ref ${fmtHkd(demand.refEconomyFareHKD)} (${demand.fareIndex}×)</div>
+            <div class="kpi-val mono">${fmtMoney(demand.estEconomyFare)}</div>
+            <div class="muted mono">Ref ${fmtMoney(demand.refEconomyFare)} (${demand.fareIndex}×)</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Est. Business Fare</div>
-            <div class="kpi-val mono">${fmtHkd(demand.estBusinessFareHKD)}</div>
-            <div class="muted mono">Ref ${fmtHkd(demand.refBusinessFareHKD)}</div>
+            <div class="kpi-val mono">${fmtMoney(demand.estBusinessFare)}</div>
+            <div class="muted mono">Ref ${fmtMoney(demand.refBusinessFare)}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Total Load Factor</div>
@@ -820,7 +966,7 @@ function renderDispatchTab() {
               <thead><tr><th>Mass Item</th><th style="text-align:right;">Weight (kg)</th></tr></thead>
               <tbody class="mono">
                 <tr><td>OEW (${release.variant.code})</td><td style="text-align:right;">${w.oewKg.toLocaleString()}</td></tr>
-                <tr><td>Passengers (${demand.totalPax} × 84)</td><td style="text-align:right;">${w.paxWeightKg.toLocaleString()}</td></tr>
+                <tr><td>Passengers (${demand.totalPax} × ${profile.paxMassKg || 84})</td><td style="text-align:right;">${w.paxWeightKg.toLocaleString()}</td></tr>
                 <tr><td>Checked Baggage</td><td style="text-align:right;">${w.baggageKg.toLocaleString()}</td></tr>
                 <tr><td>Belly Freight (${demand.cargoCommodity.split('&')[0].trim()})</td><td style="text-align:right;">${w.freightKg.toLocaleString()}</td></tr>
                 <tr><td><strong>Est. ZFW / MZFW</strong></td><td style="text-align:right;"><strong>${w.zfwKg.toLocaleString()}</strong> / ${w.mzfwKg.toLocaleString()}</td></tr>
@@ -926,21 +1072,22 @@ function renderDispatchTab() {
   });
 
   renderAcarsPanelContent(release);
+  renderFuelRelease(release);
 }
 
 // ==================== TAB 3: NETWORK & OPEN TIME ====================
 function getFilteredRotations() {
   const f = ui.networkFilters;
   const query = f.search.trim().toLowerCase();
-  return A321NEO_ROTATIONS.filter((rot) => {
-    const ap = AIRPORTS[rot.dest];
+  return profile.rotations.filter((rot) => {
+    const ap = profile.airports[rot.dest];
     if (f.region !== 'ALL' && ap.region !== f.region) return false;
     if (f.market !== 'ALL' && rot.marketType !== f.market) return false;
     if (f.duration === 'short' && rot.outBlockMin > 120) return false;
     if (f.duration === 'medium' && (rot.outBlockMin <= 120 || rot.outBlockMin > 190)) return false;
     if (f.duration === 'long' && rot.outBlockMin <= 190) return false;
     if (query) {
-      const hay = `${rot.dest} ${ap.icao} ${ap.city} ${ap.country} CX${rot.outFlt} CX${rot.inFlt}`.toLowerCase();
+      const hay = `${rot.dest} ${ap.icao} ${ap.city} ${ap.country} ${flightNo(rot.outFlt)} ${flightNo(rot.inFlt)}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -955,24 +1102,26 @@ function renderNetworkTableRows() {
   if (countEl) countEl.textContent = `${filtered.length} Rotations Shown`;
 
   tbody.innerHTML = filtered.map((rot) => {
-    const ap = AIRPORTS[rot.dest];
-    const variant = rot.prefer32P ? '32P' : '32Q';
+    const ap = profile.airports[rot.dest];
+    const variantCode = rot.preferVariant || Object.keys(getActiveFleet(profile).variants)[0];
+    const variantSpec = getVariantSpec(profile, variantCode, rot.fleet);
     const demand = estimateSectorDemand({
+      profile,
       rotation: rot,
       direction: 'outbound',
       dateStr: state.simDateStr,
-      depLocal: rot.depHkgLocal,
-      aircraftVariant: variant
+      depLocal: rot.depHubLocal,
+      aircraftVariant: variantCode
     });
     return `
       <tr>
         <td>
           <strong>${ap.city} (${rot.dest})</strong>
-          <div class="muted mono">${ap.icao} · ${REGION_LABELS[ap.region]}</div>
+          <div class="muted mono">${ap.icao} · ${regionLabel(ap.region)}</div>
         </td>
-        <td class="mono">CX${rot.outFlt} / CX${rot.inFlt}<div class="muted">${rot.depHkgLocal}L · ${rot.patternType.toUpperCase()}</div></td>
-        <td class="mono">${fmtMins(rot.outBlockMin)}<div class="muted">${rot.prefer32P ? '32P (195)' : '32Q (202)'}</div></td>
-        <td class="mono">${fmtHkd(demand.estEconomyFareHKD)}<div class="muted">${demand.fareIndex}× baseline</div></td>
+        <td class="mono">${flightNo(rot.outFlt)} / ${flightNo(rot.inFlt)}<div class="muted">${rot.depHubLocal}L · ${rot.patternType.toUpperCase()}</div></td>
+        <td class="mono">${fmtMins(rot.outBlockMin)}<div class="muted">${variantCode} (${variantSpec.seats})</div></td>
+        <td class="mono">${fmtMoney(demand.estEconomyFare)}<div class="muted">${demand.fareIndex}× baseline</div></td>
         <td><span class="badge ${getDemandBadgeClass(demand.demandTier)} mono">${demand.loadFactorPct}% · ${demand.demandTier}</span></td>
         <td style="text-align:right;white-space:nowrap;">
           <button type="button" class="btn btn-sm" data-preview-rot="${rot.id}">Preview Dispatch</button>
@@ -984,9 +1133,9 @@ function renderNetworkTableRows() {
 
   tbody.querySelectorAll('[data-preview-rot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const rot = A321NEO_ROTATIONS.find((r) => r.id === btn.dataset.previewRot);
+      const rot = getRotationById(profile, btn.dataset.previewRot);
       if (!rot) return;
-      const adhoc = createAdHocPairing({ rotation: rot, dateStr: state.simDateStr, isLayover: false, fleetState: state.fleetState });
+      const adhoc = createAdHocPairing({ profile, rotation: rot, dateStr: state.simDateStr, isLayover: false, fleetState: state.fleetState });
       setActiveLeg(adhoc.legs[0]);
       switchTab('dispatch');
     });
@@ -994,10 +1143,11 @@ function renderNetworkTableRows() {
 
   tbody.querySelectorAll('[data-pickup-rot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const rot = A321NEO_ROTATIONS.find((r) => r.id === btn.dataset.pickupRot);
+      const rot = getRotationById(profile, btn.dataset.pickupRot);
       if (!rot) return;
       const isLayover = rot.patternType === 'layover';
       const adhoc = createAdHocPairing({
+        profile,
         rotation: rot,
         dateStr: state.simDateStr,
         isLayover,
@@ -1024,25 +1174,22 @@ function renderNetworkTab() {
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header">
         <div>
-          <h2 class="card-title">A321neo Route Network &amp; Open Time Board</h2>
-          <div class="muted">All 34 outstations &amp; ${A321NEO_ROTATIONS.length} rotations · Live pricing &amp; load simulation for ${state.simDateStr}</div>
+          <h2 class="card-title">${getActiveFleet(profile).name} Route Network &amp; Open Time Board</h2>
+          <div class="muted">All ${getOutstations(profile).length} outstations &amp; ${profile.rotations.length} rotations · Live pricing &amp; load simulation for ${state.simDateStr}</div>
         </div>
-        <span id="network-count-badge" class="badge badge-jade mono">${A321NEO_ROTATIONS.length} Rotations Shown</span>
+        <span id="network-count-badge" class="badge badge-jade mono">${profile.rotations.length} Rotations Shown</span>
       </div>
 
       <div class="grid-4" style="gap:10px;">
         <div>
           <label for="net-search" class="field-label">Search City / IATA / Flight</label>
-          <input id="net-search" type="search" value="${f.search}" placeholder="e.g. KIX, Osaka, CX598" class="input" />
+          <input id="net-search" type="search" value="${f.search}" placeholder="e.g. ${profile.rotations[0].dest}, ${getOutstations(profile)[0]?.city || ''}, ${flightNo(profile.rotations[0].outFlt)}" class="input" />
         </div>
         <div>
           <label for="net-region" class="field-label">Region</label>
           <select id="net-region" class="select">
             <option value="ALL" ${f.region === 'ALL' ? 'selected' : ''}>All Regions</option>
-            <option value="TW" ${f.region === 'TW' ? 'selected' : ''}>Taiwan</option>
-            <option value="JP_KR" ${f.region === 'JP_KR' ? 'selected' : ''}>Japan &amp; Korea</option>
-            <option value="SEA" ${f.region === 'SEA' ? 'selected' : ''}>Southeast Asia</option>
-            <option value="CN" ${f.region === 'CN' ? 'selected' : ''}>Chinese Mainland</option>
+            ${regionKeys().map((r) => `<option value="${r}" ${f.region === r ? 'selected' : ''}>${regionLabel(r)}</option>`).join('')}
           </select>
         </div>
         <div>
@@ -1110,14 +1257,14 @@ function renderNetworkTab() {
 function renderLogbookTab() {
   const root = document.getElementById('view-logbook');
   const s = state.careerStats;
-  const { current, next, progressPct } = getRankForHours(s.totalHours);
-  const outstations = getOutstations();
+  const { current, next, progressPct } = rankOf(s.totalHours);
+  const outstations = getOutstations(profile);
 
   const avgLf = s.sectorsFlown > 0 ? Math.round(s.totalLoadFactorSum / s.sectorsFlown) : 0;
   const avgRate = s.sectorsFlown > 0 ? Math.round(s.landingRateSum / s.sectorsFlown) : 0;
   const onTimePct = s.sectorsFlown > 0 ? Math.round((s.onTimeCount / s.sectorsFlown) * 100) : 100;
 
-  const unlockCardsHtml = Object.values(FLEET_REGISTRY).map((fl) => {
+  const unlockCardsHtml = Object.values(profile.fleets).map((fl) => {
     const unlocked = s.totalHours >= fl.unlockHours && fl.active;
     const rankReady = s.totalHours >= fl.unlockHours;
     return `
@@ -1133,13 +1280,13 @@ function renderLogbookTab() {
     `;
   }).join('');
 
-  const stampGroupsHtml = ['TW', 'JP_KR', 'SEA', 'CN'].map((reg) => {
+  const stampGroupsHtml = regionKeys().map((reg) => {
     const aps = outstations.filter((a) => a.region === reg).sort((a, b) => a.iata.localeCompare(b.iata));
     const visitedInReg = aps.filter((a) => state.visitedAirports.includes(a.iata)).length;
     return `
       <div style="margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <strong>${REGION_LABELS[reg]}</strong>
+          <strong>${regionLabel(reg)}</strong>
           <span class="mono muted">${visitedInReg} / ${aps.length} Visited</span>
         </div>
         <div class="stamp-grid">
@@ -1176,7 +1323,7 @@ function renderLogbookTab() {
       <div class="card-header">
         <div>
           <h2 class="card-title">${current.code} · ${current.title}</h2>
-          <div class="muted">${current.badge} · ${next ? `${(next.minHours - s.totalHours).toFixed(1)} hrs to ${next.title} (${next.code})` : 'Maximum Cathay Flight Crew Rank Achieved'}</div>
+          <div class="muted">${current.badge} · ${next ? `${(next.minHours - s.totalHours).toFixed(1)} hrs to ${next.title} (${next.code})` : `Maximum ${profile.airline.name} flight crew rank achieved`}</div>
         </div>
         <span class="badge badge-jade mono">${s.totalHours.toFixed(1)} Total Hours</span>
       </div>
@@ -1196,7 +1343,7 @@ function renderLogbookTab() {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">A321neo Destination Stamp Card</h3>
+          <h3 class="card-title">${getActiveFleet(profile).name} Destination Stamp Card</h3>
           <span class="badge badge-jade mono">${state.visitedAirports.length} / ${outstations.length}</span>
         </div>
         ${stampGroupsHtml}
@@ -1226,13 +1373,15 @@ function renderLogbookTab() {
 function renderFleetTab() {
   const root = document.getElementById('view-fleet');
 
+  const activeFleetDef = getActiveFleet(profile);
+  const primaryVariant = Object.keys(activeFleetDef.variants)[0];
   const fleetRows = state.fleetState.map((ac) => {
-    const v = getVariantSpec(ac.variant);
+    const v = getVariantSpec(profile, ac.variant);
     return `
       <tr>
         <td class="mono"><strong>${ac.reg}</strong></td>
         <td class="mono">${ac.fin}</td>
-        <td><span class="badge ${ac.variant === '32P' ? 'badge-gold' : 'badge-jade'} mono">${ac.variant} (${v.businessSeats}J/${v.economySeats}Y)</span></td>
+        <td><span class="badge ${ac.variant === primaryVariant ? 'badge-jade' : 'badge-gold'} mono">${ac.variant} (${v.businessSeats}J/${v.economySeats}Y)</span></td>
         <td class="mono">${ac.selcal}</td>
         <td class="mono">${ac.currentStation}</td>
         <td class="mono">${ac.deliveredYear}</td>
@@ -1241,18 +1390,21 @@ function renderFleetTab() {
     `;
   }).join('');
 
-  const stubCards = Object.values(FLEET_REGISTRY).filter((f) => !f.active).map((f) => `
+  const stubFleets = Object.values(profile.fleets).filter((f) => !f.active);
+  const stubCards = stubFleets.map((f) => `
     <div class="kpi-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <strong>${f.code} · ${f.name}</strong>
         <span class="badge badge-neutral">Ready for Fleet Pack</span>
       </div>
-      <div class="muted" style="margin-top:4px;">${f.icaoModel} · ${f.engine} · Range ${f.rangeNm.toLocaleString()} NM</div>
-      <div class="muted" style="margin-top:4px;">${f.note}</div>
+      <div class="muted" style="margin-top:4px;">${f.icaoModel} · ${f.engine} · Range ${(f.rangeNm || 0).toLocaleString()} NM</div>
+      <div class="muted" style="margin-top:4px;">${f.note || ''}</div>
     </div>
   `).join('');
 
+  const legacyIcaoAirports = Object.values(profile.airports).filter((a) => a.legacyIcao);
   root.innerHTML = `
+    <div id="profile-panel" style="margin-bottom:16px;"></div>
     <div class="grid-2" style="margin-bottom:16px;">
       <div class="card">
         <div class="card-header">
@@ -1268,7 +1420,7 @@ function renderFleetTab() {
               <input id="set-pilot-name" type="text" value="${state.pilot.name}" class="input mono" required />
             </div>
             <div>
-              <label for="set-staff-id" class="field-label">Cathay Staff ID</label>
+              <label for="set-staff-id" class="field-label">${profile.airline.name} Staff ID</label>
               <input id="set-staff-id" type="text" value="${state.pilot.staffId}" class="input mono" required />
             </div>
             <div>
@@ -1280,7 +1432,7 @@ function renderFleetTab() {
               <input id="set-sb-pid" type="text" value="${state.pilot.simbriefPilotId || ''}" placeholder="e.g. 524528" class="input mono" />
             </div>
             <div>
-              <label for="set-sb-airframe" class="field-label">Custom SimBrief A321neo ID (Optional)</label>
+              <label for="set-sb-airframe" class="field-label">Custom SimBrief ${activeFleetDef.name} ID (Optional)</label>
               <input id="set-sb-airframe" type="text" value="${state.pilot.customSimbriefAirframeId || ''}" placeholder="e.g. 524528_1630222030662" class="input mono" />
             </div>
             <div>
@@ -1294,10 +1446,11 @@ function renderFleetTab() {
             <span>Automatically log PIREP when MSFS 2024 engines shut down at the arrival gate</span>
           </label>
 
+          ${legacyIcaoAirports.length > 0 ? `
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-legacy-kti" type="checkbox" ${state.pilot.useLegacyKti ? 'checked' : ''} />
-            <span>Use legacy Phnom Penh ICAO <code class="mono">VDPP</code> instead of Techo Intl <code class="mono">VDTI</code> for older simulator AIRACs</span>
-          </label>
+            <span>Use legacy ICAO codes for older simulator AIRACs: ${legacyIcaoAirports.map((a) => `${a.city} <code class="mono">${a.legacyIcao}</code> instead of <code class="mono">${a.icao}</code>`).join(', ')}</span>
+          </label>` : ''}
 
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
             <button type="submit" class="btn btn-primary">Save Settings</button>
@@ -1318,17 +1471,17 @@ function renderFleetTab() {
             <div class="muted">Modular fleet registry ready for future route packs</div>
           </div>
         </div>
-        <div style="display:grid;gap:10px;">${stubCards}</div>
+        <div style="display:grid;gap:10px;">${stubCards || '<div class="muted">This airline profile defines a single active fleet.</div>'}</div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-header">
         <div>
-          <h3 class="card-title">Cathay Pacific Airbus A321neo Fleet (18 Active Airframes)</h3>
+          <h3 class="card-title">${profile.airline.name} ${activeFleetDef.name} Fleet (${state.fleetState.length} Active Airframes)</h3>
           <div class="muted">Live airframe location &amp; hours updated on each logged flight</div>
         </div>
-        <span class="badge badge-jade mono">16 × 32Q (202) · 2 × 32P (195)</span>
+        <span class="badge badge-jade mono">${Object.entries(activeFleetDef.variants).map(([code, v]) => `${state.fleetState.filter((a) => a.variant === code).length} × ${code} (${v.seats})`).join(' · ')}</span>
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -1343,17 +1496,19 @@ function renderFleetTab() {
     </div>
   `;
 
+  renderProfileManagement();
+
   document.getElementById('settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const prevBridgeUrl = state.pilot.acarsBridgeUrl || '';
-    state.pilot.name = document.getElementById('set-pilot-name').value.trim().toUpperCase() || 'A. WONG';
-    state.pilot.staffId = document.getElementById('set-staff-id').value.trim().toUpperCase() || 'CX84210';
+    state.pilot.name = document.getElementById('set-pilot-name').value.trim().toUpperCase() || profile.defaultPilot.name;
+    state.pilot.staffId = document.getElementById('set-staff-id').value.trim().toUpperCase() || profile.defaultPilot.staffId;
     state.pilot.simbriefUsername = document.getElementById('set-sb-username').value.trim();
     state.pilot.simbriefPilotId = document.getElementById('set-sb-pid').value.trim();
     state.pilot.customSimbriefAirframeId = document.getElementById('set-sb-airframe').value.trim();
     state.pilot.acarsBridgeUrl = document.getElementById('set-acars-url').value.trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
-    state.pilot.useLegacyKti = document.getElementById('set-legacy-kti').checked;
+    state.pilot.useLegacyKti = document.getElementById('set-legacy-kti')?.checked ?? state.pilot.useLegacyKti;
     persistState();
     updateHeader();
     if (state.pilot.acarsBridgeUrl !== prevBridgeUrl) startAcarsStream(true);
@@ -1361,11 +1516,12 @@ function renderFleetTab() {
   });
 
   document.getElementById('btn-export-json')?.addEventListener('click', () => {
-    const blob = new Blob([exportCareerJson(state)], { type: 'application/json' });
+    store = putCareer(store, profile.id, state);
+    const blob = new Blob([exportStoreJson(store)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cathay-crewlink-${state.pilot.staffId}-${state.simDateStr}.json`;
+    a.download = `dispatchx-careers-${state.pilot.staffId}-${state.simDateStr}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Career backup JSON downloaded.');
@@ -1376,34 +1532,18 @@ function renderFleetTab() {
     if (!file) return;
     try {
       const text = await file.text();
-      state = importCareerJson(text);
-      persistState();
-      roster = generateCrewRoster({
-        startDateStr: state.simDateStr,
-        lengthDays: state.rosterLengthDays,
-        bids: state.bids,
-        fleetState: state.fleetState,
-        seed: state.rosterSeed
-      });
-      setActiveLeg(findFirstPendingLeg());
+      await adoptStore(normalizeStore(text, profile));
       showToast('Career backup restored successfully.');
-      renderCurrentTab();
     } catch (err) {
       showToast(`Import failed: ${err.message}`);
     }
   });
 
   document.getElementById('btn-reset-career')?.addEventListener('click', () => {
-    if (!window.confirm('Reset all logged hours, PIREPs, and visited destination stamps?')) return;
-    state = createDefaultCareerState(state.simDateStr);
+    if (!window.confirm(`Reset all logged hours, PIREPs, and visited destination stamps for ${profile.name}${store.mode === 'shared' ? ' (this also resets the shared pilot record)' : ''}?`)) return;
+    state = createDefaultCareerState(state.simDateStr, profile);
     persistState();
-    roster = generateCrewRoster({
-      startDateStr: state.simDateStr,
-      lengthDays: state.rosterLengthDays,
-      bids: state.bids,
-      fleetState: state.fleetState,
-      seed: state.rosterSeed
-    });
+    roster = buildRoster();
     setActiveLeg(findFirstPendingLeg());
     showToast('Career profile reset.');
     renderCurrentTab();
@@ -1434,7 +1574,7 @@ document.getElementById('pirep-cancel-btn')?.addEventListener('click', () => {
 document.getElementById('pirep-form')?.addEventListener('submit', (e) => {
   e.preventDefault();
   if (!modalReleaseCtx) return;
-  const prevRank = getRankForHours(state.careerStats.totalHours).current.code;
+  const prevRank = rankOf(state.careerStats.totalHours).current.code;
 
   state = recordCompletedFlight(state, {
     legId: ui.activeLeg?.legId || modalReleaseCtx.releaseId,
@@ -1454,11 +1594,11 @@ document.getElementById('pirep-form')?.addEventListener('submit', (e) => {
     loadFactorPct: modalReleaseCtx.demand.loadFactorPct,
     onTime: document.getElementById('pirep-ontime').value === 'true',
     remarks: document.getElementById('pirep-remarks').value
-  });
+  }, profile);
   persistState();
   document.getElementById('pirep-modal').classList.add('hidden');
 
-  const newRank = getRankForHours(state.careerStats.totalHours).current;
+  const newRank = rankOf(state.careerStats.totalHours).current;
   if (newRank.code !== prevRank) {
     showToast(`Promoted to ${newRank.title} (${newRank.code})! Sector logged.`);
   } else {
@@ -1480,9 +1620,28 @@ function handleAcarsPayload(payload) {
   acars.demoActive = Boolean(payload.demoActive);
   if (payload.simStatus) acars.simStatus = payload.simStatus;
   if (payload.tracker) acars.tracker = payload.tracker;
+  if (payload.fuelRelease) acars.fuelRelease = payload.fuelRelease;
   updateAcarsHeaderPill();
   if (ui.activeTab === 'dispatch') {
     renderAcarsPanelContent();
+    renderFuelRelease();
+  }
+}
+
+async function fileAcarsPirepForOtherProfile(pirep) {
+  // The flight was armed under a different airline profile than the one now open
+  try {
+    const other = await fetchProfile(pirep.profileId);
+    let career = getCareer(store, other, state.simDateStr);
+    career = recordCompletedFlight(career, pirep, other);
+    store = putCareer(store, other.id, career);
+    saveStore(store);
+    if (store.mode === 'shared') state = getCareer(store, profile, state.simDateStr);
+    persistState();
+    showToast(`ACARS Auto-PIREP logged to ${other.name}: ${pirep.flightNumber} (${pirep.landingRateFpm} fpm)`);
+    renderCurrentTab();
+  } catch (err) {
+    showToast(`Could not file PIREP for ${pirep.flightNumber}: ${err.message}`);
   }
 }
 
@@ -1493,10 +1652,14 @@ function handleCompletedAcarsPirep(pirep) {
   acars.lastHandledPirepKey = key;
 
   if (state.pilot.autoFileAcarsPirep !== false) {
-    const prevRank = getRankForHours(state.careerStats.totalHours).current.code;
-    state = recordCompletedFlight(state, pirep);
+    if (pirep.profileId && pirep.profileId !== profile.id) {
+      fileAcarsPirepForOtherProfile(pirep);
+      return;
+    }
+    const prevRank = rankOf(state.careerStats.totalHours).current.code;
+    state = recordCompletedFlight(state, pirep, profile);
     persistState();
-    const newRank = getRankForHours(state.careerStats.totalHours).current;
+    const newRank = rankOf(state.careerStats.totalHours).current;
     const msg = newRank.code !== prevRank
       ? `ACARS Auto-PIREP Logged & Promoted to ${newRank.title}: ${pirep.flightNumber} (${pirep.landingRateFpm} fpm)`
       : `ACARS Auto-PIREP Logged: ${pirep.flightNumber} · ${pirep.landingRateFpm} fpm · ${fmtMins(pirep.actualBlockMin)}`;
@@ -1510,24 +1673,150 @@ function handleCompletedAcarsPirep(pirep) {
   }
 }
 
+// ==================== PROFILE SWITCHING & MANAGEMENT ====================
+function resetForProfile() {
+  ui.networkFilters = { search: '', region: 'ALL', market: 'ALL', duration: 'ALL' };
+  ui.pulledSimBrief = null;
+  ui.overrideTailReg = null;
+  ui.dispatchDateOverride = null;
+  roster = buildRoster();
+  ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id || null;
+  setActiveLeg(findFirstPendingLeg());
+  renderCurrentTab();
+}
+
+async function refreshProfileList() {
+  const listing = await fetchProfileList();
+  profileList = listing.profiles;
+  ftlRulesets = listing.ftlRulesets.length > 0 ? listing.ftlRulesets : ftlRulesets;
+}
+
+async function switchProfile(id) {
+  if (!id || id === profile.id) return;
+  try {
+    const next = await fetchProfile(id);
+    persistState(); // save the airline we are leaving
+    profile = next;
+    store = setActiveProfile(store, id);
+    state = getCareer(store, profile, state.simDateStr);
+    persistState();
+    startAcarsStream(true);
+    resetForProfile();
+    showToast(`Switched to ${profile.name}.`);
+  } catch (err) {
+    showToast(`Could not load profile: ${err.message}`);
+    updateHeader();
+  }
+}
+
+/** Replace the whole career store (import / server sync) and re-open the store's active profile. */
+async function adoptStore(nextStore, { persist = true } = {}) {
+  const known = new Set(profileList.map((p) => p.id));
+  let activeId = nextStore.activeProfileId;
+  if (!known.has(activeId)) activeId = known.has(profile.id) ? profile.id : profileList[0].id;
+  if (activeId !== profile.id) profile = await fetchProfile(activeId);
+  store = setActiveProfile(nextStore, activeId);
+  state = getCareer(store, profile, state?.simDateStr || DEFAULT_SIM_DATE);
+  if (persist) persistState();
+  else saveStore(store);
+  resetForProfile();
+}
+
+async function saveProfileToServer(raw, { overwrite = false } = {}) {
+  const resp = await fetch(`${apiBase()}/api/profiles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: raw, overwrite })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error([data.error, ...(data.details || []).slice(0, 3)].filter(Boolean).join(' '));
+  await refreshProfileList();
+  return data.saved;
+}
+
+async function deleteProfileOnServer(id) {
+  const resp = await fetch(`${apiBase()}/api/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || 'Delete failed');
+  if (id === profile.id) await switchProfile(profileList.find((p) => p.id !== id && p.builtin)?.id || DEFAULT_PROFILE_ID);
+  store = removeProfileCareer(store, id);
+  saveStore(store);
+  await refreshProfileList();
+}
+
+/** Re-read the active profile after it was edited, keeping the career. */
+async function reloadActiveProfile() {
+  profile = await fetchProfile(profile.id);
+  resetForProfile();
+}
+
+function renderFlightsView() {
+  renderFlightsTab(document.getElementById('view-flights'), {
+    apiBase,
+    getProfile: () => profile,
+    showToast,
+    onProfileCreated: async (id) => {
+      await refreshProfileList();
+      await switchProfile(id);
+      switchTab('roster');
+    }
+  });
+}
+
+function renderProfileManagement() {
+  const panel = document.getElementById('profile-panel');
+  if (!panel) return;
+  renderProfilePanel(panel, {
+    apiBase,
+    getProfile: () => profile,
+    getProfileList: () => profileList,
+    getFtlRulesets: () => ftlRulesets,
+    getCareerMode: () => store.mode,
+    showToast,
+    setCareerMode: (mode) => {
+      store = putCareer(store, profile.id, state);
+      store = setCareerMode(store, mode, state);
+      state = getCareer(store, profile, state.simDateStr);
+      persistState();
+      renderCurrentTab();
+      showToast(mode === 'shared'
+        ? 'Shared career: one pilot record (hours, rank, logbook) now follows you across airlines.'
+        : 'Per-airline careers: each airline profile now keeps its own pilot record.');
+    },
+    saveProfile: saveProfileToServer,
+    deleteProfile: async (id) => { await deleteProfileOnServer(id); renderCurrentTab(); },
+    switchProfile: async (id) => { await switchProfile(id); },
+    reloadActiveProfile,
+    fetchRawProfile: async (id) => fetchJsonFirst([`${apiBase()}/api/profiles/${encodeURIComponent(id)}`, `./profiles/${encodeURIComponent(id)}.json`]),
+    onProfileSaved: async (id) => {
+      if (id === profile.id) await reloadActiveProfile();
+      else renderCurrentTab();
+    }
+  });
+}
+
+const countLogbook = (st) => (st.mode === 'shared'
+  ? (st.shared?.logbook?.length || 0)
+  : Object.values(st.careers).reduce((n, c) => n + (c.logbook?.length || 0), 0));
+
 async function syncCareerFromServer() {
   try {
     const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
     if (!resp.ok) return;
     const data = await resp.json();
-    if (data.exists && data.state && data.state.logbook?.length >= state.logbook.length) {
-      state = importCareerJson(JSON.stringify(data.state));
-      saveCareerState(state);
-      roster = generateCrewRoster({
-        startDateStr: state.simDateStr,
-        lengthDays: state.rosterLengthDays,
-        bids: state.bids,
-        fleetState: state.fleetState,
-        seed: state.rosterSeed
-      });
-      setActiveLeg(findFirstPendingLeg());
-      renderCurrentTab();
-    } else if (state.logbook.length > 0 || !data.exists) {
+    if (data.exists && data.state) {
+      let remote = null;
+      try {
+        remote = normalizeStore(data.state, profile);
+      } catch {
+        remote = null;
+      }
+      if (remote && countLogbook(remote) >= countLogbook(store)) {
+        await adoptStore(remote, { persist: false });
+      } else {
+        persistState();
+      }
+    } else if (countLogbook(store) > 0 || !data.exists) {
       persistState();
     }
   } catch {
@@ -1575,7 +1864,10 @@ function startAcarsStream(forceReconnect = false) {
       acars.bridgeOnline = false;
       acars.demoActive = false;
       updateAcarsHeaderPill();
-      if (ui.activeTab === 'dispatch') renderAcarsPanelContent();
+      if (ui.activeTab === 'dispatch') {
+        renderAcarsPanelContent();
+        renderFuelRelease();
+      }
       clearTimeout(acarsRetryTimer);
       acarsRetryTimer = setTimeout(() => startAcarsStream(true), 8000);
     };
@@ -1589,17 +1881,13 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
+document.getElementById('global-profile-select')?.addEventListener('change', (e) => switchProfile(e.target.value));
+
 document.getElementById('global-sim-date')?.addEventListener('change', (e) => {
   if (!e.target.value) return;
   state.simDateStr = e.target.value;
   persistState();
-  roster = generateCrewRoster({
-    startDateStr: state.simDateStr,
-    lengthDays: state.rosterLengthDays,
-    bids: state.bids,
-    fleetState: state.fleetState,
-    seed: state.rosterSeed
-  });
+  roster = buildRoster();
   ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
   setActiveLeg(findFirstPendingLeg());
   showToast(`Simulation date set to ${state.simDateStr} — seasonal demand updated.`);

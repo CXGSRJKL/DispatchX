@@ -4,12 +4,14 @@
  * so users and tests can verify live ACARS tracking and auto-PIREP filing without running MSFS.
  */
 
-import { AIRPORTS } from '../data/airports.js';
 import { calcDistanceAndBearing } from '../engine/loadsheet.js';
 
-export function createDemoFlightRunner({ armedFlight, onSample, onDone, tickMs = 600 }) {
-  const origAp = AIRPORTS[armedFlight?.orig || 'HKG'] || AIRPORTS.HKG;
-  const destAp = AIRPORTS[armedFlight?.dest || 'TPE'] || AIRPORTS.TPE;
+export function createDemoFlightRunner({ armedFlight, airports = {}, onSample, onDone, tickMs = 600 }) {
+  const origAp = airports[armedFlight?.orig];
+  const destAp = airports[armedFlight?.dest];
+  if (!origAp || !destAp) {
+    throw new Error(`Demo flight needs coordinates for ${armedFlight?.orig || '?'} and ${armedFlight?.dest || '?'}.`);
+  }
   const { bearingDeg } = calcDistanceAndBearing(origAp, destAp);
   const scheduledBlockMin = Number(armedFlight?.scheduledBlockMin) || 110;
   const startFuelKg = 9200;
@@ -95,7 +97,7 @@ export function createDemoFlightRunner({ armedFlight, onSample, onDone, tickMs =
       parkingBrake: row.brk,
       enginesRunning: row.eng,
       fuelWeightKg: row.fuel,
-      aircraftTitle: `Cathay Pacific Airbus A321neo (${armedFlight?.aircraftReg || 'B-HPB'}) [DEMO]`,
+      aircraftTitle: `Demo Aircraft (${armedFlight?.aircraftReg || 'N/A'}) [DEMO]`,
       simRate: 1,
       paused: false,
       demoMode: true,

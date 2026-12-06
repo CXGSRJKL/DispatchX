@@ -2,8 +2,7 @@
  * Flight Dispatch Loadsheet, Navigation Geometry, Fuel Planner & Weight/Balance Engine
  */
 
-import { AIRPORTS, getEffectiveIcao } from '../data/airports.js';
-import { getActiveFleet, getVariantSpec } from '../data/fleets.js';
+import { getFleet, getVariantSpec, getEffectiveIcao, airportUtcOffset, formatFlightNumber } from './profile.js';
 
 const EARTH_RADIUS_NM = 3440.065;
 const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -115,20 +114,23 @@ export function computeDynamicCostIndex(demandTier, blockMin, baseCI = 25) {
 }
 
 /**
- * Build a complete Cathay Pacific operational flight dispatch release & loadsheet.
+ * Build a complete operational flight dispatch release & loadsheet for the given airline profile.
  */
 export function buildDispatchRelease({
+  profile,
   leg,
   aircraft,
   demand,
   extraFuelKg = 0,
-  pilotProfile = { name: 'A. WONG', staffId: 'CX84210', rank: 'SO' },
+  pilotProfile = null,
   useLegacyKti = false
 }) {
-  const fleet = getActiveFleet();
-  const variant = getVariantSpec(aircraft.variant, fleet.code);
-  const origAirport = AIRPORTS[leg.orig];
-  const destAirport = AIRPORTS[leg.dest];
+  const fleet = getFleet(profile, leg.fleetCode || aircraft.fleet);
+  const variant = getVariantSpec(profile, aircraft.variant, fleet.code);
+  const origAirport = profile.airports[leg.orig];
+  const destAirport = profile.airports[leg.dest];
+  const pilot = pilotProfile || profile.defaultPilot;
+  const fmtKg = (n) => Number(n).toLocaleString('en-US');
   const origIcao = getEffectiveIcao(origAirport, useLegacyKti);
   const destIcao = getEffectiveIcao(destAirport, useLegacyKti);
   const altnIcao = destAirport.altn;
@@ -143,15 +145,16 @@ export function buildDispatchRelease({
   const airMin = Math.max(35, leg.blockMin - taxiOutMin - taxiInMin);
   const airHours = airMin / 60;
 
-  // Weights: 84 kg standard adult+carry-on ICAO/Cathay regional mass
+  // Weights: standard adult + carry-on mass (84 kg unless the profile overrides it)
   const oewKg = variant.oewKg;
-  const paxWeightKg = demand.totalPax * 84;
+  const paxMassKg = profile.paxMassKg || 84;
+  const paxWeightKg = demand.totalPax * paxMassKg;
   const baggageKg = demand.baggageKg;
 
   // Fuel calculation (iterative adjustment for payload weight)
   const taxiFuelKg = Math.round((taxiOutMin * 14 + 30) / 10) * 10;
   const rawTripBurn = airHours * fleet.burnKgPerHr + fleet.climbBiasKg + (distanceNm * 0.14);
-  const alternateFuelKg = destAirport.region === 'CN' ? 1280 : 1380;
+  const alternateFuelKg = destAirport.altnFuelKg || 1380;
   const finalReserveKg = fleet.finalReserveKg; // 1,150 kg (30 min hold)
   const clampedExtraKg = Math.max(0, Math.min(2500, Math.round(extraFuelKg / 50) * 50));
 
@@ -164,7 +167,7 @@ export function buildDispatchRelease({
   if (baseNonFreightZfw + freightKg > variant.mzfwKg) {
     freightKg = Math.max(0, variant.mzfwKg - baseNonFreightZfw);
     payloadRestricted = true;
-    restrictionReason = 'Capped by MZFW (75,600 kg)';
+    restrictionReason = `Capped by MZFW (${fmtKg(variant.mzfwKg)} kg)`;
   }
 
   // Refine trip fuel using actual ZFW factor
@@ -182,7 +185,7 @@ export function buildDispatchRelease({
     freightKg = Math.max(0, freightKg - excessMlw);
     zfwKg = baseNonFreightZfw + freightKg;
     payloadRestricted = true;
-    restrictionReason = 'Freight trimmed for MLW (79,200 kg)';
+    restrictionReason = `Freight trimmed for MLW (${fmtKg(variant.mlwKg)} kg)`;
   }
 
   if (zfwKg + takeoffFuelKg > variant.mtowKg) {
@@ -190,7 +193,7 @@ export function buildDispatchRelease({
     freightKg = Math.max(0, freightKg - excessMtow);
     zfwKg = baseNonFreightZfw + freightKg;
     payloadRestricted = true;
-    restrictionReason = 'Freight trimmed for MTOW (93,500 kg)';
+    restrictionReason = `Freight trimmed for MTOW (${fmtKg(variant.mtowKg)} kg)`;
   }
 
   if (blockFuelKg > variant.maxFuelKg) {
@@ -201,15 +204,16 @@ export function buildDispatchRelease({
   const lwKg = zfwKg + landingFuelKg;
   const totalPayloadKg = paxWeightKg + baggageKg + freightKg;
 
-  // Realistic A321neo CG (%MAC) and Stabilizer Trim calculation
+  // Approximate narrowbody-style CG (%MAC) and stabilizer trim estimate
   const payloadRatio = totalPayloadKg / (variant.mzfwKg - oewKg);
-  const zfwMacPct = Number((25.2 + payloadRatio * 4.4 + (demand.paxJ / 12) * 0.8).toFixed(1));
+  const zfwMacPct = Number((25.2 + payloadRatio * 4.4 + (variant.businessSeats > 0 ? demand.paxJ / variant.businessSeats : 0) * 0.8).toFixed(1));
   const stabTrimVal = Number((0.4 - (zfwMacPct - 27.0) * 0.14).toFixed(1));
   const stabTrim = stabTrimVal >= 0 ? `UP ${stabTrimVal.toFixed(1)}` : `DN ${Math.abs(stabTrimVal).toFixed(1)}`;
 
   // UTC conversions
-  const depUtc = localToUtc(leg.dateStr, leg.stdLocal, origAirport.utcOffset);
-  const arrUtc = localToUtc(leg.arrDateStr || leg.dateStr, leg.staLocal, destAirport.utcOffset);
+  const depUtc = localToUtc(leg.dateStr, leg.stdLocal, airportUtcOffset(origAirport, leg.dateStr));
+  const arrDate = leg.arrDateStr || leg.dateStr;
+  const arrUtc = localToUtc(arrDate, leg.staLocal, airportUtcOffset(destAirport, arrDate));
 
   const steh = Math.floor(leg.blockMin / 60);
   const stem = String(leg.blockMin % 60).padStart(2, '0');
@@ -219,14 +223,26 @@ export function buildDispatchRelease({
   const destGateIdx = (Number(leg.fltNumDigits) + destAirport.iata.charCodeAt(1)) % destAirport.gates.length;
 
   return {
-    releaseId: `CX-REL-${leg.dateStr.replace(/-/g, '')}-${leg.fltNumDigits}`,
+    releaseId: `${profile.airline.iata}-REL-${leg.dateStr.replace(/-/g, '')}-${leg.fltNumDigits}`,
+    profileId: profile.id,
     fleetCode: fleet.code,
     fleetName: fleet.name,
-    airlineIata: 'CX',
-    airlineIcao: 'CPA',
+    fleetSpec: {
+      simbriefDefaultType: fleet.simbriefDefaultType,
+      cat: fleet.cat,
+      equip: fleet.equip,
+      transponder: fleet.transponder,
+      pbn: fleet.pbn
+    },
+    airlineIata: profile.airline.iata,
+    airlineIcao: profile.airline.icao,
+    airlineName: profile.airline.name || profile.name,
+    simbriefAirline: profile.simbrief.airline,
+    operatorName: profile.simbrief.operatorName,
+    currencyCode: profile.currency.code,
     fltNumDigits: leg.fltNumDigits,
-    flightNumber: `CX${leg.fltNumDigits}`,
-    callsign: `CPA${leg.fltNumDigits}`,
+    flightNumber: formatFlightNumber(profile, leg.fltNumDigits),
+    callsign: `${profile.airline.icao}${leg.fltNumDigits}`,
     orig: leg.orig,
     dest: leg.dest,
     origIcao,
@@ -287,6 +303,6 @@ export function buildDispatchRelease({
       blockFuelKg,
       maxFuelKg: variant.maxFuelKg
     },
-    pilotProfile
+    pilotProfile: pilot
   };
 }

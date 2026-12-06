@@ -1,13 +1,13 @@
 /**
- * Cathay Pacific CrewLink Roster & Preferential Bidding (PBS) Engine
+ * Crew Roster & Preferential Bidding (PBS) Engine
  * Generates realistic multi-day crew pairings (Turns, Double Turns, Overnight Layovers, RDOs)
- * enforcing HKCAD CAD 371 Flight Duty Period (FDP) limits and aircraft tail continuity.
+ * for any airline profile, enforcing the profile's Flight Duty Period (FDP) rule set and
+ * aircraft tail continuity.
  */
 
-import { AIRPORTS } from '../data/airports.js';
-import { FLEET_REGISTRY } from '../data/fleets.js';
-import { A321NEO_ROTATIONS } from '../data/routes-a321neo.js';
 import { seededFloat } from './demand-model.js';
+import { getMaxFdpMinutes as ftlMaxFdp, getFtlRuleset } from './ftl.js';
+import { getActiveFleet, airportUtcOffset, formatFlightNumber } from './profile.js';
 
 function addDays(dateStr, deltaDays) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -34,30 +34,28 @@ function minToHHMM(totalMin) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
-/**
- * HKCAD CAD 371 Acclimatized Max FDP lookup (conservative table).
- */
-export function getMaxFdpMinutes(signOnMin, sectorCount) {
-  const norm = ((signOnMin % 1440) + 1440) % 1440;
-  const isPrimeDay = norm >= 360 && norm < 840; // 06:00 - 13:59
-  const isAfternoon = norm >= 840 && norm < 1320; // 14:00 - 21:59
+export { ftlMaxFdp as getMaxFdpMinutes };
 
-  if (sectorCount <= 2) {
-    if (isPrimeDay) return 780; // 13:00
-    if (isAfternoon) return 720; // 12:00
-    return 660; // 11:00
-  }
-  if (sectorCount <= 4) {
-    if (isPrimeDay) return 690; // 11:30
-    if (isAfternoon) return 630; // 10:30
-    return 585; // 09:45
-  }
-  return 540; // 09:00
+function maxFdp(profile, signOnMin, sectorCount) {
+  return ftlMaxFdp(signOnMin, sectorCount, profile.ftl);
 }
 
-function matchesTimeOfDay(depHkgLocal, pref) {
+/** Minutes the destination clock is ahead of the hub clock on the given local date. */
+function tzDiffMinutes(profile, destAirport, dateStr) {
+  const hub = profile.airports[profile.hub];
+  return Math.round((airportUtcOffset(destAirport, dateStr) - airportUtcOffset(hub, dateStr)) * 60);
+}
+
+/** A turn is feasible when its out-and-back FDP fits the profile's FDP limit for that sign-on time. */
+function isTurnFeasible(profile, rotation) {
+  const signOnMin = hhmmToMin(rotation.depHubLocal) - 45;
+  const fdp = 45 + rotation.outBlockMin + rotation.turnMin + rotation.inBlockMin;
+  return fdp <= maxFdp(profile, signOnMin, 2);
+}
+
+function matchesTimeOfDay(depHubLocal, pref) {
   if (!pref || pref === 'any') return true;
-  const mins = hhmmToMin(depHkgLocal);
+  const mins = hhmmToMin(depHubLocal);
   if (pref === 'morning') return mins >= 360 && mins < 720;
   if (pref === 'afternoon') return mins >= 720 && mins < 1020;
   if (pref === 'evening') return mins >= 1020;
@@ -73,129 +71,133 @@ function matchesLengthPref(blockMin, pref) {
 }
 
 function pickTailForRotation(rotation, usedRegsToday, allAircraft, seedStr) {
-  const prefer32P = Boolean(rotation.prefer32P);
-  const candidates32P = allAircraft.filter((ac) => ac.variant === '32P' && !usedRegsToday.has(ac.reg));
+  const preferred = rotation.preferVariant || null;
+  const candidatesPreferred = preferred
+    ? allAircraft.filter((ac) => ac.variant === preferred && !usedRegsToday.has(ac.reg))
+    : [];
   const candidatesAny = allAircraft.filter((ac) => !usedRegsToday.has(ac.reg));
-  const pool = prefer32P && candidates32P.length > 0 && seededFloat(seedStr) < 0.72
-    ? candidates32P
+  const pool = preferred && candidatesPreferred.length > 0 && seededFloat(seedStr) < 0.72
+    ? candidatesPreferred
     : (candidatesAny.length > 0 ? candidatesAny : allAircraft);
   const idx = Math.floor(seededFloat(`${seedStr}|tail`) * pool.length);
   return pool[idx];
 }
 
-function buildTurnLegs(rotation, dateStr, aircraft) {
-  const destAirport = AIRPORTS[rotation.dest];
-  const tzDiffMin = (destAirport.utcOffset - 8) * 60;
+function buildTurnLegs(profile, rotation, dateStr, aircraft) {
+  const destAirport = profile.airports[rotation.dest];
+  const tzDiffMin = tzDiffMinutes(profile, destAirport, dateStr);
+  const hub = profile.hub;
 
-  const outDepHkgMin = hhmmToMin(rotation.depHkgLocal);
-  const outArrHkgAbs = outDepHkgMin + rotation.outBlockMin;
-  const outArrDestAbs = outArrHkgAbs + tzDiffMin;
+  const outDepHubMin = hhmmToMin(rotation.depHubLocal);
+  const outArrHubAbs = outDepHubMin + rotation.outBlockMin;
+  const outArrDestAbs = outArrHubAbs + tzDiffMin;
   const outArrDayDelta = Math.floor(outArrDestAbs / 1440);
 
   const inDepDestAbs = outArrDestAbs + rotation.turnMin;
   const inDepDayDelta = Math.floor(inDepDestAbs / 1440);
-  const inArrHkgAbs = outArrHkgAbs + rotation.turnMin + rotation.inBlockMin;
-  const inArrDayDelta = Math.floor(inArrHkgAbs / 1440);
+  const inArrHubAbs = outArrHubAbs + rotation.turnMin + rotation.inBlockMin;
+  const inArrDayDelta = Math.floor(inArrHubAbs / 1440);
 
   const leg1 = {
-    legId: `${dateStr}-CX${rotation.outFlt}`,
+    legId: `${dateStr}-${formatFlightNumber(profile, rotation.outFlt)}`,
     rotationId: rotation.id,
     fltNumDigits: rotation.outFlt,
-    flightNumber: `CX${rotation.outFlt}`,
-    orig: 'HKG',
+    flightNumber: formatFlightNumber(profile, rotation.outFlt),
+    orig: hub,
     dest: rotation.dest,
     direction: 'outbound',
     dateStr,
     arrDateStr: addDays(dateStr, outArrDayDelta),
-    stdLocal: minToHHMM(outDepHkgMin),
+    stdLocal: minToHHMM(outDepHubMin),
     staLocal: minToHHMM(outArrDestAbs),
     blockMin: rotation.outBlockMin,
     aircraftReg: aircraft.reg,
     aircraftVariant: aircraft.variant,
-    hkgStartMin: outDepHkgMin,
-    hkgEndMin: outArrHkgAbs,
+    hubStartMin: outDepHubMin,
+    hubEndMin: outArrHubAbs,
     status: 'SCHEDULED'
   };
 
   const leg2 = {
-    legId: `${addDays(dateStr, inDepDayDelta)}-CX${rotation.inFlt}`,
+    legId: `${addDays(dateStr, inDepDayDelta)}-${formatFlightNumber(profile, rotation.inFlt)}`,
     rotationId: rotation.id,
     fltNumDigits: rotation.inFlt,
-    flightNumber: `CX${rotation.inFlt}`,
+    flightNumber: formatFlightNumber(profile, rotation.inFlt),
     orig: rotation.dest,
-    dest: 'HKG',
+    dest: hub,
     direction: 'inbound',
     dateStr: addDays(dateStr, inDepDayDelta),
     arrDateStr: addDays(dateStr, inArrDayDelta),
     stdLocal: minToHHMM(inDepDestAbs),
-    staLocal: minToHHMM(inArrHkgAbs),
+    staLocal: minToHHMM(inArrHubAbs),
     blockMin: rotation.inBlockMin,
     aircraftReg: aircraft.reg,
     aircraftVariant: aircraft.variant,
-    hkgStartMin: outArrHkgAbs + rotation.turnMin,
-    hkgEndMin: inArrHkgAbs,
+    hubStartMin: outArrHubAbs + rotation.turnMin,
+    hubEndMin: inArrHubAbs,
     status: 'SCHEDULED'
   };
 
   return [leg1, leg2];
 }
 
-function buildLayoverLegs(rotation, dateStr, outAircraft, inAircraft) {
-  const destAirport = AIRPORTS[rotation.dest];
-  const tzDiffMin = (destAirport.utcOffset - 8) * 60;
+function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
+  const destAirport = profile.airports[rotation.dest];
+  const tzDiffMin = tzDiffMinutes(profile, destAirport, dateStr);
+  const hub = profile.hub;
 
-  const outDepHkgMin = hhmmToMin(rotation.depHkgLocal);
-  const outArrHkgAbs = outDepHkgMin + rotation.outBlockMin;
-  const outArrDestAbs = outArrHkgAbs + tzDiffMin;
+  const outDepHubMin = hhmmToMin(rotation.depHubLocal);
+  const outArrHubAbs = outDepHubMin + rotation.outBlockMin;
+  const outArrDestAbs = outArrHubAbs + tzDiffMin;
   const outArrDayDelta = Math.floor(outArrDestAbs / 1440);
 
   const day2Date = addDays(dateStr, 1);
   const inDepLocalStr = rotation.layoverDepLocal || '09:30';
   const inDepDestMin = hhmmToMin(inDepLocalStr);
-  const inArrHkgAbs = inDepDestMin - tzDiffMin + rotation.inBlockMin;
-  const inArrDayDelta = Math.floor(inArrHkgAbs / 1440);
+  const inArrHubAbs = inDepDestMin - tzDiffMin + rotation.inBlockMin;
+  const inArrDayDelta = Math.floor(inArrHubAbs / 1440);
 
   // Layover rest duration between Day 1 arrival (dest local) and Day 2 departure (dest local)
   const day1DestMin = outArrDestAbs - outArrDayDelta * 1440;
   const restHoursNum = Number((((24 - outArrDayDelta * 24) * 60 + inDepDestMin - day1DestMin) / 60).toFixed(1));
 
   const leg1 = {
-    legId: `${dateStr}-CX${rotation.outFlt}`,
+    legId: `${dateStr}-${formatFlightNumber(profile, rotation.outFlt)}`,
     rotationId: rotation.id,
     fltNumDigits: rotation.outFlt,
-    flightNumber: `CX${rotation.outFlt}`,
-    orig: 'HKG',
+    flightNumber: formatFlightNumber(profile, rotation.outFlt),
+    orig: hub,
     dest: rotation.dest,
     direction: 'outbound',
     dateStr,
     arrDateStr: addDays(dateStr, outArrDayDelta),
-    stdLocal: minToHHMM(outDepHkgMin),
+    stdLocal: minToHHMM(outDepHubMin),
     staLocal: minToHHMM(outArrDestAbs),
     blockMin: rotation.outBlockMin,
     aircraftReg: outAircraft.reg,
     aircraftVariant: outAircraft.variant,
-    hkgStartMin: outDepHkgMin,
-    hkgEndMin: outArrHkgAbs,
+    hubStartMin: outDepHubMin,
+    hubEndMin: outArrHubAbs,
     status: 'SCHEDULED'
   };
 
   const leg2 = {
-    legId: `${day2Date}-CX${rotation.inFlt}`,
+    legId: `${day2Date}-${formatFlightNumber(profile, rotation.inFlt)}`,
     rotationId: rotation.id,
     fltNumDigits: rotation.inFlt,
-    flightNumber: `CX${rotation.inFlt}`,
+    flightNumber: formatFlightNumber(profile, rotation.inFlt),
     orig: rotation.dest,
-    dest: 'HKG',
+    dest: hub,
     direction: 'inbound',
     dateStr: day2Date,
     arrDateStr: addDays(day2Date, inArrDayDelta),
     stdLocal: inDepLocalStr,
-    staLocal: minToHHMM(inArrHkgAbs),
+    staLocal: minToHHMM(inArrHubAbs),
     blockMin: rotation.inBlockMin,
     aircraftReg: inAircraft.reg,
     aircraftVariant: inAircraft.variant,
-    hkgStartMin: inDepDestMin - tzDiffMin,
-    hkgEndMin: inArrHkgAbs,
+    hubStartMin: inDepDestMin - tzDiffMin,
+    hubEndMin: inArrHubAbs,
     status: 'SCHEDULED'
   };
 
@@ -221,8 +223,8 @@ function buildPairingSummary({ id, type, startDate, endDate, days, legs, bidMatc
   };
 }
 
-function scoreRotationForBids(rotation, bids, recentDests) {
-  const airport = AIRPORTS[rotation.dest];
+function scoreRotationForBids(profile, rotation, bids, recentDests) {
+  const airport = profile.airports[rotation.dest];
   let score = 10;
   const reasons = [];
 
@@ -238,7 +240,7 @@ function scoreRotationForBids(rotation, bids, recentDests) {
       score -= 10;
     }
   }
-  if (matchesTimeOfDay(rotation.depHkgLocal, bids.timeOfDay)) {
+  if (matchesTimeOfDay(rotation.depHubLocal, bids.timeOfDay)) {
     score += 10;
   } else {
     score -= 6;
@@ -256,9 +258,10 @@ function scoreRotationForBids(rotation, bids, recentDests) {
 }
 
 /**
- * Generate a multi-day Cathay Pacific A321neo Crew Roster with PBS bidding & CAD 371 FTL legality.
+ * Generate a multi-day crew roster for the profile's airline with PBS bidding & FTL legality.
  */
 export function generateCrewRoster({
+  profile,
   startDateStr,
   lengthDays = 7,
   bids = {},
@@ -267,10 +270,13 @@ export function generateCrewRoster({
 }) {
   const allAircraft = fleetState && fleetState.length > 0
     ? fleetState
-    : FLEET_REGISTRY.A21N.aircraft;
+    : getActiveFleet(profile).aircraft;
+  const hub = profile.hub;
+  const rules = getFtlRuleset(profile.ftl);
+  const airlineCode = profile.airline.iata;
 
   const normalizedBids = {
-    regions: Array.isArray(bids.regions) ? bids.regions : ['TW', 'JP_KR', 'SEA', 'CN'],
+    regions: Array.isArray(bids.regions) ? bids.regions : profile.defaultBids.regions,
     pinnedDestinations: Array.isArray(bids.pinnedDestinations) ? bids.pinnedDestinations.slice(0, 3) : [],
     dutyStyle: bids.dutyStyle || 'balanced', // balanced | turns_only | layovers_preferred | high_sector
     lengthPref: bids.lengthPref || 'any',
@@ -302,7 +308,7 @@ export function generateCrewRoster({
         endDate: dateStr,
         days: [{
           dateStr,
-          label: 'Rest Day Off (HKG)',
+          label: `Rest Day Off (${hub})`,
           signOnLocal: '--:--',
           offDutyLocal: '--:--',
           fdpMinutes: 0,
@@ -312,21 +318,27 @@ export function generateCrewRoster({
         }],
         legs: [],
         bidMatched: true,
-        bidReason: 'CAD 371 Crew Rest Day Off'
+        bidReason: rules.restLabel
       }));
       consecutiveWorkDays = 0;
       dayIdx += 1;
       continue;
     }
 
+    const flyingRotations = profile.rotations.filter((r) => r.daysOfWeek.includes(isoDow));
+    const dayRotations = flyingRotations.length > 0 ? flyingRotations : profile.rotations;
+    const noFeasibleTurns = !dayRotations.some((r) => r.patternType !== 'layover' && isTurnFeasible(profile, r));
+
     // Decide pairing pattern for this block
-    const canLayover = daysRemaining >= 2 && normalizedBids.dutyStyle !== 'turns_only';
+    const canLayover = daysRemaining >= 2 && (normalizedBids.dutyStyle !== 'turns_only' || noFeasibleTurns);
     const wantLayover = canLayover && (
-      normalizedBids.dutyStyle === 'layovers_preferred'
-        ? seededFloat(`pat|${dateStr}|${seed}`) < 0.78
-        : normalizedBids.dutyStyle === 'balanced'
-          ? seededFloat(`pat|${dateStr}|${seed}`) < 0.38
-          : false
+      noFeasibleTurns
+        ? true
+        : normalizedBids.dutyStyle === 'layovers_preferred'
+          ? seededFloat(`pat|${dateStr}|${seed}`) < 0.78
+          : normalizedBids.dutyStyle === 'balanced'
+            ? seededFloat(`pat|${dateStr}|${seed}`) < 0.38
+            : false
     );
 
     const wantDoubleTurn = !wantLayover && (
@@ -335,14 +347,13 @@ export function generateCrewRoster({
         : normalizedBids.dutyStyle !== 'layovers_preferred' && seededFloat(`dbl|${dateStr}|${seed}`) < 0.25
     );
 
-    const dayRotations = A321NEO_ROTATIONS.filter((r) => r.daysOfWeek.includes(isoDow));
     const usedRegsToday = new Set();
 
     if (wantLayover) {
       const layoverPool = dayRotations
         .filter((r) => r.patternType === 'layover' || r.patternType === 'either')
         .map((r) => {
-          const { score, reasons } = scoreRotationForBids(r, normalizedBids, recentDests);
+          const { score, reasons } = scoreRotationForBids(profile, r, normalizedBids, recentDests);
           const jitter = seededFloat(`jit|${dateStr}|${r.id}|${seed}`) * 12;
           return { r, score: score + jitter, reasons };
         })
@@ -355,16 +366,16 @@ export function generateCrewRoster({
         usedRegsToday.add(outAc.reg);
         const inAc = pickTailForRotation(r, usedRegsToday, allAircraft, `ac2|${addDays(dateStr, 1)}|${r.id}|${seed}`);
 
-        const { leg1, leg2, restHoursNum } = buildLayoverLegs(r, dateStr, outAc, inAc);
-        const destAirport = AIRPORTS[r.dest];
+        const { leg1, leg2, restHoursNum } = buildLayoverLegs(profile, r, dateStr, outAc, inAc);
+        const destAirport = profile.airports[r.dest];
 
-        const d1SignOn = leg1.hkgStartMin - 45;
-        const d1Fdp = leg1.hkgEndMin - d1SignOn;
-        const d1Max = getMaxFdpMinutes(d1SignOn, 1);
+        const d1SignOn = leg1.hubStartMin - 45;
+        const d1Fdp = leg1.hubEndMin - d1SignOn;
+        const d1Max = maxFdp(profile, d1SignOn, 1);
 
-        const d2SignOn = leg2.hkgStartMin - 45;
-        const d2Fdp = leg2.hkgEndMin - d2SignOn;
-        const d2Max = getMaxFdpMinutes(d2SignOn, 1);
+        const d2SignOn = leg2.hubStartMin - 45;
+        const d2Fdp = leg2.hubEndMin - d2SignOn;
+        const d2Max = maxFdp(profile, d2SignOn, 1);
 
         const day2Str = addDays(dateStr, 1);
         const bidMatched = chosen.reasons.length > 0;
@@ -373,14 +384,14 @@ export function generateCrewRoster({
         recentDests.add(r.dest);
 
         pairings.push(buildPairingSummary({
-          id: `CX-${r.outFlt}/${r.inFlt}-${dateStr}`,
+          id: `${airlineCode}-${r.outFlt}/${r.inFlt}-${dateStr}`,
           type: 'LAYOVER-2D',
           startDate: dateStr,
           endDate: day2Str,
           days: [
             {
               dateStr,
-              label: `Day 1 · HKG → ${r.dest}`,
+              label: `Day 1 · ${hub} → ${r.dest}`,
               signOnLocal: minToHHMM(d1SignOn),
               offDutyLocal: minToHHMM(hhmmToMin(leg1.staLocal) + 30),
               fdpMinutes: d1Fdp,
@@ -390,9 +401,9 @@ export function generateCrewRoster({
             },
             {
               dateStr: day2Str,
-              label: `Day 2 · ${r.dest} → HKG`,
+              label: `Day 2 · ${r.dest} → ${hub}`,
               signOnLocal: minToHHMM(hhmmToMin(leg2.stdLocal) - 45),
-              offDutyLocal: minToHHMM(leg2.hkgEndMin + 30),
+              offDutyLocal: minToHHMM(leg2.hubEndMin + 30),
               fdpMinutes: d2Fdp,
               maxFdpMinutes: d2Max,
               blockMinutes: leg2.blockMin,
@@ -416,36 +427,36 @@ export function generateCrewRoster({
     }
 
     if (wantDoubleTurn) {
-      // Find two short-haul morning + afternoon turns that satisfy CAD 371 4-sector FDP <= maxFdpMinutes
+      // Find two short-haul morning + afternoon turns that satisfy the 4-sector FDP <= maxFdpMinutes
       const shortMorning = dayRotations
-        .filter((r) => r.outBlockMin <= 135 && hhmmToMin(r.depHkgLocal) <= 640 && r.patternType !== 'layover')
+        .filter((r) => r.outBlockMin <= 135 && hhmmToMin(r.depHubLocal) <= 640 && r.patternType !== 'layover')
         .map((r) => ({
           r,
-          ...scoreRotationForBids(r, normalizedBids, recentDests),
+          ...scoreRotationForBids(profile, r, normalizedBids, recentDests),
           jitter: seededFloat(`d1|${dateStr}|${r.id}|${seed}`) * 10
         }))
         .sort((a, b) => (b.score + b.jitter) - (a.score + a.jitter));
 
       let paired = null;
       for (const first of shortMorning.slice(0, 5)) {
-        const legs1 = buildTurnLegs(first.r, dateStr, allAircraft[0]);
-        const endTurn1Hkg = legs1[1].hkgEndMin;
-        const signOnMin = legs1[0].hkgStartMin - 45;
-        const max4Fdp = getMaxFdpMinutes(signOnMin, 4);
+        const legs1 = buildTurnLegs(profile, first.r, dateStr, allAircraft[0]);
+        const endTurn1Hub = legs1[1].hubEndMin;
+        const signOnMin = legs1[0].hubStartMin - 45;
+        const max4Fdp = maxFdp(profile, signOnMin, 4);
 
         // Pick a second short-haul rotation shifted into afternoon wave if needed
         const secondCandidates = dayRotations
           .filter((r2) => r2.id !== first.r.id && r2.dest !== first.r.dest && r2.outBlockMin <= 130 && r2.patternType !== 'layover')
           .map((r2) => {
-            const minDep2 = endTurn1Hkg + 75; // 75 min HKG crew aircraft swap / turnaround buffer
-            const scheduledDep2 = hhmmToMin(r2.depHkgLocal);
+            const minDep2 = endTurn1Hub + 75; // 75 min hub crew aircraft swap / turnaround buffer
+            const scheduledDep2 = hhmmToMin(r2.depHubLocal);
             const actualDep2 = Math.max(minDep2, scheduledDep2);
             const totalFdp = (actualDep2 + r2.outBlockMin + r2.turnMin + r2.inBlockMin) - signOnMin;
             return {
               r2,
               actualDep2,
               totalFdp,
-              ...scoreRotationForBids(r2, normalizedBids, recentDests)
+              ...scoreRotationForBids(profile, r2, normalizedBids, recentDests)
             };
           })
           .filter((c) => c.totalFdp <= max4Fdp && c.actualDep2 <= 1050)
@@ -463,12 +474,12 @@ export function generateCrewRoster({
         usedRegsToday.add(ac1.reg);
         const ac2 = pickTailForRotation(second.r2, usedRegsToday, allAircraft, `da2|${dateStr}|${second.r2.id}|${seed}`);
 
-        const legs1 = buildTurnLegs(first.r, dateStr, ac1);
-        const shiftedRot2 = { ...second.r2, depHkgLocal: minToHHMM(second.actualDep2) };
-        const legs2 = buildTurnLegs(shiftedRot2, dateStr, ac2);
+        const legs1 = buildTurnLegs(profile, first.r, dateStr, ac1);
+        const shiftedRot2 = { ...second.r2, depHubLocal: minToHHMM(second.actualDep2) };
+        const legs2 = buildTurnLegs(profile, shiftedRot2, dateStr, ac2);
         const allLegs = [...legs1, ...legs2];
         const totalBlock = allLegs.reduce((s, l) => s + l.blockMin, 0);
-        const fdpMinutes = legs2[1].hkgEndMin - signOnMin;
+        const fdpMinutes = legs2[1].hubEndMin - signOnMin;
         const reasons = [...new Set([...first.reasons, ...second.reasons])];
         const bidMatched = reasons.length > 0;
         if (bidMatched) bidHits += 1;
@@ -477,7 +488,7 @@ export function generateCrewRoster({
         recentDests.add(second.r2.dest);
 
         pairings.push(buildPairingSummary({
-          id: `CX-DBL-${first.r.dest}-${second.r2.dest}-${dateStr}`,
+          id: `${airlineCode}-DBL-${first.r.dest}-${second.r2.dest}-${dateStr}`,
           type: 'DOUBLE-4',
           startDate: dateStr,
           endDate: dateStr,
@@ -485,7 +496,7 @@ export function generateCrewRoster({
             dateStr,
             label: `4-Sector Double Turn · ${first.r.dest} + ${second.r2.dest}`,
             signOnLocal: minToHHMM(signOnMin),
-            offDutyLocal: minToHHMM(legs2[1].hkgEndMin + 30),
+            offDutyLocal: minToHHMM(legs2[1].hubEndMin + 30),
             fdpMinutes,
             maxFdpMinutes: max4Fdp,
             blockMinutes: totalBlock,
@@ -501,23 +512,23 @@ export function generateCrewRoster({
       }
     }
 
-    // Standard single HKG out-and-back TURN-2
+    // Standard single hub out-and-back TURN-2
     const turnPool = dayRotations
-      .filter((r) => r.patternType !== 'layover')
+      .filter((r) => r.patternType !== 'layover' && isTurnFeasible(profile, r))
       .map((r) => {
-        const { score, reasons } = scoreRotationForBids(r, normalizedBids, recentDests);
+        const { score, reasons } = scoreRotationForBids(profile, r, normalizedBids, recentDests);
         const jitter = seededFloat(`trn|${dateStr}|${r.id}|${seed}`) * 12;
         return { r, score: score + jitter, reasons };
       })
       .sort((a, b) => b.score - a.score);
 
-    const chosenTurn = turnPool[0] || { r: dayRotations[0], reasons: [] };
+    const chosenTurn = turnPool[0] || { r: dayRotations.find((r) => r.patternType !== 'layover') || dayRotations[0], reasons: [] };
     const rot = chosenTurn.r;
     const ac = pickTailForRotation(rot, usedRegsToday, allAircraft, `ta|${dateStr}|${rot.id}|${seed}`);
-    const legs = buildTurnLegs(rot, dateStr, ac);
-    const signOnMin = legs[0].hkgStartMin - 45;
-    const fdpMinutes = legs[1].hkgEndMin - signOnMin;
-    const maxFdpMinutes = getMaxFdpMinutes(signOnMin, 2);
+    const legs = buildTurnLegs(profile, rot, dateStr, ac);
+    const signOnMin = legs[0].hubStartMin - 45;
+    const fdpMinutes = legs[1].hubEndMin - signOnMin;
+    const maxFdpMinutes = maxFdp(profile, signOnMin, 2);
 
     const bidMatched = chosenTurn.reasons.length > 0;
     if (bidMatched) bidHits += 1;
@@ -525,15 +536,15 @@ export function generateCrewRoster({
     recentDests.add(rot.dest);
 
     pairings.push(buildPairingSummary({
-      id: `CX-${rot.outFlt}/${rot.inFlt}-${dateStr}`,
+      id: `${airlineCode}-${rot.outFlt}/${rot.inFlt}-${dateStr}`,
       type: 'TURN-2',
       startDate: dateStr,
       endDate: legs[1].arrDateStr,
       days: [{
         dateStr,
-        label: `Turnaround · HKG ↔ ${rot.dest}`,
+        label: `Turnaround · ${hub} ↔ ${rot.dest}`,
         signOnLocal: minToHHMM(signOnMin),
-        offDutyLocal: minToHHMM(legs[1].hkgEndMin + 30),
+        offDutyLocal: minToHHMM(legs[1].hubEndMin + 30),
         fdpMinutes,
         maxFdpMinutes,
         blockMinutes: legs[0].blockMin + legs[1].blockMin,
@@ -541,7 +552,7 @@ export function generateCrewRoster({
       }],
       legs,
       bidMatched,
-      bidReason: chosenTurn.reasons.join(' · ') || `${AIRPORTS[rot.dest].city} Regional Turnaround`
+      bidReason: chosenTurn.reasons.join(' · ') || `${profile.airports[rot.dest].city} Turnaround`
     }));
 
     consecutiveWorkDays += 1;
@@ -572,9 +583,10 @@ export function generateCrewRoster({
 }
 
 /**
- * Create an ad-hoc Open Time pairing from any A321neo network rotation.
+ * Create an ad-hoc Open Time pairing from any network rotation of the profile.
  */
 export function createAdHocPairing({
+  profile,
   rotation,
   dateStr,
   isLayover = false,
@@ -583,21 +595,22 @@ export function createAdHocPairing({
 }) {
   const allAircraft = fleetState && fleetState.length > 0
     ? fleetState
-    : FLEET_REGISTRY.A21N.aircraft;
+    : getActiveFleet(profile).aircraft;
+  const hub = profile.hub;
 
   const ac1 = pickTailForRotation(rotation, new Set(), allAircraft, `adhoc1|${dateStr}|${rotation.id}|${seed}`);
-  const destAirport = AIRPORTS[rotation.dest];
+  const destAirport = profile.airports[rotation.dest];
 
   if (isLayover && rotation.patternType !== 'turn') {
     const ac2 = pickTailForRotation(rotation, new Set([ac1.reg]), allAircraft, `adhoc2|${dateStr}|${rotation.id}|${seed}`);
-    const { leg1, leg2, restHoursNum } = buildLayoverLegs(rotation, dateStr, ac1, ac2);
-    const d1SignOn = leg1.hkgStartMin - 45;
-    const d1Fdp = leg1.hkgEndMin - d1SignOn;
-    const d1Max = getMaxFdpMinutes(d1SignOn, 1);
+    const { leg1, leg2, restHoursNum } = buildLayoverLegs(profile, rotation, dateStr, ac1, ac2);
+    const d1SignOn = leg1.hubStartMin - 45;
+    const d1Fdp = leg1.hubEndMin - d1SignOn;
+    const d1Max = maxFdp(profile, d1SignOn, 1);
 
-    const d2SignOn = leg2.hkgStartMin - 45;
-    const d2Fdp = leg2.hkgEndMin - d2SignOn;
-    const d2Max = getMaxFdpMinutes(d2SignOn, 1);
+    const d2SignOn = leg2.hubStartMin - 45;
+    const d2Fdp = leg2.hubEndMin - d2SignOn;
+    const d2Max = maxFdp(profile, d2SignOn, 1);
     const day2Str = addDays(dateStr, 1);
 
     return buildPairingSummary({
@@ -608,7 +621,7 @@ export function createAdHocPairing({
       days: [
         {
           dateStr,
-          label: `Open Time Day 1 · HKG → ${rotation.dest}`,
+          label: `Open Time Day 1 · ${hub} → ${rotation.dest}`,
           signOnLocal: minToHHMM(d1SignOn),
           offDutyLocal: minToHHMM(hhmmToMin(leg1.staLocal) + 30),
           fdpMinutes: d1Fdp,
@@ -618,9 +631,9 @@ export function createAdHocPairing({
         },
         {
           dateStr: day2Str,
-          label: `Open Time Day 2 · ${rotation.dest} → HKG`,
+          label: `Open Time Day 2 · ${rotation.dest} → ${hub}`,
           signOnLocal: minToHHMM(hhmmToMin(leg2.stdLocal) - 45),
-          offDutyLocal: minToHHMM(leg2.hkgEndMin + 30),
+          offDutyLocal: minToHHMM(leg2.hubEndMin + 30),
           fdpMinutes: d2Fdp,
           maxFdpMinutes: d2Max,
           blockMinutes: leg2.blockMin,
@@ -639,10 +652,10 @@ export function createAdHocPairing({
     });
   }
 
-  const legs = buildTurnLegs(rotation, dateStr, ac1);
-  const signOnMin = legs[0].hkgStartMin - 45;
-  const fdpMinutes = legs[1].hkgEndMin - signOnMin;
-  const maxFdpMinutes = getMaxFdpMinutes(signOnMin, 2);
+  const legs = buildTurnLegs(profile, rotation, dateStr, ac1);
+  const signOnMin = legs[0].hubStartMin - 45;
+  const fdpMinutes = legs[1].hubEndMin - signOnMin;
+  const maxFdpMinutes = maxFdp(profile, signOnMin, 2);
 
   return buildPairingSummary({
     id: `OT-${rotation.outFlt}/${rotation.inFlt}-${dateStr}`,
@@ -651,9 +664,9 @@ export function createAdHocPairing({
     endDate: legs[1].arrDateStr,
     days: [{
       dateStr,
-      label: `Open Time Turn · HKG ↔ ${rotation.dest}`,
+      label: `Open Time Turn · ${hub} ↔ ${rotation.dest}`,
       signOnLocal: minToHHMM(signOnMin),
-      offDutyLocal: minToHHMM(legs[1].hkgEndMin + 30),
+      offDutyLocal: minToHHMM(legs[1].hubEndMin + 30),
       fdpMinutes,
       maxFdpMinutes,
       blockMinutes: legs[0].blockMin + legs[1].blockMin,
