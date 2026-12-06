@@ -72,6 +72,11 @@ export const DEFECT_CATALOG = [
     effects: { usableFuelPenaltyKg: 2500, restrictions: ['Centre tank pump inop: 2,500 kg of fuel unusable'] }
   },
   {
+    code: '28-11-01', ata: '28', system: 'Fuel', title: 'Fuel leak at wing/engine pylon',
+    kind: 'NO_GO', category: null, weight: 2, fixMinutes: [60, 180], fixSuccess: 0.45, recurrence: 0.25,
+    effects: {}
+  },
+  {
     code: '32-46-01', ata: '32', system: 'Brakes', title: 'Brake temperature indication inoperative',
     kind: 'MEL', category: 'B', weight: 5, fixMinutes: [20, 60], fixSuccess: 0.75, recurrence: 0.15,
     effects: { restrictions: ['Brake temp indication inop: observe brake cooling time before departure'] }

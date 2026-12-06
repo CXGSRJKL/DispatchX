@@ -96,6 +96,56 @@ Deferred defects change the release: extra fuel, a lower maximum landing weight,
 
 A defect that an engineer "fixed" may **reappear on the next flight** as a flagged repeat defect. Each recurrence makes a cure harder and the next recurrence likelier. The catalogue (`data/defects.js`) is simulation-grade, not a real MEL.
 
+### Maintenance Control (automatic engineering)
+
+*Fleet & Settings → Engineering mode* defaults to **Automatic**. In this mode the pilot never clicks *attempt fix*, *defer* or *sign release*:
+
+- **MEL item:** Maintenance Control makes up to two attempts. If it still cannot be rectified it is deferred under its MEL category, the release is signed by "Maintenance Control", and the restrictions appear on the release.
+- **No-go item:** up to three attempts. If it still cannot be fixed the tail is **AOG awaiting parts** with a return date (1–3 simulated days). A replacement tail at the same station is selected automatically, preferring the same variant; if none exists the Dispatch tab says so and blocks ACARS arming and fuel release.
+- **Expired MEL / due date / AOG expiry:** checked whenever the sim date changes and at app start. Expired items are worked automatically; a failure grounds the tail again.
+- Every action appears in the **Ops Control inbox** and the header unread badge. The Tech Log card becomes read-only ("Maintenance Control") and shows status, deferrals with due dates/restrictions, technical delay and recent messages.
+
+Choose **Manual** to get the original clickable buttons and behaviour back. The engine primitives in `engine/maintenance.js` are unchanged; `engine/maintenance-control.js` composes them.
+
+### IOC (Integrated Operations Control) events
+
+The **Ops Control · IOC Inbox** card at the top of Dispatch Release shows ACARS-style telex traffic, and the header shows unread/critical counts. CRITICAL messages need **Acknowledge**; other messages are marked read when the card is viewed. HTML in messages is escaped.
+
+*Fleet & Settings → IOC events*: **Off | Realistic | Normal (default) | Frequent**. Events are scheduled **once when the flight is armed**, so the sequence is reproducible and survives SSE reconnects:
+
+- **MEDICAL** (minor / moderate / severe): IOC ranks diversion airports ahead of the aircraft using runway length, ARFF category and distance, excludes airports behind the aircraft and (by default) airports without ops data, and posts a **DIVERT** or **CONTINUE** recommendation with concrete candidates and ETAs. The pilot decides; nothing is forced in the simulator. An actual diversion is recorded in the PIREP/logbook with `divertReason` and per-event outcomes (`DIVERTED` / `CONTINUED` / `NONE`). A medical diversion is not on time.
+- **FUEL_LEAK_INFLIGHT**: first a "FUEL CHECK" advisory; if fuel on board then falls faster than expected for three consecutive samples, a CRITICAL "SUSPECTED FUEL LEAK — CONSIDER DIVERSION" message with the nearest suitable airports.
+- **FUEL_LEAK_GROUND** is represented by defect `28-11-01` (no-go), so it flows through Maintenance Control rather than the in-flight monitor.
+
+Unknown/unimplemented event types from a future research catalogue are ignored safely. Event rates are **research-based simulation values**, not a safety or operational model.
+
+#### Fuel leak applied to the simulator (experimental)
+
+*Fleet & Settings → Apply fuel leak to simulator* is **Off by default**. When On, the bridge asks `SimConnectClient.applyFuelLeak(kg)` to write reduced tank quantities. This path is **experimental and unverified**: whether MSFS 2024 and add-on aircraft honour the writes depends on the aircraft. It is a **no-op returning `false`** when the simulator is not connected or tank data is unavailable, and it **never runs in demo mode**. The pure IOC advisories work with the setting Off.
+
+### Tankering (IOC)
+
+For an outbound leg with a return sector, DispatchX compares the dated origin/destination fuel price index and models the cost of carrying fuel:
+
+- carrying `X` kg for `T` hours burns `X·p·T` extra (`p` = burn penalty per hour, default 0.03);
+- the remaining `X·(1 − p·T)` replaces fuel bought at the destination;
+- recommendation requires `Pdest/Porig > 1/(1 − p·T)` and a minimum net saving.
+
+Extra fuel is rounded down to 50 kg and capped by the return sector's trip+contingency need, remaining tank capacity, MTOW headroom and **MLW headroom at destination**. Every binding cap is explained in the advice and in the Ops inbox.
+
+*Fleet & Settings → Tankering*: **Auto (default)** adds the recommendation to the release automatically; **Advise only** shows an **Apply** button; **Off** ignores it. Tankered fuel is a separate **"Tankering (IOC)"** line, is **not** part of the captain's 2,500 kg extra-fuel clamp, and is still subject to MTOW/MLW/max-fuel protection. The fuel-release card compares fuel on board against `blockFuelKg`, which includes tankered fuel. `tankerFuelKg` / `tankerSavingUsd` are recorded in the PIREP/logbook and the career stat `tankerSavingsUsd`.
+
+### Data files and limits
+
+| File | Contents | Limit |
+|---|---|---|
+| `data/fuel-prices.js` (`FUEL_PRICES`) | `asOf`, USD/kg baseline and per-ICAO index | A **dated index, not live prices**. The shipped module is a STUB (uniform baseline) and raises a one-time warning. Replace it with the research seed via `node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/fuel-prices.js FUEL_PRICES`. |
+| `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway, surface, ARFF category, 24 h flag | Empty stub until the research seed is imported; diversion ranking then needs "allow unknown ops" or it excludes candidates. While the module is empty the bridge allows unknowns automatically so medical advice still lists profile airports; importing the seed restores strict runway minima. |
+| `data/ioc-events.js` (`IOC_EVENTS`) | event catalogue, severities, rates, leak rates | Stub values are illustrative and research-based; they are not an operational risk model. |
+| `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |
+
+The runtime **never** fetches prices or catalogues over the network. `tools/seed-to-module.mjs` converts any research JSON to a plain ES module; no runtime conversion is needed.
+
 ### Career modes
 
 *Fleet & Settings → Career mode*:
@@ -115,7 +165,9 @@ Switching modes keeps your data: moving to shared mode adopts the career of the 
 - Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
 - Request bodies are limited to 8 MB.
 
-Main endpoints: `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/simbrief`.
+Main endpoints: `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
+
+IOC SSE: the common payload now includes `ioc: { events, messages, fired, leak }`, and newly fired events are also broadcast as a named `ioc` SSE event. `/api/ioc/test-event` is a practice endpoint available only when the simulator is not connected; `/api/ioc/ack` marks messages read.
 
 ## Tests
 
@@ -124,3 +176,5 @@ npm test
 ```
 
 Covers the engine (demand, loadsheet, roster/FTL, career), the ACARS tracker and bridge, profile API and protection, career-store modes, static allowlist/CORS, and OpenFlights parsing/generation using offline fixtures. The live OpenFlights download is not exercised by the tests.
+
+New in the IOC/automation build: `tests/maintenance-control.test.mjs` (automatic fix/defer/release/AOG, expiry, replacement tail, messages), `tests/tankering.test.mjs` (break-even, caps, rounding, unchanged release, fuel data), `tests/ioc.test.mjs` (inbox, diversion ranking, fuel deviation, leak simulator, bridge `/api/ioc/*`, career defaults) and `tests/ioc-monitor.test.mjs` (deterministic scheduling, fire-once, staged leak). All tests use injected RNG/clock and offline fixtures; the bridge tests use loopback HTTP only.

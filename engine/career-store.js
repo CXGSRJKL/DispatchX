@@ -71,10 +71,16 @@ export function getCareer(store, profile, defaultDateStr = '2026-12-06') {
   const base = stored
     ? importCareerJson(stored, profile)
     : createDefaultCareerState(store.shared?.simDateStr || defaultDateStr, profile);
-  if (store.mode === 'shared' && store.shared) {
-    return { ...base, ...store.shared, profileId: profile.id };
-  }
-  return base;
+  const career = store.mode === 'shared' && store.shared
+    ? { ...base, ...store.shared, profileId: profile.id }
+    : base;
+  // Optional fields added after the first career schema; defaults keep old saves loading.
+  return {
+    ...career,
+    pilot: { engineeringMode: 'automatic', ...career.pilot },
+    careerStats: { tankerSavingsUsd: 0, ...career.careerStats },
+    opsMessages: Array.isArray(career.opsMessages) ? career.opsMessages : []
+  };
 }
 
 export function putCareer(store, profileId, career) {

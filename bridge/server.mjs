@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
 import { FuelReleaseTracker, FUEL_RELEASE_STATUS } from '../engine/fuel-release.js';
+import { IocFlightMonitor } from '../engine/ioc-monitor.js';
+import { AIRPORT_OPS } from '../data/airport-ops.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
@@ -203,6 +205,7 @@ export function createAcarsServer({
 
   const tracker = new AcarsFlightTracker();
   const fuelRelease = new FuelReleaseTracker();
+  const ioc = new IocFlightMonitor();
   let gsxRefuelState = null;
   let fuelSimTimer = null;
   const sseClients = new Set();
@@ -224,6 +227,7 @@ export function createAcarsServer({
       simStatus,
       tracker: tracker.getSnapshot(),
       fuelRelease: fuelRelease.getSnapshot(),
+      ioc: ioc.getSnapshot(),
       ...extra
     };
   }
@@ -263,6 +267,71 @@ export function createAcarsServer({
     return actions.length > 0 || fuelRelease.status !== before;
   }
 
+  /** Ops-data airports with coordinates can also be diversion candidates, even if not in the profile. */
+  function extraDiversionCandidates() {
+    return Object.entries(AIRPORT_OPS)
+      .filter(([, ops]) => ops && Number.isFinite(ops.lat) && Number.isFinite(ops.lon))
+      .map(([icao, ops]) => ({
+        icao,
+        iata: ops.iata || null,
+        city: ops.city || '',
+        name: ops.name || '',
+        lat: ops.lat,
+        lon: ops.lon
+      }));
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function seedFrom(text) {
+    let h = 2166136261;
+    for (let i = 0; i < String(text).length; i += 1) {
+      h ^= String(text).charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /** Arm IOC for the tracker's current flight. The schedule is fixed once, so it survives reconnects. */
+  function armIoc(context = {}) {
+    const flight = tracker.armedFlight;
+    if (!flight) {
+      ioc.disarm();
+      return;
+    }
+    const rng = mulberry32(seedFrom(`${flight.flightNumber}|${flight.legId}|${flight.dateStr}|${flight.aircraftReg}`));
+    ioc.arm({
+      events: Array.isArray(context.iocSchedule) ? context.iocSchedule : null,
+      frequency: context.iocFrequency || 'normal',
+      flightHours: Math.max(0.25, (Number(flight.scheduledBlockMin) || 110) / 60),
+      flight: {
+        ...flight,
+        blockMin: Number(flight.scheduledBlockMin) || 110,
+        burnKgPerHr: Number(context.burnKgPerHr) || undefined
+      },
+      airports: tracker.airportDb,
+      airportOps: AIRPORT_OPS,
+      settings: {
+        iocEvents: context.iocFrequency || 'normal',
+        applyFuelLeak: Boolean(context.applyFuelLeak),
+        // With the empty airport-ops stub, refusing every candidate would make diversion advice
+        // useless. Allow unknowns only while the dataset is absent; the seed restores strict minima.
+        allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
+      },
+      rng
+    });
+    tracker.setIocSchedule(ioc.getSnapshot().events);
+  }
+
   function handleTelemetrySample(sample, forceBroadcast = false) {
     const prevPhase = tracker.phase;
     const { state, justCompletedPirep } = tracker.ingestTelemetry(sample);
@@ -270,10 +339,37 @@ export function createAcarsServer({
     const now = Date.now();
     const fuelChanged = fuelSimTimer || demoActive ? false : feedFuelRelease(sample);
 
+    const iocResult = ioc.ingest({
+      timestampMs: sample.timestampMs,
+      lat: sample.lat,
+      lon: sample.lon,
+      fuelWeightKg: sample.fuelWeightKg,
+      onGround: sample.onGround,
+      phase: state.phase,
+      progressPct: state.telemetry?.progressPct ?? 0
+    });
+    for (const event of iocResult.fired) tracker.noteIocEvent(event);
+
+    let leakAppliedKg = 0;
+    if (iocResult.applyFuelLeakKg > 0 && iocResult.applyFuelLeakEnabled && !demoActive && scClient) {
+      // EXPERIMENTAL and unverified; never attempted in demo mode.
+      if (scClient.applyFuelLeak(iocResult.applyFuelLeakKg)) leakAppliedKg = iocResult.applyFuelLeakKg;
+    }
+
+    const iocActivity = iocResult.fired.length > 0 || iocResult.messages.length > 0;
+    if (iocActivity) {
+      broadcastEvent('ioc', {
+        ...buildPayload(),
+        events: iocResult.fired,
+        messages: iocResult.messages,
+        fuelLeakAppliedKg: leakAppliedKg
+      });
+    }
+
     if (justCompletedPirep) {
       broadcastEvent('pirep', { ...buildPayload(), completedPirep: justCompletedPirep });
     }
-    if (forceBroadcast || phaseChanged || fuelChanged || justCompletedPirep || (now - lastBroadcastMs) >= 900) {
+    if (forceBroadcast || phaseChanged || fuelChanged || iocActivity || justCompletedPirep || (now - lastBroadcastMs) >= 900) {
       lastBroadcastMs = now;
       broadcastEvent('state', buildPayload());
     }
@@ -354,7 +450,14 @@ export function createAcarsServer({
           demoRunner = null;
           demoActive = false;
         }
-        tracker.arm(await withAirports(body));
+        tracker.arm({
+          ...(await withAirports(body)),
+          diversionCandidates: [
+            ...(Array.isArray(body.diversionCandidates) ? body.diversionCandidates : []),
+            ...extraDiversionCandidates()
+          ]
+        });
+        armIoc(body);
         const payload = buildPayload();
         broadcastEvent('state', payload);
         sendJson(res, 200, payload);
@@ -371,9 +474,52 @@ export function createAcarsServer({
         demoActive = false;
       }
       tracker.disarm();
+      ioc.disarm();
       const payload = buildPayload();
       broadcastEvent('state', payload);
       sendJson(res, 200, payload);
+      return;
+    }
+
+    // ---------- IOC (Integrated Operations Control) ----------
+    if (pathname === '/api/ioc/ack' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const ids = body.ids ?? body.id ?? '*';
+        ioc.ack(ids);
+        const payload = buildPayload();
+        broadcastEvent('state', payload);
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // Practice an IOC event without MSFS, mirroring the fuel-release /simulate behaviour.
+    if (pathname === '/api/ioc/test-event' && req.method === 'POST') {
+      if (simStatus.status === 'CONNECTED') {
+        sendJson(res, 409, { error: 'MSFS is connected — IOC events follow live telemetry.' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const result = ioc.fireTestEvent({ type: body.type || 'MEDICAL', severity: body.severity || 'severe' });
+        if (!result) {
+          sendJson(res, 400, { error: `Unknown IOC event type "${body.type}".` });
+          return;
+        }
+        tracker.noteIocEvent(result.event);
+        broadcastEvent('ioc', {
+          ...buildPayload(),
+          events: [result.event],
+          messages: result.messages
+        });
+        broadcastEvent('state', buildPayload());
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
       return;
     }
 
@@ -448,10 +594,22 @@ export function createAcarsServer({
         const body = await readJsonBody(req);
         if (demoRunner) demoRunner.stop();
         if (body.flightContext) {
-          tracker.arm(await withAirports(body.flightContext));
+          tracker.arm({
+            ...(await withAirports(body.flightContext)),
+            diversionCandidates: [
+              ...(Array.isArray(body.flightContext.diversionCandidates) ? body.flightContext.diversionCandidates : []),
+              ...extraDiversionCandidates()
+            ]
+          });
         } else if (!tracker.armedFlight) {
-          tracker.arm(await defaultDemoContext());
+          tracker.arm({ ...(await defaultDemoContext()), diversionCandidates: extraDiversionCandidates() });
         }
+        armIoc({
+          ...(body.flightContext || {}),
+          iocFrequency: body.iocFrequency || body.flightContext?.iocFrequency || 'normal',
+          applyFuelLeak: false,
+          allowUnknownOps: body.allowUnknownOps
+        });
         demoActive = true;
         const tickMs = Number(body.tickMs) > 0 ? Number(body.tickMs) : 600;
         demoRunner = createDemoFlightRunner({
@@ -757,6 +915,7 @@ export function createAcarsServer({
       return { port: addr.port, host: addr.address };
     },
     fuelRelease,
+    ioc,
     async close() {
       clearInterval(keepaliveTimer);
       stopFuelSim();

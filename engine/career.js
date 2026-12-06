@@ -5,6 +5,8 @@
 
 import { getActiveFleet, buildDefaultRanks } from './profile.js';
 import { rollPostFlightDefects, withMaintenance, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
+import { runMaintenanceControl } from './maintenance-control.js';
+import { pushMessages } from './ioc.js';
 
 export const DEFAULT_RANKS = buildDefaultRanks(['A21N']);
 
@@ -33,7 +35,8 @@ export function createInitialFleetState(profile) {
     techLog: [],
     techDelayMin: 0,
     defectCounter: 0,
-    mxRelease: null
+    mxRelease: null,
+    aogUntilDate: null
   }));
 }
 
@@ -54,6 +57,10 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       gsxAutoRefuel: false,
       gsxRefuelMenuChoice: '',
       defectFrequency: DEFAULT_DEFECT_FREQUENCY,
+      iocEvents: 'normal',
+      tankerMode: 'auto',
+      applyFuelLeak: false,
+      allowUnknownOps: false,
       useLegacyKti: false,
       homeBase: profile.hub
     },
@@ -66,8 +73,10 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       cargoKgCarried: 0,
       totalLoadFactorSum: 0,
       landingRateSum: 0,
-      onTimeCount: 0
+      onTimeCount: 0,
+      tankerSavingsUsd: 0
     },
+    opsMessages: [],
     visitedAirports: [],
     completedLegIds: [],
     logbook: [],
@@ -110,6 +119,8 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
   // Re-logging an already completed leg must not roll the tech log a second time
   const firstTimeLogged = !pirep.legId || !state.completedLegIds.includes(pirep.legId);
   let defectsRaised = [];
+  const maintenanceMessages = [];
+  const autoEngineering = state.pilot?.engineeringMode === 'automatic';
   const updatedFleet = state.fleetState.map((ac) => {
     if (ac.reg !== pirep.aircraftReg) return ac;
     let flown = {
@@ -127,6 +138,11 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
       });
       flown = result.aircraft;
       defectsRaised = result.raised;
+      if (autoEngineering) {
+        const controlled = runMaintenanceControl(flown, { rng, dateStr: pirep.dateStr });
+        flown = controlled.aircraft;
+        maintenanceMessages.push(...controlled.messages);
+      }
     } else {
       flown = withMaintenance(flown);
     }
@@ -143,6 +159,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
     flightNumber: pirep.flightNumber,
     orig: pirep.orig,
     dest: pirep.dest,
+    destIcao: pirep.destIcao || pirep.dest,
     aircraftReg: pirep.aircraftReg,
     variantCode: pirep.variantCode,
     scheduledBlockMin: pirep.scheduledBlockMin || actualBlockMin,
@@ -152,7 +169,18 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
     paxCount,
     freightKg,
     loadFactorPct,
-    onTime: Boolean(pirep.onTime),
+    onTime: pirep.divertReason === 'MEDICAL' ? false : Boolean(pirep.onTime),
+    diverted: Boolean(pirep.diverted),
+    divertReason: pirep.divertReason || null,
+    tankerFuelKg: Math.max(0, Number(pirep.tankerFuelKg) || 0),
+    tankerSavingUsd: Math.max(0, Number(pirep.tankerSavingUsd) || 0),
+    iocEvents: Array.isArray(pirep.iocEvents)
+      ? pirep.iocEvents.map((e) => ({
+          type: e?.type || '',
+          severity: e?.severity || '',
+          outcome: e?.outcome || 'NONE'
+        }))
+      : [],
     remarks: (pirep.remarks || '').trim(),
     defectsRaised: defectsRaised.map((d) => ({ id: d.id, title: d.title, repeat: d.repeat }))
   };
@@ -167,11 +195,15 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
       cargoKgCarried: state.careerStats.cargoKgCarried + freightKg,
       totalLoadFactorSum: state.careerStats.totalLoadFactorSum + loadFactorPct,
       landingRateSum: state.careerStats.landingRateSum + landingRateFpm,
-      onTimeCount: state.careerStats.onTimeCount + (entry.onTime ? 1 : 0)
+      onTimeCount: state.careerStats.onTimeCount + (entry.onTime ? 1 : 0),
+      tankerSavingsUsd: Number(((state.careerStats.tankerSavingsUsd || 0) + entry.tankerSavingUsd).toFixed(2))
     },
     visitedAirports: Array.from(visitedSet),
     completedLegIds: Array.from(completedSet),
     logbook: [entry, ...state.logbook],
+    opsMessages: maintenanceMessages.length > 0
+      ? pushMessages(state.opsMessages, maintenanceMessages)
+      : (Array.isArray(state.opsMessages) ? state.opsMessages : []),
     fleetState: updatedFleet
   };
 }
@@ -196,6 +228,7 @@ export function importCareerJson(jsonStr, profile) {
     profileId: profile.id,
     pilot: { ...base.pilot, ...parsed.pilot },
     careerStats: { ...base.careerStats, ...parsed.careerStats },
+    opsMessages: Array.isArray(parsed.opsMessages) ? parsed.opsMessages.slice(0, 100) : base.opsMessages,
     bids: { ...base.bids, ...(parsed.bids || {}) },
     fleetState: Array.isArray(parsed.fleetState) && parsed.fleetState.length > 0
       ? parsed.fleetState.map(withMaintenance)

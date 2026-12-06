@@ -65,7 +65,8 @@ export function withMaintenance(ac) {
     techLog: Array.isArray(ac.techLog) ? ac.techLog : [],
     techDelayMin: Number(ac.techDelayMin) || 0,
     defectCounter: Number(ac.defectCounter) || 0,
-    mxRelease: ac.mxRelease || null
+    mxRelease: ac.mxRelease || null,
+    aogUntilDate: ac.aogUntilDate || null
   };
 }
 
@@ -208,6 +209,8 @@ export function evaluateAircraft(aircraft, dateStr) {
   });
 
   const blockers = [];
+  const aogActive = Boolean(ac.aogUntilDate) && String(ac.aogUntilDate) > String(dateStr);
+  if (aogActive) blockers.push({ defectId: null, reason: `awaiting parts until ${ac.aogUntilDate}` });
   for (const d of defects) {
     if (d.kind === 'NO_GO') blockers.push({ defectId: d.id, reason: `${d.title}: no-go item, aircraft must be rectified.` });
     else if (d.expired) blockers.push({ defectId: d.id, reason: `${d.title}: MEL repair interval expired.` });
@@ -217,7 +220,8 @@ export function evaluateAircraft(aircraft, dateStr) {
   const open = defects.filter((d) => d.status === 'OPEN' && d.kind !== 'NO_GO');
 
   let status;
-  if (defects.length === 0) status = MX_STATUS.SERVICEABLE;
+  if (aogActive) status = MX_STATUS.AOG;
+  else if (defects.length === 0) status = MX_STATUS.SERVICEABLE;
   else if (blockers.length > 0) status = MX_STATUS.AOG;
   else if (open.length > 0) status = MX_STATUS.ACTION_REQUIRED;
   else status = ac.mxRelease && ac.mxRelease.key === releaseKey(ac.defects) ? MX_STATUS.RELEASED : MX_STATUS.RELEASE_REQUIRED;

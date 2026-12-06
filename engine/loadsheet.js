@@ -132,6 +132,7 @@ export function buildDispatchRelease({
   aircraft,
   demand,
   extraFuelKg = 0,
+  tankerFuelKg = 0,
   pilotProfile = null,
   useLegacyKti = false,
   maintenance = null
@@ -172,6 +173,7 @@ export function buildDispatchRelease({
   const alternateFuelKg = destAirport.altnFuelKg || 1380;
   const finalReserveKg = fleet.finalReserveKg; // 1,150 kg (30 min hold)
   const clampedExtraKg = Math.max(0, Math.min(2500, Math.round(extraFuelKg / 50) * 50));
+  const requestedTankerKg = Math.max(0, Math.round(Number(tankerFuelKg) / 50) * 50 || 0);
 
   // Initial freight capped to hold limit
   let freightKg = Math.min(demand.targetFreightKg, variant.maxCargoHoldKg);
@@ -192,9 +194,10 @@ export function buildDispatchRelease({
   const mxFuelPenaltyKg = mx?.fuelPenaltyPct ? Math.round((baseTripFuelKg * mx.fuelPenaltyPct) / 10) * 10 : 0;
   const tripFuelKg = baseTripFuelKg + mxFuelPenaltyKg;
   const contingencyFuelKg = Math.max(200, Math.round((tripFuelKg * 0.05) / 10) * 10);
-  const takeoffFuelKg = tripFuelKg + contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
-  const landingFuelKg = contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
-  let blockFuelKg = takeoffFuelKg + taxiFuelKg;
+  let takeoffFuelKg = tripFuelKg + contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
+  let landingFuelKg = contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
+  const baseBlockFuelKg = takeoffFuelKg + taxiFuelKg;
+  let blockFuelKg = baseBlockFuelKg;
 
   // Enforce MLW and MTOW structural protection by trimming freight if ever needed
   if (zfwKg + landingFuelKg > mlwKg) {
@@ -213,9 +216,23 @@ export function buildDispatchRelease({
     restrictionReason = `Freight trimmed for MTOW (${fmtKg(variant.mtowKg)} kg)`;
   }
 
-  if (blockFuelKg > maxFuelKg) {
-    blockFuelKg = maxFuelKg;
-  }
+  // IOC tankered fuel is separate from captain extra fuel and is not subject to the 2,500 kg clamp.
+  // It is still limited by the remaining tank capacity, MTOW headroom and MLW headroom; if a limit
+  // binds, the tankered quantity is reduced (freight is never trimmed for tankering).
+  const tankerCaps = [
+    requestedTankerKg,
+    Math.max(0, maxFuelKg - baseBlockFuelKg),
+    Math.max(0, variant.mtowKg - (zfwKg + takeoffFuelKg)),
+    Math.max(0, mlwKg - (zfwKg + landingFuelKg))
+  ];
+  const tankerLimitKg = Math.min(...tankerCaps);
+  const tankerFuelKgFinal = tankerLimitKg >= 50 ? Math.floor(tankerLimitKg / 50) * 50 : 0;
+  const tankerCapped = tankerFuelKgFinal < requestedTankerKg;
+
+  takeoffFuelKg += tankerFuelKgFinal;
+  landingFuelKg += tankerFuelKgFinal;
+  blockFuelKg = baseBlockFuelKg + tankerFuelKgFinal;
+  if (blockFuelKg > maxFuelKg) blockFuelKg = maxFuelKg;
 
   const towKg = zfwKg + takeoffFuelKg;
   const lwKg = zfwKg + landingFuelKg;
@@ -316,6 +333,9 @@ export function buildDispatchRelease({
       alternateFuelKg,
       finalReserveKg,
       extraFuelKg: clampedExtraKg,
+      tankerFuelKg: tankerFuelKgFinal,
+      tankerRequestedKg: requestedTankerKg,
+      tankerCapped,
       taxiFuelKg,
       takeoffFuelKg,
       landingFuelKg,

@@ -31,7 +31,14 @@ import {
 import { renderFlightsTab } from './flights-tab.js';
 import { renderFuelReleasePanel } from './fuel-release-panel.js';
 import { renderMaintenancePanel } from './maintenance-panel.js';
+import { renderIocPanel } from './ioc-panel.js';
 import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
+import { advanceMaintenance, findReplacementTail } from '../engine/maintenance-control.js';
+import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage } from '../engine/ioc.js';
+import { evaluateTankering } from '../engine/tankering.js';
+import { getFuelPrice, isFuelPriceDataStale, FUEL_PRICES } from '../data/fuel-prices.js';
+import { getDefectDefinition } from '../data/defects.js';
+import { normalizeIocEventFrequency } from '../engine/ioc-events.js';
 import { renderProfilePanel } from './profile-panel.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
@@ -159,6 +166,7 @@ let ui = {
   rerollSalt: 0,
   dispatchDateOverride: null,
   overrideTailReg: null,
+  tankerApplyReleaseId: null,
   bidPanelExpandedMobile: false,
   networkFilters: {
     search: '',
@@ -367,6 +375,7 @@ function setActiveLeg(leg) {
   ui.extraFuelKg = 0;
   ui.rerollSalt = 0;
   ui.pulledSimBrief = null;
+  ui.tankerApplyReleaseId = null;
 }
 
 setActiveLeg(findFirstPendingLeg());
@@ -383,6 +392,84 @@ function fmtMins(mins) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function getEngineeringMode() {
+  return state?.pilot?.engineeringMode === 'manual' ? 'manual' : 'automatic';
+}
+
+function updateOpsHeaderBadge() {
+  const el = document.getElementById('hdr-ops-badge');
+  if (!el) return;
+  const messages = Array.isArray(state?.opsMessages) ? state.opsMessages : [];
+  const unread = unreadCount(messages);
+  const critical = criticalUnreadCount(messages);
+  if (unread === 0) {
+    el.style.display = 'none';
+    el.textContent = '';
+    return;
+  }
+  el.style.display = 'inline-flex';
+  el.className = critical ? 'badge badge-danger mono' : 'badge badge-warn mono';
+  el.textContent = critical ? `OPS ${unread} · ${critical} CRITICAL` : `OPS ${unread} UNREAD`;
+  el.title = critical ? 'Critical operations messages need acknowledgement' : 'Unread operations messages';
+}
+
+/** Add messages to the career inbox, ignoring keys already present. */
+function postOpsMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const before = Array.isArray(state.opsMessages) ? state.opsMessages : [];
+  const fresh = messages.filter((m) => m && !hasMessage(before, m));
+  if (fresh.length === 0) return false;
+  state.opsMessages = pushMessages(before, fresh);
+  persistState();
+  updateOpsHeaderBadge();
+  return true;
+}
+
+/** Run time-based maintenance (AOG return, expired MELs) when the sim date moves. */
+function advanceSimMaintenance() {
+  if (getEngineeringMode() !== 'automatic' || !state) return false;
+  const result = advanceMaintenance(state.fleetState, state.simDateStr);
+  state.fleetState = result.fleetState;
+  if (result.messages.length > 0) {
+    postOpsMessages(result.messages);
+    return true;
+  }
+  persistState();
+  return false;
+}
+
+function renderOpsInbox(root) {
+  if (!root) return;
+  const draw = () => {
+    renderIocPanel(root, {
+      messages: Array.isArray(state.opsMessages) ? state.opsMessages : [],
+      currency: profile.currency,
+      onAck: (id) => {
+        state.opsMessages = markRead(state.opsMessages, id);
+        persistState();
+        updateOpsHeaderBadge();
+        draw();
+        fetch(`${getBridgeBaseUrl()}/api/ioc/ack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        }).catch(() => {});
+      },
+      onMarkRead: (ids) => {
+        state.opsMessages = markRead(state.opsMessages, ids);
+        persistState();
+        updateOpsHeaderBadge();
+        fetch(`${getBridgeBaseUrl()}/api/ioc/ack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids })
+        }).catch(() => {});
+      }
+    });
+  };
+  draw();
 }
 
 function getDemandBadgeClass(tier) {
@@ -422,6 +509,7 @@ function updateHeader() {
   document.getElementById('global-sim-date').value = state.simDateStr;
   updateAcarsHeaderPill();
   updateScheduleHeaderPill();
+  updateOpsHeaderBadge();
 
   document.getElementById('brand-mark').textContent = profile.airline.iata;
   document.getElementById('brand-title').textContent = profile.brand.title;
@@ -898,7 +986,12 @@ function renderAcarsPanelContent(release) {
           paxCount: rel.demand.totalPax,
           freightKg: rel.weights.freightKg,
           loadFactorPct: rel.demand.loadFactorPct,
-          dateStr: rel.dateStr
+          dateStr: rel.dateStr,
+          tankerFuelKg: Number(rel.fuel.tankerFuelKg) || 0,
+          tankerSavingUsd: Number(rel.tankerSavingUsd) || 0,
+          iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
+          applyFuelLeak: Boolean(state.pilot.applyFuelLeak),
+          allowUnknownOps: Boolean(state.pilot.allowUnknownOps)
         })
       });
       if (!resp.ok) throw new Error('Arm failed');
@@ -933,7 +1026,7 @@ function renderAcarsPanelContent(release) {
           tickMs: 800,
           flightContext: {
             profileId: profile.id,
-          legId: ui.activeLeg?.legId || rel.releaseId,
+            legId: ui.activeLeg?.legId || rel.releaseId,
             flightNumber: rel.flightNumber,
             orig: rel.orig,
             origIcao: rel.origIcao,
@@ -945,8 +1038,12 @@ function renderAcarsPanelContent(release) {
             paxCount: rel.demand.totalPax,
             freightKg: rel.weights.freightKg,
             loadFactorPct: rel.demand.loadFactorPct,
-            dateStr: rel.dateStr
-          }
+            dateStr: rel.dateStr,
+            tankerFuelKg: Number(rel.fuel.tankerFuelKg) || 0,
+            tankerSavingUsd: Number(rel.tankerSavingUsd) || 0
+          },
+          iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
+          allowUnknownOps: Boolean(state.pilot.allowUnknownOps)
         })
       });
       const data = await resp.json();
@@ -979,9 +1076,42 @@ function renderDispatchTab() {
   }
 
   const effectiveDate = ui.dispatchDateOverride || ui.activeLeg.dateStr;
+  const autoMode = getEngineeringMode() === 'automatic';
   // Use the live fleet entry (tech log, hours) and fall back to the profile's static airframe
-  const activeTailReg = ui.overrideTailReg || ui.activeLeg.aircraftReg;
-  const activeTail = state.fleetState.find((ac) => ac.reg === activeTailReg) || getAircraftByReg(profile, activeTailReg);
+  const plannedTailReg = ui.overrideTailReg || ui.activeLeg.aircraftReg;
+  let activeTail = state.fleetState.find((ac) => ac.reg === plannedTailReg) || getAircraftByReg(profile, plannedTailReg);
+  let mxEval = evaluateAircraft(activeTail, effectiveDate);
+  let noServiceable = false;
+
+  // Automatic engineering: never ask the pilot to hunt for a tail. Swap to a dispatchable aircraft at
+  // the same station, or make it clear that none exists.
+  if (autoMode && !mxEval.dispatchable) {
+    const replacement = findReplacementTail(state.fleetState, activeTail.reg, {
+      station: activeTail.currentStation,
+      dateStr: effectiveDate,
+      variantPreference: activeTail.variant
+    });
+    if (replacement && replacement.reg !== activeTail.reg) {
+      const fromReg = activeTail.reg;
+      const fromStatus = mxEval.status;
+      activeTail = replacement;
+      ui.overrideTailReg = replacement.reg;
+      mxEval = evaluateAircraft(activeTail, effectiveDate);
+      postOpsMessages([makeMessage({
+        source: 'MX',
+        severity: 'ADVISORY',
+        title: `AIRCRAFT SWAP — ${fromReg} → ${activeTail.reg}`,
+        body: `PLANNED TAIL ${fromReg} IS ${fromStatus.replace(/_/g, ' ')}. AIRCRAFT SWAPPED TO ${activeTail.reg} AT ${activeTail.currentStation}.`,
+        reg: activeTail.reg,
+        dateStr: effectiveDate,
+        kind: 'aircraft-swap',
+        key: `${effectiveDate}:${ui.activeLeg.legId || ui.activeLeg.flightNumber || ''}:swap:${fromReg}:${activeTail.reg}`
+      })]);
+    } else {
+      noServiceable = true;
+    }
+  }
+
   const legForCalc = {
     ...ui.activeLeg,
     dateStr: effectiveDate,
@@ -1000,8 +1130,8 @@ function renderDispatchTab() {
     rerollSalt: ui.rerollSalt
   });
 
-  const mxEval = evaluateAircraft(activeTail, effectiveDate);
-  const release = buildDispatchRelease({
+  mxEval = evaluateAircraft(activeTail, effectiveDate);
+  const baseRelease = buildDispatchRelease({
     profile,
     leg: legForCalc,
     aircraft: activeTail,
@@ -1011,7 +1141,117 @@ function renderDispatchTab() {
     useLegacyKti: state.pilot.useLegacyKti,
     maintenance: mxEval
   });
+  let release = baseRelease;
+  let tankerEval = null;
+  const tankerMode = ['auto', 'advise', 'off'].includes(state.pilot.tankerMode) ? state.pilot.tankerMode : 'auto';
+  const isOutboundWithReturn = (legForCalc.direction || 'outbound') === 'outbound'
+    && Boolean(ui.activeRotation?.inFlt) && Number(ui.activeRotation?.inBlockMin) > 0;
+
+  if (tankerMode !== 'off' && isOutboundWithReturn) {
+    const origAp = profile.airports[legForCalc.orig];
+    const destAp = profile.airports[legForCalc.dest];
+    const origPrice = getFuelPrice(origAp?.icao, { profile });
+    const destPrice = getFuelPrice(destAp?.icao, { profile });
+    if (origPrice && destPrice) {
+      const inBlock = Number(ui.activeRotation.inBlockMin) || baseRelease.blockMin;
+      const nextSectorFuelNeedKg = Math.max(0, Math.round((
+        baseRelease.fuel.tripFuelKg * Math.max(0.5, inBlock / Math.max(1, baseRelease.blockMin))
+        + baseRelease.fuel.contingencyFuelKg
+      ) / 50) * 50);
+      tankerEval = evaluateTankering({
+        origPriceUsdPerKg: origPrice.usdPerKg,
+        destPriceUsdPerKg: destPrice.usdPerKg,
+        flightHours: baseRelease.airMin / 60,
+        nextSectorFuelNeedKg,
+        maxExtraKg: 20000,
+        tankCapacityKg: Math.max(0, baseRelease.fuel.maxFuelKg - baseRelease.fuel.blockFuelKg),
+        mtowHeadroomKg: Math.max(0, baseRelease.variant.mtowKg - baseRelease.weights.towKg),
+        mlwHeadroomKg: Math.max(0, baseRelease.weights.mlwKg - baseRelease.weights.lwKg)
+      });
+      const advised = tankerMode === 'advise' && ui.tankerApplyReleaseId === baseRelease.releaseId;
+      const applyTanker = tankerEval.recommended && (tankerMode === 'auto' || advised);
+      if (applyTanker && tankerEval.extraFuelKg > 0) {
+        release = buildDispatchRelease({
+          profile,
+          leg: legForCalc,
+          aircraft: activeTail,
+          demand,
+          extraFuelKg: ui.extraFuelKg,
+          tankerFuelKg: tankerEval.extraFuelKg,
+          pilotProfile: state.pilot,
+          useLegacyKti: state.pilot.useLegacyKti,
+          maintenance: mxEval
+        });
+      }
+      release.tankerSavingUsd = applyTanker ? tankerEval.netSavingUsd : 0;
+      release.tankerApplied = applyTanker;
+    }
+  }
   currentDispatchRelease = release;
+
+  // Deterministic pre-departure IOC traffic. Keys include the release id so re-renders never duplicate.
+  const preDepartureMessages = [];
+  if (tankerEval && tankerEval.recommended) {
+    const symbol = profile.currency.symbol || '';
+    const localSaving = Math.round(tankerEval.netSavingUsd * (Number(profile.currency.perUsd) || 1));
+    const origIcao = profile.airports[legForCalc.orig]?.icao || release.origIcao;
+    const destIcao = profile.airports[legForCalc.dest]?.icao || release.destIcao;
+    preDepartureMessages.push(makeMessage({
+      source: 'IOC',
+      severity: release.tankerApplied ? 'INFO' : 'ADVISORY',
+      title: `TANKERING — ${release.orig} → ${release.dest}`,
+      body: `${origIcao} FUEL PRICE VS ${destIcao}: TANKER ${tankerEval.extraFuelKg} KG (NOT MORE THAN THE RETURN SECTOR NEEDS). NET SAVING ${symbol}${localSaving.toLocaleString('en-US')} (${tankerEval.netSavingUsd.toFixed(2)} USD). ${release.tankerApplied ? 'APPLIED TO THE RELEASE.' : 'ADVICE ONLY — PRESS APPLY ON THE DISPATCH RELEASE TO INCLUDE IT.'}`,
+      reg: activeTail.reg,
+      flight: release.flightNumber,
+      dateStr: effectiveDate,
+      kind: 'tankering',
+      key: releaseMessageKey(release.releaseId, 'tankering'),
+      actions: release.tankerApplied ? [] : [{ id: 'apply-tanker', label: 'Apply', type: 'APPLY_TANKER' }]
+    }));
+  }
+  if (release.maintenance?.restrictions?.length) {
+    preDepartureMessages.push(makeMessage({
+      source: 'IOC',
+      severity: 'ADVISORY',
+      title: `DEFERRED DEFECT RESTRICTIONS — ${release.flightNumber}`,
+      body: `THE FOLLOWING MEL RESTRICTIONS APPLY TO THIS SECTOR: ${release.maintenance.restrictions.join('; ')}.`,
+      reg: activeTail.reg,
+      flight: release.flightNumber,
+      dateStr: effectiveDate,
+      kind: 'mx-restrictions',
+      key: releaseMessageKey(release.releaseId, 'mx-restrictions')
+    }));
+  }
+  if (isFuelPriceDataStale(FUEL_PRICES.asOf, effectiveDate, FUEL_PRICES.staleDays || 90)) {
+    preDepartureMessages.push(makeMessage({
+      source: 'IOC',
+      severity: 'WARNING',
+      title: 'FUEL PRICE INDEX STALE',
+      body: `THE FUEL PRICE INDEX IS DATED ${FUEL_PRICES.asOf}; TANKERING ADVICE USES A DATED INDEX, NOT LIVE PRICES.`,
+      reg: activeTail.reg,
+      flight: release.flightNumber,
+      dateStr: effectiveDate,
+      kind: 'fuel-price-stale',
+      key: releaseMessageKey(release.releaseId, 'fuel-price-stale')
+    }));
+  }
+  if (FUEL_PRICES.stub) {
+    preDepartureMessages.push(stubFuelPriceMessage({ reg: activeTail.reg, dateStr: effectiveDate, asOf: FUEL_PRICES.asOf }));
+  }
+  if (noServiceable) {
+    preDepartureMessages.push(makeMessage({
+      source: 'MX',
+      severity: 'CRITICAL',
+      title: `NO SERVICEABLE AIRCRAFT AT ${activeTail.currentStation}`,
+      body: `${activeTail.reg} IS ${mxEval.status.replace(/_/g, ' ')} AND NO DISPATCHABLE REPLACEMENT IS AT ${activeTail.currentStation}. ARM ACARS AND FUEL RELEASE ARE BLOCKED.`,
+      reg: activeTail.reg,
+      flight: release.flightNumber,
+      dateStr: effectiveDate,
+      kind: 'no-replacement',
+      key: releaseMessageKey(release.releaseId, 'no-replacement')
+    }));
+  }
+  postOpsMessages(preDepartureMessages);
 
   const simbriefUrl = buildSimBriefUrl(release, state.pilot);
   const w = release.weights;
@@ -1036,6 +1276,21 @@ function renderDispatchTab() {
       ${sb.destMetar ? `<div class="mono muted">DEST METAR: ${sb.destMetar}</div>` : ''}
     </div>
   ` : '';
+
+  const tankerAdviceHtml = tankerEval && tankerEval.recommended && tankerMode === 'advise' && !release.tankerApplied ? `
+    <div class="card" style="margin-bottom:16px;border-left:4px solid var(--gold);">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <strong>Tankering advice (IOC)</strong>
+          <div class="muted mono" style="font-size:12px;">
+            Carry ${tankerEval.extraFuelKg.toLocaleString('en-US')} kg for the return sector · net saving
+            ${profile.currency.symbol}${Math.round(tankerEval.netSavingUsd * (Number(profile.currency.perUsd) || 1)).toLocaleString('en-US')}
+            · limits: ${(tankerEval.reasons || []).filter((r) => /limit|binds/i.test(r)).map(esc).join(' · ') || 'none binding'}
+          </div>
+        </div>
+        <button id="btn-apply-tanker" type="button" class="btn btn-primary btn-sm">Apply Tankering (${tankerEval.extraFuelKg.toLocaleString('en-US')} kg)</button>
+      </div>
+    </div>` : '';
 
   root.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
@@ -1067,6 +1322,9 @@ function renderDispatchTab() {
       ${pulledSbHtml}
     </div>
 
+    ${noServiceable ? `<div class="card" style="margin-bottom:16px;border-left:4px solid var(--danger);"><span class="badge badge-danger">NO SERVICEABLE AIRCRAFT AT ${esc(activeTail.currentStation)}</span> <span class="muted">Maintenance Control could not find a dispatchable replacement. ACARS arming and fuel release are blocked.</span></div>` : ''}
+    <div id="ops-inbox-panel" class="card" style="margin-bottom:16px;"></div>
+    ${tankerAdviceHtml}
     <div id="maintenance-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="acars-live-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="fuel-release-panel" class="card" style="margin-bottom:16px;"></div>
@@ -1174,6 +1432,7 @@ function renderDispatchTab() {
                 <tr><td>Alternate (${release.altnIcao})</td><td style="text-align:right;">${f.alternateFuelKg.toLocaleString()}</td></tr>
                 <tr><td>Final Reserve (30m)</td><td style="text-align:right;">${f.finalReserveKg.toLocaleString()}</td></tr>
                 <tr><td>Captain Extra Fuel</td><td style="text-align:right;">${f.extraFuelKg.toLocaleString()}</td></tr>
+                ${f.tankerFuelKg ? `<tr><td><strong>Tankering (IOC)</strong></td><td style="text-align:right;"><strong>${f.tankerFuelKg.toLocaleString()}</strong></td></tr>` : ''}
                 <tr><td>Taxi Fuel (${release.taxiOutMin}m)</td><td style="text-align:right;">${f.taxiFuelKg.toLocaleString()}</td></tr>
                 <tr><td><strong>Total Block Fuel</strong></td><td style="text-align:right;"><strong style="color:var(--jade-text);">${f.blockFuelKg.toLocaleString()}</strong></td></tr>
                 <tr><td>Tank Capacity</td><td style="text-align:right;">${f.maxFuelKg.toLocaleString()}</td></tr>
@@ -1213,6 +1472,11 @@ function renderDispatchTab() {
 
   document.getElementById('dispatch-tail-select')?.addEventListener('change', (e) => {
     ui.overrideTailReg = e.target.value;
+    renderDispatchTab();
+  });
+
+  document.getElementById('btn-apply-tanker')?.addEventListener('click', () => {
+    ui.tankerApplyReleaseId = release.releaseId;
     renderDispatchTab();
   });
 
@@ -1259,7 +1523,8 @@ function renderDispatchTab() {
     openPirepModal(release);
   });
 
-  renderMaintenance(activeTail, mxEval, release.dateStr);
+  renderOpsInbox(document.getElementById('ops-inbox-panel'));
+  renderMaintenance(activeTail, mxEval, release.dateStr, noServiceable);
   renderAcarsPanelContent(release);
   renderFuelRelease(release);
 }
@@ -1270,7 +1535,8 @@ function updateTail(reg, fn) {
   renderDispatchTab();
 }
 
-function renderMaintenance(aircraft, evaluation, dateStr) {
+function renderMaintenance(aircraft, evaluation, dateStr, noReplacement = false) {
+  const mode = getEngineeringMode();
   const run = (fn) => {
     try {
       fn();
@@ -1281,6 +1547,10 @@ function renderMaintenance(aircraft, evaluation, dateStr) {
   renderMaintenancePanel(document.getElementById('maintenance-panel'), {
     aircraft,
     evaluation,
+    mode,
+    noReplacement,
+    messages: Array.isArray(state.opsMessages) ? state.opsMessages : [],
+    restrictionsFor: (d) => getDefectDefinition(d.code)?.effects?.restrictions || [],
     onFix: (defectId) => run(() => {
       const result = attemptFix(aircraft, defectId, { dateStr });
       updateTail(aircraft.reg, () => result.aircraft);
@@ -1703,6 +1973,44 @@ function renderFleetTab() {
             <div class="muted" style="font-size:12px;margin-top:4px;">Checked after every logged flight; a defect can limit or ground the aircraft on its next dispatch.</div>
           </div>
 
+          <div class="grid-2" style="gap:10px;">
+            <div>
+              <label for="set-eng-mode" class="field-label">Engineering mode</label>
+              <select id="set-eng-mode" class="select">
+                <option value="automatic" ${(state.pilot.engineeringMode || 'automatic') === 'automatic' ? 'selected' : ''}>Automatic — Maintenance Control (default)</option>
+                <option value="manual" ${state.pilot.engineeringMode === 'manual' ? 'selected' : ''}>Manual — fix / defer / sign myself</option>
+              </select>
+              <div class="muted" style="font-size:12px;margin-top:4px;">Automatic rectifies, defers and signs releases without clicks, and swaps tails when needed.</div>
+            </div>
+            <div>
+              <label for="set-ioc-events" class="field-label">IOC events</label>
+              <select id="set-ioc-events" class="select">
+                ${['off', 'realistic', 'normal', 'frequent'].map((k) => `<option value="${k}" ${normalizeIocEventFrequency(state.pilot.iocEvents) === k ? 'selected' : ''}>${ { off: 'Off', realistic: 'Realistic', normal: 'Normal (default)', frequent: 'Frequent' }[k] }</option>`).join('')}
+              </select>
+              <div class="muted" style="font-size:12px;margin-top:4px;">Medical and fuel-leak events are scheduled once when the flight is armed.</div>
+            </div>
+            <div>
+              <label for="set-tanker-mode" class="field-label">Tankering</label>
+              <select id="set-tanker-mode" class="select">
+                ${['auto', 'advise', 'off'].map((k) => `<option value="${k}" ${(state.pilot.tankerMode || 'auto') === k ? 'selected' : ''}>${ { auto: 'Auto (default)', advise: 'Advise only', off: 'Off' }[k] }</option>`).join('')}
+              </select>
+              <div class="muted" style="font-size:12px;margin-top:4px;">Uses a dated price index, never live prices. Auto adds the recommendation to the release.</div>
+            </div>
+            <div>
+              <label for="set-apply-leak" class="field-label">Apply fuel leak to simulator</label>
+              <select id="set-apply-leak" class="select">
+                <option value="off" ${state.pilot.applyFuelLeak ? '' : 'selected'}>Off (default)</option>
+                <option value="on" ${state.pilot.applyFuelLeak ? 'selected' : ''}>On (experimental)</option>
+              </select>
+              <div class="muted" style="font-size:12px;margin-top:4px;">Unverified with MSFS 2024 add-on aircraft; never runs in demo mode. IOC advisories work with it off.</div>
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="set-allow-unknown-ops" type="checkbox" ${state.pilot.allowUnknownOps ? 'checked' : ''} />
+            <span>Allow diversion candidates without runway/ARFF data (research data incomplete)</span>
+          </label>
+
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-auto-pirep" type="checkbox" ${state.pilot.autoFileAcarsPirep !== false ? 'checked' : ''} />
             <span>Automatically log PIREP when MSFS 2024 engines shut down at the arrival gate</span>
@@ -1797,6 +2105,7 @@ function renderFleetTab() {
     const prevBridgeUrl = state.pilot.acarsBridgeUrl || '';
     const prevScope = state.pilot.liveScheduleScope || 'a21n';
     const prevKey = state.pilot.airlabsApiKey || '';
+    const prevEngineeringMode = state.pilot.engineeringMode || 'automatic';
     state.pilot.name = document.getElementById('set-pilot-name').value.trim().toUpperCase() || profile.defaultPilot.name;
     state.pilot.staffId = document.getElementById('set-staff-id').value.trim().toUpperCase() || profile.defaultPilot.staffId;
     state.pilot.simbriefUsername = document.getElementById('set-sb-username').value.trim();
@@ -1807,9 +2116,17 @@ function renderFleetTab() {
     state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
     state.pilot.defectFrequency = normalizeFrequency(document.getElementById('set-defect-freq').value);
+    state.pilot.engineeringMode = document.getElementById('set-eng-mode')?.value === 'manual' ? 'manual' : 'automatic';
+    state.pilot.iocEvents = normalizeIocEventFrequency(document.getElementById('set-ioc-events')?.value);
+    state.pilot.tankerMode = ['auto', 'advise', 'off'].includes(document.getElementById('set-tanker-mode')?.value)
+      ? document.getElementById('set-tanker-mode').value
+      : 'auto';
+    state.pilot.applyFuelLeak = document.getElementById('set-apply-leak')?.value === 'on';
+    state.pilot.allowUnknownOps = Boolean(document.getElementById('set-allow-unknown-ops')?.checked);
     state.pilot.useLegacyKti = document.getElementById('set-legacy-kti')?.checked ?? state.pilot.useLegacyKti;
     persistState();
     updateHeader();
+    if (state.pilot.engineeringMode !== prevEngineeringMode) renderCurrentTab();
     if (state.pilot.acarsBridgeUrl !== prevBridgeUrl) startAcarsStream(true);
     if (state.pilot.liveScheduleScope !== prevScope || state.pilot.airlabsApiKey !== prevKey) {
       syncLiveSchedules({ forceRefresh: true, silent: false });
@@ -1852,6 +2169,7 @@ function renderFleetTab() {
   document.getElementById('btn-reset-career')?.addEventListener('click', () => {
     if (!window.confirm(`Reset all logged hours, PIREPs, and visited destination stamps for ${profile.name}${store.mode === 'shared' ? ' (this also resets the shared pilot record)' : ''}?`)) return;
     state = createDefaultCareerState(state.simDateStr, profile);
+    state.pilot.engineeringMode = 'automatic';
     persistState();
     roster = buildRoster();
     setActiveLeg(findFirstPendingLeg());
@@ -1903,6 +2221,9 @@ document.getElementById('pirep-form')?.addEventListener('submit', (e) => {
     freightKg: modalReleaseCtx.weights.freightKg,
     loadFactorPct: modalReleaseCtx.demand.loadFactorPct,
     onTime: document.getElementById('pirep-ontime').value === 'true',
+    tankerFuelKg: Number(modalReleaseCtx.fuel?.tankerFuelKg) || 0,
+    tankerSavingUsd: Number(modalReleaseCtx.tankerSavingUsd) || 0,
+    iocEvents: [],
     remarks: document.getElementById('pirep-remarks').value
   }, profile);
   persistState();
@@ -1931,8 +2252,12 @@ function handleAcarsPayload(payload) {
   if (payload.simStatus) acars.simStatus = payload.simStatus;
   if (payload.tracker) acars.tracker = payload.tracker;
   if (payload.fuelRelease) acars.fuelRelease = payload.fuelRelease;
+  if (Array.isArray(payload.ioc?.messages) && payload.ioc.messages.length > 0) {
+    postOpsMessages(payload.ioc.messages);
+  }
   updateAcarsHeaderPill();
   if (ui.activeTab === 'dispatch') {
+    renderOpsInbox(document.getElementById('ops-inbox-panel'));
     renderAcarsPanelContent();
     renderFuelRelease();
   }
@@ -2173,6 +2498,14 @@ function startAcarsStream(forceReconnect = false) {
       } catch {}
     });
 
+    es.addEventListener('ioc', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        handleAcarsPayload(data);
+        if (ui.activeTab === 'dispatch') renderOpsInbox(document.getElementById('ops-inbox-panel'));
+      } catch {}
+    });
+
     es.onerror = () => {
       es.close();
       if (acarsEventSource === es) acarsEventSource = null;
@@ -2198,9 +2531,15 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 document.getElementById('global-profile-select')?.addEventListener('change', (e) => switchProfile(e.target.value));
 
+document.getElementById('hdr-ops-badge')?.addEventListener('click', () => {
+  switchTab('dispatch');
+  document.getElementById('ops-inbox-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 document.getElementById('global-sim-date')?.addEventListener('change', (e) => {
   if (!e.target.value) return;
   state.simDateStr = e.target.value;
+  advanceSimMaintenance();
   persistState();
   roster = buildRoster();
   ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
@@ -2219,3 +2558,5 @@ document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
 renderCurrentTab();
 startAcarsStream();
 syncLiveSchedules({ silent: true });
+// Time-based Maintenance Control: AOG holds expire and MEL intervals are worked at app start.
+if (advanceSimMaintenance()) renderCurrentTab();

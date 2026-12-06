@@ -13,6 +13,13 @@ const GSX_STATE_DEFINITION_ID = 2;
 const GSX_STATE_REQUEST_ID = 2;
 const GSX_MENU_OPEN_DEFINITION_ID = 3;
 const GSX_MENU_CHOICE_DEFINITION_ID = 4;
+// EXPERIMENTAL fuel-leak write path. Reading tank quantities and writing them back is unverified
+// against MSFS 2024 and add-on aircraft; see README "Fuel leak (experimental)".
+const FUEL_TANK_DEFINITION_ID = 5;
+const FUEL_TANK_REQUEST_ID = 5;
+const FUEL_TANK_WRITE_DEFINITION_ID = 6;
+const FUEL_TANK_COUNT = 8;
+const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
   menuOpen: 'L:FSDT_GSX_MENU_OPEN',
@@ -26,6 +33,7 @@ export class SimConnectClient {
     this.onTelemetry = onTelemetry || (() => {});
     this.onGsx = onGsx || (() => {});
     this._gsxState = null;
+    this._tankGallons = null;
     this._sc = null;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
@@ -76,6 +84,7 @@ export class SimConnectClient {
     this._simName = '';
     this._clearGsxTimers();
     this._gsxState = null;
+    this._tankGallons = null;
     this._emitStatus('DISCONNECTED');
   }
 
@@ -93,6 +102,72 @@ export class SimConnectClient {
       );
     } catch {
       // GSX L-vars unavailable: the fuel release then relies on fuel quantity alone.
+    }
+  }
+
+  /**
+   * EXPERIMENTAL: register tank quantities for read + write. Whether MSFS 2024 and add-on aircraft
+   * honour these writes is unverified; every failure is silent and `applyFuelLeak()` returns false.
+   */
+  _registerFuelTanks(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      for (let i = 1; i <= FUEL_TANK_COUNT; i += 1) {
+        handle.addToDataDefinition(FUEL_TANK_DEFINITION_ID, `FUEL TANK QUANTITY:${i}`, 'gallons', SimConnectDataType.FLOAT64);
+        handle.addToDataDefinition(FUEL_TANK_WRITE_DEFINITION_ID, `FUEL TANK QUANTITY:${i}`, 'gallons', SimConnectDataType.FLOAT64);
+      }
+      handle.requestDataOnSimObject(
+        FUEL_TANK_REQUEST_ID,
+        FUEL_TANK_DEFINITION_ID,
+        SimConnectConstants.OBJECT_ID_USER,
+        SimConnectPeriod.SECOND
+      );
+    } catch {
+      this._tankGallons = null;
+    }
+  }
+
+  _handleFuelTankData(recvData) {
+    try {
+      const tanks = [];
+      for (let i = 0; i < FUEL_TANK_COUNT; i += 1) tanks.push(Math.max(0, recvData.data.readFloat64()));
+      this._tankGallons = tanks;
+    } catch {
+      // Ignore malformed tank packets; the leak write path simply stays unavailable.
+    }
+  }
+
+  /**
+   * EXPERIMENTAL: remove `kg` of fuel by writing reduced tank quantities.
+   * Returns false (no-op) when the simulator is not connected, tank data is unavailable, or the
+   * write is rejected. The bridge must never call this in demo mode.
+   */
+  applyFuelLeak(kg) {
+    const amountKg = Math.max(0, Number(kg) || 0);
+    if (!this._handle || !this._sc || !Array.isArray(this._tankGallons) || amountKg <= 0) return false;
+    try {
+      const { RawBuffer, SimConnectConstants } = this._sc;
+      const tanks = this._tankGallons.map((v) => Math.max(0, Number(v) || 0));
+      const totalGal = tanks.reduce((sum, v) => sum + v, 0);
+      if (totalGal <= 0) return false;
+      let toRemoveGal = Math.min(totalGal, amountKg / KG_PER_GALLON_JETA1);
+      for (let i = 0; i < tanks.length && toRemoveGal > 0; i += 1) {
+        if (tanks[i] <= 0) continue;
+        const share = Math.min(tanks[i], toRemoveGal * (tanks[i] / totalGal));
+        tanks[i] = Math.max(0, tanks[i] - share);
+        toRemoveGal -= share;
+      }
+      const buf = new RawBuffer(FUEL_TANK_COUNT * 8);
+      for (const value of tanks) buf.writeFloat64(value);
+      this._handle.setDataOnSimObject(FUEL_TANK_WRITE_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, {
+        buffer: buf,
+        arrayCount: 0,
+        tagged: false
+      });
+      this._tankGallons = tanks;
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -236,6 +311,7 @@ export class SimConnectClient {
     );
 
     this._registerGsx(handle, sc);
+    this._registerFuelTanks(handle, sc);
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
 
@@ -248,6 +324,10 @@ export class SimConnectClient {
     handle.on('simObjectData', (recvData) => {
       if (recvData.requestID === GSX_STATE_REQUEST_ID) {
         this._handleGsxData(recvData);
+        return;
+      }
+      if (recvData.requestID === FUEL_TANK_REQUEST_ID) {
+        this._handleFuelTankData(recvData);
         return;
       }
       if (recvData.requestID !== REQUEST_ID) return;
@@ -306,6 +386,7 @@ export class SimConnectClient {
       }
       this._clearGsxTimers();
       this._gsxState = null;
+      this._tankGallons = null;
       this._simName = '';
       if (this._running) {
         this._emitStatus('WAITING_FOR_SIM', reason);
