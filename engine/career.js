@@ -55,7 +55,6 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
       gsxAutoRefuel: false,
-      gsxRefuelMenuChoice: '',
       defectFrequency: DEFAULT_DEFECT_FREQUENCY,
       iocEvents: 'normal',
       tankerMode: 'auto',

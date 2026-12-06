@@ -264,7 +264,15 @@ export function createAcarsServer({
       departed: tracker.oooi.outMs != null || sample.onGround === false
     });
     for (const action of actions) {
-      if (action.type === 'GSX_REQUEST_REFUEL') scClient?.requestGsxMenuChoice(action.menuChoice);
+      if (action.type === 'GSX_REQUEST_REFUEL') {
+        const attempt = scClient ? scClient.requestGsxRefuel() : Promise.resolve({ ok: false, reason: 'simulator not connected' });
+        attempt
+          .catch((err) => ({ ok: false, reason: String(err?.message || err) }))
+          .then((result) => {
+            fuelRelease.reportGsxRequest(result);
+            broadcastEvent('state', buildPayload());
+          });
+      }
     }
     return actions.length > 0 || fuelRelease.status !== before;
   }
