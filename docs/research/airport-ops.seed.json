@@ -1,0 +1,385 @@
+{
+  "VHHH": {
+    "iata": "HKG",
+    "longestRunwayM": 3800,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RCTP": {
+    "iata": "TPE",
+    "longestRunwayM": 3660,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RCKH": {
+    "iata": "KHH",
+    "longestRunwayM": 3150,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RJFF": {
+    "iata": "FUK",
+    "longestRunwayM": 2800,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RJBB": {
+    "iata": "KIX",
+    "longestRunwayM": 4000,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RJGG": {
+    "iata": "NGO",
+    "longestRunwayM": 3500,
+    "surface": "PEM",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RKSI": {
+    "iata": "ICN",
+    "longestRunwayM": 4000,
+    "surface": "ASPH",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "VTBS": {
+    "iata": "BKK",
+    "longestRunwayM": 4000,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "VTSP": {
+    "iata": "HKT",
+    "longestRunwayM": 3100,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "WSSS": {
+    "iata": "SIN",
+    "longestRunwayM": 4000,
+    "surface": "PEM",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "WMKK": {
+    "iata": "KUL",
+    "longestRunwayM": 4124,
+    "surface": "PEM",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "WMKP": {
+    "iata": "PEN",
+    "longestRunwayM": 3352,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "VVNB": {
+    "iata": "HAN",
+    "longestRunwayM": 3800,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "VVTS": {
+    "iata": "SGN",
+    "longestRunwayM": 3800,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "VDTI": {
+    "iata": "KTI",
+    "longestRunwayM": null,
+    "surface": null,
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "low",
+    "sources": []
+  },
+  "RPLL": {
+    "iata": "MNL",
+    "longestRunwayM": 3737,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "RPVM": {
+    "iata": "CEB",
+    "longestRunwayM": 3310,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZGGG": {
+    "iata": "CAN",
+    "longestRunwayM": 3800,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSAM": {
+    "iata": "XMN",
+    "longestRunwayM": 3400,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSFZ": {
+    "iata": "FOC",
+    "longestRunwayM": 3600,
+    "surface": "CONC",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZJHK": {
+    "iata": "HAK",
+    "longestRunwayM": 3600,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSWZ": {
+    "iata": "WNZ",
+    "longestRunwayM": 3200,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSHC": {
+    "iata": "HGH",
+    "longestRunwayM": 3600,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSNB": {
+    "iata": "NGB",
+    "longestRunwayM": 3200,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZGHA": {
+    "iata": "CSX",
+    "longestRunwayM": 3800,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZHHH": {
+    "iata": "WUH",
+    "longestRunwayM": 3600,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSNJ": {
+    "iata": "NKG",
+    "longestRunwayM": 3600,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSPD": {
+    "iata": "PVG",
+    "longestRunwayM": 4000,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZUCK": {
+    "iata": "CKG",
+    "longestRunwayM": 3800,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZUUU": {
+    "iata": "CTU",
+    "longestRunwayM": 3600,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZUTF": {
+    "iata": "TFU",
+    "longestRunwayM": 4000,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZHCC": {
+    "iata": "CGO",
+    "longestRunwayM": 3600,
+    "surface": "UNKNOWN",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZLXY": {
+    "iata": "XIY",
+    "longestRunwayM": 3800,
+    "surface": "ASP",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZSQD": {
+    "iata": "TAO",
+    "longestRunwayM": 3600,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  },
+  "ZBAA": {
+    "iata": "PEK",
+    "longestRunwayM": 3800,
+    "surface": "CON",
+    "arffCategory": null,
+    "open24h": null,
+    "confidence": "high",
+    "sources": [
+      "https://ourairports.com/data/"
+    ]
+  }
+}
