@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cathay CrewLink // A321neo Flight Dispatch System</title>
+  <meta name="description" content="Cathay Pacific CrewLink Flight Dispatch System with A321neo regional network, seasonal pricing & load modeling, PBS crew rostering, CAD 371 FTL checks, loadsheet, and one-click SimBrief dispatch." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="jade-strip"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">CX</div>
+        <div>
+          <h1 class="brand-title">Cathay CrewLink // Flight Dispatch</h1>
+          <div class="brand-sub">VHHH Crew Base · Airbus A321neo (32Q / 32P) Line Operations</div>
+        </div>
+      </div>
+
+      <div class="pilot-bar">
+        <span id="hdr-acars-pill" class="status-chip mono">ACARS: Offline</span>
+        <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
+        <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
+        <span id="hdr-hours-chip" class="status-chip mono">0.0 HRS</span>
+        <label class="status-chip" title="Simulation Date (drives seasonal pricing & loads)">
+          <span>Sim Date:</span>
+          <input id="global-sim-date" type="date" class="mono" style="border:none;background:transparent;color:inherit;font-size:12px;font-weight:600;" />
+        </label>
+        <select id="global-fleet-select" class="select" style="width:auto;padding:5px 8px;font-size:12px;" aria-label="Active Fleet Selection">
+          <option value="A21N">A321neo (Active)</option>
+          <option value="A333" disabled>A330-300 (Unlocks @ SFO 85h)</option>
+          <option value="A359" disabled>A350-900 (Unlocks @ CAPT 150h)</option>
+          <option value="B77W" disabled>B777-300ER (Unlocks @ STC 250h)</option>
+        </select>
+        <button id="theme-toggle-btn" type="button" class="btn btn-sm" aria-label="Toggle Light or Dark theme">Dark Mode</button>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Primary sections">
+      <button id="tab-roster" type="button" class="nav-tab active" data-tab="roster">My Roster</button>
+      <button id="tab-dispatch" type="button" class="nav-tab" data-tab="dispatch">Dispatch Release</button>
+      <button id="tab-network" type="button" class="nav-tab" data-tab="network">Network &amp; Open Time</button>
+      <button id="tab-logbook" type="button" class="nav-tab" data-tab="logbook">Logbook &amp; Career</button>
+      <button id="tab-fleet" type="button" class="nav-tab" data-tab="fleet">Fleet &amp; Settings</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="view-roster"></section>
+    <section id="view-dispatch" class="hidden"></section>
+    <section id="view-network" class="hidden"></section>
+    <section id="view-logbook" class="hidden"></section>
+    <section id="view-fleet" class="hidden"></section>
+  </main>
+
+  <div id="pirep-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pirep-modal-title">
+    <div class="modal-card">
+      <div class="card-header" style="margin-bottom:10px;">
+        <h2 id="pirep-modal-title" class="card-title">Complete Sector &amp; File PIREP</h2>
+        <button id="pirep-cancel-btn" type="button" class="btn btn-sm">Close</button>
+      </div>
+      <form id="pirep-form" style="display:grid;gap:12px;">
+        <div id="pirep-flight-summary" class="status-chip jade" style="justify-content:space-between;"></div>
+        <div class="grid-2" style="gap:10px;">
+          <div>
+            <label for="pirep-actual-block" class="field-label">Actual Block Time (min)</label>
+            <input id="pirep-actual-block" type="number" min="20" max="600" class="input mono" required />
+          </div>
+          <div>
+            <label for="pirep-landing-rate" class="field-label">Touchdown Rate (fpm)</label>
+            <input id="pirep-landing-rate" type="number" min="-800" max="0" value="-135" class="input mono" required />
+          </div>
+          <div>
+            <label for="pirep-fuel-rem" class="field-label">Fuel Remaining on Blocks (kg)</label>
+            <input id="pirep-fuel-rem" type="number" min="400" max="15000" step="10" class="input mono" required />
+          </div>
+          <div>
+            <label for="pirep-ontime" class="field-label">Schedule Performance</label>
+            <select id="pirep-ontime" class="select">
+              <option value="true">On-Time (Within 15 min)</option>
+              <option value="false">Delayed (&gt; 15 min)</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="pirep-remarks" class="field-label">Captain / FO Debrief Remarks</label>
+          <input id="pirep-remarks" type="text" placeholder="e.g. ILS RWY 07R CAT I, smooth turnaround" class="input" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button id="pirep-submit-btn" type="submit" class="btn btn-primary">Log Completed Sector</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./ui/app.js"></script>
+</body>
+</html>
