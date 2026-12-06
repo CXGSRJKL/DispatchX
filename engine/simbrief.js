@@ -67,7 +67,8 @@ export function buildSimBriefUrl(release, settings = {}) {
     `${release.airlineName.toUpperCase()} DISPATCH ${release.releaseId}`,
     `CFG ${release.variant.code} (${release.demand.paxJ}J/${release.demand.paxY}Y LF ${release.demand.loadFactorPct}%)`,
     `DEMAND ${release.demand.demandTier} (EST Y ${release.currencyCode}${release.demand.estEconomyFare})`,
-    `FREIGHT ${release.weights.freightKg}KG (${release.demand.cargoCommodity})`
+    `FREIGHT ${release.weights.freightKg}KG (${release.demand.cargoCommodity})`,
+    ...(release.maintenance?.deferred?.length ? [`MEL ${release.maintenance.deferred.map((d) => d.title.toUpperCase()).join('; ')}`] : [])
   ].join(' | ');
   params.set('manualrmk', remarks);
 
@@ -115,6 +116,9 @@ export function formatMcduBriefing(release) {
     `INIT: CRZ ${release.cruise.display}  CI ${release.costIndex}  DIST ${release.distanceNm} NM`,
     `LOAD: ${release.demand.paxJ}J + ${release.demand.paxY}Y = ${release.demand.totalPax}/${release.variant.seats} (${release.demand.loadFactorPct}%)  BAGS ${release.demand.checkedBagsCount} (${w.baggageKg} KG)  FREIGHT ${w.freightKg} KG`,
     `MASS: OEW ${w.oewKg}  ZFW ${w.zfwKg}/${w.mzfwKg} (${w.zfwMacPct}% MAC / ${w.stabTrim})  TOW ${w.towKg}/${w.mtowKg}  LW ${w.lwKg}/${w.mlwKg}`,
-    `FUEL: TRIP ${f.tripFuelKg}  CONT ${f.contingencyFuelKg}  ALTN ${f.alternateFuelKg}  FINRES ${f.finalReserveKg}  EXTRA ${f.extraFuelKg}  TAXI ${f.taxiFuelKg}  BLOCK ${f.blockFuelKg} KG`
+    `FUEL: TRIP ${f.tripFuelKg}  CONT ${f.contingencyFuelKg}  ALTN ${f.alternateFuelKg}  FINRES ${f.finalReserveKg}  EXTRA ${f.extraFuelKg}  TAXI ${f.taxiFuelKg}  BLOCK ${f.blockFuelKg} KG`,
+    ...(release.maintenance?.deferred?.length
+      ? [`MEL: ${release.maintenance.deferred.map((d) => `${d.title} (CAT ${d.category}, DUE ${d.dueDate})`).join('; ')}`, ...release.maintenance.restrictions.map((r) => `MEL RESTRICTION: ${r}`)]
+      : [])
   ].join('\n');
 }

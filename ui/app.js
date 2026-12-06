@@ -29,6 +29,8 @@ import {
 } from '../engine/career-store.js';
 import { renderFlightsTab } from './flights-tab.js';
 import { renderFuelReleasePanel } from './fuel-release-panel.js';
+import { renderMaintenancePanel } from './maintenance-panel.js';
+import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
 import { renderProfilePanel } from './profile-panel.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
@@ -620,6 +622,7 @@ function renderFuelRelease(release) {
     pilot: state.pilot,
     bridgeOnline: acars.bridgeOnline,
     simConnected: acars.simStatus?.status === 'CONNECTED',
+    maintenanceBlocked: Boolean(rel.maintenance && !['SERVICEABLE', 'RELEASED'].includes(rel.maintenance.status)),
     showToast,
     post: postToBridge,
     savePilotSettings: (patch) => {
@@ -648,6 +651,7 @@ function renderAcarsPanelContent(release) {
     else statusBadge = '<span class="badge badge-warn">Waiting for MSFS 2024 Flight</span>';
   }
 
+  const mxBlocked = Boolean(rel.maintenance && !['SERVICEABLE', 'RELEASED'].includes(rel.maintenance.status));
   const prog = tel?.progressPct ?? 0;
   const distText = tel?.distToDestNm != null ? `${tel.distToDestNm} NM` : `${rel.distanceNm} NM`;
   const phaseLabel = tel?.paused ? `${tr.phase || 'IDLE'} (PAUSED)` : (tr.phase || 'IDLE');
@@ -666,7 +670,7 @@ function renderAcarsPanelContent(release) {
         </label>
         ${isArmedForThis
           ? `<button id="btn-acars-disarm" type="button" class="btn btn-sm" ${!acars.bridgeOnline ? 'disabled' : ''}>Disarm ACARS</button>`
-          : `<button id="btn-acars-arm" type="button" class="btn btn-primary btn-sm" ${!acars.bridgeOnline ? 'disabled' : ''}>Arm ACARS for ${rel.flightNumber}</button>`}
+          : `<button id="btn-acars-arm" type="button" class="btn btn-primary btn-sm" ${!acars.bridgeOnline || mxBlocked ? 'disabled' : ''} ${mxBlocked ? 'title="Aircraft is not released by maintenance"' : ''}>Arm ACARS for ${rel.flightNumber}</button>`}
         ${acars.demoActive
           ? `<button id="btn-acars-demo-stop" type="button" class="btn btn-sm btn-danger">Stop Demo</button>`
           : `<button id="btn-acars-demo-start" type="button" class="btn btn-sm" ${!acars.bridgeOnline ? 'disabled' : ''}>Run 30s Demo Flight</button>`}
@@ -799,7 +803,9 @@ function renderDispatchTab() {
   }
 
   const effectiveDate = ui.dispatchDateOverride || ui.activeLeg.dateStr;
-  const activeTail = getAircraftByReg(profile, ui.overrideTailReg || ui.activeLeg.aircraftReg);
+  // Use the live fleet entry (tech log, hours) and fall back to the profile's static airframe
+  const activeTailReg = ui.overrideTailReg || ui.activeLeg.aircraftReg;
+  const activeTail = state.fleetState.find((ac) => ac.reg === activeTailReg) || getAircraftByReg(profile, activeTailReg);
   const legForCalc = {
     ...ui.activeLeg,
     dateStr: effectiveDate,
@@ -818,6 +824,7 @@ function renderDispatchTab() {
     rerollSalt: ui.rerollSalt
   });
 
+  const mxEval = evaluateAircraft(activeTail, effectiveDate);
   const release = buildDispatchRelease({
     profile,
     leg: legForCalc,
@@ -825,7 +832,8 @@ function renderDispatchTab() {
     demand,
     extraFuelKg: ui.extraFuelKg,
     pilotProfile: state.pilot,
-    useLegacyKti: state.pilot.useLegacyKti
+    useLegacyKti: state.pilot.useLegacyKti,
+    maintenance: mxEval
   });
   currentDispatchRelease = release;
 
@@ -836,7 +844,8 @@ function renderDispatchTab() {
 
   const tailOptionsHtml = state.fleetState.map((ac) => {
     const v = getVariantSpec(profile, ac.variant);
-    return `<option value="${ac.reg}" ${ac.reg === activeTail.reg ? 'selected' : ''}>${ac.reg} · ${ac.variant} (${v.seats} seats) · ${ac.currentStation}</option>`;
+    const mxTag = { AOG: ' · AOG', ACTION_REQUIRED: ' · DEFECT', RELEASE_REQUIRED: ' · DEFERRED', RELEASED: ' · MEL' }[evaluateAircraft(ac, effectiveDate).status] || '';
+    return `<option value="${ac.reg}" ${ac.reg === activeTail.reg ? 'selected' : ''}>${ac.reg} · ${ac.variant} (${v.seats} seats) · ${ac.currentStation}${mxTag}</option>`;
   }).join('');
 
   const sb = ui.pulledSimBrief;
@@ -880,6 +889,7 @@ function renderDispatchTab() {
       ${pulledSbHtml}
     </div>
 
+    <div id="maintenance-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="acars-live-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="fuel-release-panel" class="card" style="margin-bottom:16px;"></div>
 
@@ -1071,8 +1081,51 @@ function renderDispatchTab() {
     openPirepModal(release);
   });
 
+  renderMaintenance(activeTail, mxEval, release.dateStr);
   renderAcarsPanelContent(release);
   renderFuelRelease(release);
+}
+
+function updateTail(reg, fn) {
+  state.fleetState = state.fleetState.map((ac) => (ac.reg === reg ? fn(ac) : ac));
+  persistState();
+  renderDispatchTab();
+}
+
+function renderMaintenance(aircraft, evaluation, dateStr) {
+  const run = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+  renderMaintenancePanel(document.getElementById('maintenance-panel'), {
+    aircraft,
+    evaluation,
+    onFix: (defectId) => run(() => {
+      const result = attemptFix(aircraft, defectId, { dateStr });
+      updateTail(aircraft.reg, () => result.aircraft);
+      showToast(result.message);
+    }),
+    onDefer: (defectId) => run(() => {
+      const result = deferDefect(aircraft, defectId, dateStr);
+      updateTail(aircraft.reg, () => result.aircraft);
+      showToast('Defect deferred under MEL. Review the restrictions, then sign the maintenance release.');
+    }),
+    onSign: () => run(() => {
+      const result = signMaintenanceRelease(aircraft, { signedBy: 'Line Maintenance (B1)', dateStr });
+      updateTail(aircraft.reg, () => result.aircraft);
+      showToast('Maintenance release signed.');
+    })
+  });
+}
+
+// Appended to PIREP toasts when the post-flight tech log review raised something
+function techLogToastSuffix() {
+  const raised = state.logbook[0]?.defectsRaised || [];
+  if (raised.length === 0) return '';
+  return ` · Tech log: ${raised.map((d) => `${d.repeat ? 'REPEAT ' : ''}${d.title}`).join('; ')}`;
 }
 
 // ==================== TAB 3: NETWORK & OPEN TIME ====================
@@ -1386,6 +1439,11 @@ function renderFleetTab() {
         <td class="mono">${ac.currentStation}</td>
         <td class="mono">${ac.deliveredYear}</td>
         <td class="mono">${ac.hours.toFixed(1)} hrs</td>
+        <td>${(() => {
+          const ev = evaluateAircraft(ac, state.simDateStr);
+          const label = { SERVICEABLE: ['badge-success', 'Serviceable'], ACTION_REQUIRED: ['badge-warn', `${ev.defects.length} open`], RELEASE_REQUIRED: ['badge-gold', `${ev.defects.length} deferred`], RELEASED: ['badge-gold', `${ev.defects.length} deferred · released`], AOG: ['badge-danger', 'AOG'] }[ev.status];
+          return `<span class="badge ${label[0]}">${label[1]}</span>`;
+        })()}</td>
       </tr>
     `;
   }).join('');
@@ -1441,6 +1499,14 @@ function renderFleetTab() {
             </div>
           </div>
 
+          <div>
+            <label for="set-defect-freq" class="field-label">Random technical defects</label>
+            <select id="set-defect-freq" class="select" style="max-width:320px;">
+              ${Object.keys(DEFECT_FREQUENCIES).map((k) => `<option value="${k}" ${normalizeFrequency(state.pilot.defectFrequency) === k ? 'selected' : ''}>${{ off: 'Off', rare: 'Rare (about 1 flight in 33)', normal: 'Normal (about 1 flight in 14)', frequent: 'Frequent (about 1 flight in 7)' }[k]}</option>`).join('')}
+            </select>
+            <div class="muted" style="font-size:12px;margin-top:4px;">Checked after every logged flight; a defect can limit or ground the aircraft on its next dispatch.</div>
+          </div>
+
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-auto-pirep" type="checkbox" ${state.pilot.autoFileAcarsPirep !== false ? 'checked' : ''} />
             <span>Automatically log PIREP when MSFS 2024 engines shut down at the arrival gate</span>
@@ -1487,7 +1553,7 @@ function renderFleetTab() {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Registration</th><th>FIN</th><th>Cabin Config</th><th>SELCAL</th><th>Current Station</th><th>Delivered</th><th>Total Hours</th>
+              <th>Registration</th><th>FIN</th><th>Cabin Config</th><th>SELCAL</th><th>Current Station</th><th>Delivered</th><th>Total Hours</th><th>Tech Status</th>
             </tr>
           </thead>
           <tbody>${fleetRows}</tbody>
@@ -1508,6 +1574,7 @@ function renderFleetTab() {
     state.pilot.customSimbriefAirframeId = document.getElementById('set-sb-airframe').value.trim();
     state.pilot.acarsBridgeUrl = document.getElementById('set-acars-url').value.trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
+    state.pilot.defectFrequency = normalizeFrequency(document.getElementById('set-defect-freq').value);
     state.pilot.useLegacyKti = document.getElementById('set-legacy-kti')?.checked ?? state.pilot.useLegacyKti;
     persistState();
     updateHeader();
@@ -1600,9 +1667,9 @@ document.getElementById('pirep-form')?.addEventListener('submit', (e) => {
 
   const newRank = rankOf(state.careerStats.totalHours).current;
   if (newRank.code !== prevRank) {
-    showToast(`Promoted to ${newRank.title} (${newRank.code})! Sector logged.`);
+    showToast(`Promoted to ${newRank.title} (${newRank.code})! Sector logged.${techLogToastSuffix()}`);
   } else {
-    showToast(`${modalReleaseCtx.flightNumber} logged (${state.careerStats.totalHours.toFixed(1)} total hrs).`);
+    showToast(`${modalReleaseCtx.flightNumber} logged (${state.careerStats.totalHours.toFixed(1)} total hrs).${techLogToastSuffix()}`);
   }
 
   const nextLeg = findFirstPendingLeg();
@@ -1663,7 +1730,7 @@ function handleCompletedAcarsPirep(pirep) {
     const msg = newRank.code !== prevRank
       ? `ACARS Auto-PIREP Logged & Promoted to ${newRank.title}: ${pirep.flightNumber} (${pirep.landingRateFpm} fpm)`
       : `ACARS Auto-PIREP Logged: ${pirep.flightNumber} · ${pirep.landingRateFpm} fpm · ${fmtMins(pirep.actualBlockMin)}`;
-    showToast(msg);
+    showToast(`${msg}${techLogToastSuffix()}`);
     const nextLeg = findFirstPendingLeg();
     if (nextLeg) setActiveLeg(nextLeg);
     renderCurrentTab();

@@ -70,6 +70,21 @@ What DispatchX can and cannot do:
 - The optional automatic request writes `L:FSDT_GSX_MENU_OPEN` / `L:FSDT_GSX_MENU_CHOICE`. These are undocumented and GSX's menu order changes with context, so you must enter the menu entry number of "Refuelling" yourself (0 = first line). Only requested on the ground with engines off. If GSX does not react within 20 s the card tells you to request it manually.
 - **These GSX parts have not been tested against a real MSFS 2024 + GSX Pro install.** The sign-off, tracking and bridge logic are covered by tests; a *Simulate GSX Refuel (practice)* button lets you try the whole flow without the sim.
 
+### Maintenance: random defects, deferrals and releases
+
+After every logged flight there is a chance (set in *Fleet & Settings → Random technical defects*: Off / Rare ~1 in 33 / Normal ~1 in 14 / Frequent ~1 in 7) that the aircraft comes back with a tech log defect, for example a thrust reverser, autobrake, APU, pack, autoland or ADIRU fault, or a no-go item such as an anti-skid or hydraulic leak. Defects belong to the tail, so the next dispatch on that tail sees them.
+
+On the **Dispatch Release** tab, the **Tech Log** card for the selected tail offers:
+
+- **Engineer: attempt fix.** Costs engineering time (a technical delay shown on the card), and can fail. Each further attempt is likelier to work.
+- **Defer per MEL.** Only for MEL items. They get a repair interval in simulated days (cat A 1, B 3, C 10, D 120). If the sim date passes the due date the aircraft is grounded again.
+- **Sign Maintenance Release.** Required once every open item is rectified or deferred. Signing is invalidated if the set of deferred defects changes.
+- **No-go items** cannot be deferred: the tail is AOG until rectified. Pick another tail from the tail selector (tails show AOG / DEFECT / MEL tags).
+
+Deferred defects change the release: extra fuel, a lower maximum landing weight, a capped cruise level, unusable fuel, and a list of restrictions (also written into the SimBrief remarks and the MCDU brief). Arming ACARS and signing the fuel release are blocked until the aircraft is released.
+
+A defect that an engineer "fixed" may **reappear on the next flight** as a flagged repeat defect. Each recurrence makes a cure harder and the next recurrence likelier. The catalogue (`data/defects.js`) is simulation-grade, not a real MEL.
+
 ### Career modes
 
 *Fleet & Settings → Career mode*:

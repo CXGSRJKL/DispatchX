@@ -4,6 +4,7 @@
  */
 
 import { getActiveFleet, buildDefaultRanks } from './profile.js';
+import { rollPostFlightDefects, withMaintenance, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
 
 export const DEFAULT_RANKS = buildDefaultRanks(['A21N']);
 
@@ -26,7 +27,13 @@ export function createInitialFleetState(profile) {
   return getActiveFleet(profile).aircraft.map((ac) => ({
     ...ac,
     currentStation: ac.homeBase,
-    hours: ac.initialHours
+    hours: ac.initialHours,
+    defects: [],
+    watch: [],
+    techLog: [],
+    techDelayMin: 0,
+    defectCounter: 0,
+    mxRelease: null
   }));
 }
 
@@ -44,6 +51,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       autoFileAcarsPirep: true,
       gsxAutoRefuel: false,
       gsxRefuelMenuChoice: '',
+      defectFrequency: DEFAULT_DEFECT_FREQUENCY,
       useLegacyKti: false,
       homeBase: profile.hub
     },
@@ -78,7 +86,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
  * Record a completed flight PIREP and update pilot rank, hours, visited stations, and tail state.
  * `profile` is optional; when given, the hub is not counted as a visited stamp.
  */
-export function recordCompletedFlight(state, pirep, profile = null) {
+export function recordCompletedFlight(state, pirep, profile = null, { rng = Math.random } = {}) {
   const actualBlockMin = Math.max(20, Number(pirep.actualBlockMin) || 90);
   const landingRateFpm = Number(pirep.landingRateFpm) || -145;
   const paxCount = Number(pirep.paxCount) || 0;
@@ -97,13 +105,30 @@ export function recordCompletedFlight(state, pirep, profile = null) {
   const completedSet = new Set(state.completedLegIds);
   if (pirep.legId) completedSet.add(pirep.legId);
 
+  // Re-logging an already completed leg must not roll the tech log a second time
+  const firstTimeLogged = !pirep.legId || !state.completedLegIds.includes(pirep.legId);
+  let defectsRaised = [];
   const updatedFleet = state.fleetState.map((ac) => {
     if (ac.reg !== pirep.aircraftReg) return ac;
-    return {
+    let flown = {
       ...ac,
       currentStation: pirep.destIcao || ac.currentStation,
       hours: Number((ac.hours + actualBlockMin / 60).toFixed(1))
     };
+    if (firstTimeLogged) {
+      const result = rollPostFlightDefects(flown, {
+        rng,
+        dateStr: pirep.dateStr,
+        legId: pirep.legId,
+        frequency: state.pilot?.defectFrequency,
+        fleetCode: ac.fleet
+      });
+      flown = result.aircraft;
+      defectsRaised = result.raised;
+    } else {
+      flown = withMaintenance(flown);
+    }
+    return flown;
   });
 
   const entry = {
@@ -126,7 +151,8 @@ export function recordCompletedFlight(state, pirep, profile = null) {
     freightKg,
     loadFactorPct,
     onTime: Boolean(pirep.onTime),
-    remarks: (pirep.remarks || '').trim()
+    remarks: (pirep.remarks || '').trim(),
+    defectsRaised: defectsRaised.map((d) => ({ id: d.id, title: d.title, repeat: d.repeat }))
   };
 
   return {
@@ -170,7 +196,7 @@ export function importCareerJson(jsonStr, profile) {
     careerStats: { ...base.careerStats, ...parsed.careerStats },
     bids: { ...base.bids, ...(parsed.bids || {}) },
     fleetState: Array.isArray(parsed.fleetState) && parsed.fleetState.length > 0
-      ? parsed.fleetState
+      ? parsed.fleetState.map(withMaintenance)
       : base.fleetState
   };
 }

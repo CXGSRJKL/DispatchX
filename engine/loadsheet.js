@@ -65,7 +65,7 @@ export function localToUtc(localDateStr, localTimeHHMM, utcOffsetHours) {
   };
 }
 
-export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport) {
+export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport, maxFl = null) {
   const eastbound = bearingDeg >= 0 && bearingDeg < 180;
   let fl;
 
@@ -81,8 +81,18 @@ export function selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, des
     fl = eastbound ? 370 : 380;
   }
 
+  // A deferred defect may cap the cruise level: take the highest level for this direction at or below it
+  if (maxFl && fl > maxFl) {
+    const levels = eastbound ? [210, 290, 310, 330, 350, 370] : [220, 300, 320, 340, 360, 380];
+    fl = levels.filter((l) => l <= maxFl).pop() || (maxFl >= 280 ? 280 : 240);
+  }
+
   const metricAirspace = Boolean(origAirport.metricAirspace || destAirport.metricAirspace);
   const metricMap = {
+    240: 'S0730',
+    280: 'S0850',
+    310: 'S0950',
+    320: 'S0980',
     210: 'S0630',
     220: 'S0660',
     290: 'S0890',
@@ -123,7 +133,8 @@ export function buildDispatchRelease({
   demand,
   extraFuelKg = 0,
   pilotProfile = null,
-  useLegacyKti = false
+  useLegacyKti = false,
+  maintenance = null
 }) {
   const fleet = getFleet(profile, leg.fleetCode || aircraft.fleet);
   const variant = getVariantSpec(profile, aircraft.variant, fleet.code);
@@ -136,7 +147,11 @@ export function buildDispatchRelease({
   const altnIcao = destAirport.altn;
 
   const { distanceNm, bearingDeg } = calcDistanceAndBearing(origAirport, destAirport);
-  const cruise = selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport);
+  // Deferred defects (accepted under the simulated MEL) restrict the operation
+  const mx = maintenance?.effects || null;
+  const mlwKg = variant.mlwKg - (mx?.mlwPenaltyKg || 0);
+  const maxFuelKg = variant.maxFuelKg - (mx?.usableFuelPenaltyKg || 0);
+  const cruise = selectCruiseFlightLevel(distanceNm, bearingDeg, origAirport, destAirport, mx?.maxFlightLevel || null);
   const costIndex = computeDynamicCostIndex(demand.demandTier, leg.blockMin, fleet.baseCI);
 
   // Block time & estimated air time
@@ -173,19 +188,21 @@ export function buildDispatchRelease({
   // Refine trip fuel using actual ZFW factor
   let zfwKg = baseNonFreightZfw + freightKg;
   const weightMultiplier = 0.92 + ((zfwKg - oewKg) / (variant.mzfwKg - oewKg)) * 0.14;
-  const tripFuelKg = Math.round((rawTripBurn * weightMultiplier) / 10) * 10;
+  const baseTripFuelKg = Math.round((rawTripBurn * weightMultiplier) / 10) * 10;
+  const mxFuelPenaltyKg = mx?.fuelPenaltyPct ? Math.round((baseTripFuelKg * mx.fuelPenaltyPct) / 10) * 10 : 0;
+  const tripFuelKg = baseTripFuelKg + mxFuelPenaltyKg;
   const contingencyFuelKg = Math.max(200, Math.round((tripFuelKg * 0.05) / 10) * 10);
   const takeoffFuelKg = tripFuelKg + contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
   const landingFuelKg = contingencyFuelKg + alternateFuelKg + finalReserveKg + clampedExtraKg;
   let blockFuelKg = takeoffFuelKg + taxiFuelKg;
 
   // Enforce MLW and MTOW structural protection by trimming freight if ever needed
-  if (zfwKg + landingFuelKg > variant.mlwKg) {
-    const excessMlw = zfwKg + landingFuelKg - variant.mlwKg;
+  if (zfwKg + landingFuelKg > mlwKg) {
+    const excessMlw = zfwKg + landingFuelKg - mlwKg;
     freightKg = Math.max(0, freightKg - excessMlw);
     zfwKg = baseNonFreightZfw + freightKg;
     payloadRestricted = true;
-    restrictionReason = `Freight trimmed for MLW (${fmtKg(variant.mlwKg)} kg)`;
+    restrictionReason = `Freight trimmed for MLW (${fmtKg(mlwKg)} kg${mx?.mlwPenaltyKg ? ', reduced by deferred defects' : ''})`;
   }
 
   if (zfwKg + takeoffFuelKg > variant.mtowKg) {
@@ -196,8 +213,8 @@ export function buildDispatchRelease({
     restrictionReason = `Freight trimmed for MTOW (${fmtKg(variant.mtowKg)} kg)`;
   }
 
-  if (blockFuelKg > variant.maxFuelKg) {
-    blockFuelKg = variant.maxFuelKg;
+  if (blockFuelKg > maxFuelKg) {
+    blockFuelKg = maxFuelKg;
   }
 
   const towKg = zfwKg + takeoffFuelKg;
@@ -285,7 +302,7 @@ export function buildDispatchRelease({
       towKg,
       mtowKg: variant.mtowKg,
       lwKg,
-      mlwKg: variant.mlwKg,
+      mlwKg,
       zfwMacPct,
       stabTrim,
       payloadRestricted,
@@ -301,8 +318,19 @@ export function buildDispatchRelease({
       takeoffFuelKg,
       landingFuelKg,
       blockFuelKg,
-      maxFuelKg: variant.maxFuelKg
+      maxFuelKg,
+      mxPenaltyKg: mxFuelPenaltyKg
     },
+    maintenance: maintenance
+      ? {
+          status: maintenance.status,
+          techDelayMin: maintenance.techDelayMin || 0,
+          restrictions: [...(mx?.restrictions || [])],
+          landingDistFactor: mx?.landingDistFactor || 1,
+          maxFlightLevel: mx?.maxFlightLevel || null,
+          deferred: (maintenance.deferred || []).map((d) => ({ id: d.id, title: d.title, category: d.category, dueDate: d.dueDate }))
+        }
+      : null,
     pilotProfile: pilot
   };
 }

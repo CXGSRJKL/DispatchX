@@ -46,7 +46,7 @@ export function renderFuelReleasePanel(root, ctx) {
   // The bridge streams state about once a second; do not rebuild the sign-off form (and wipe typing) unless it changed.
   const renderKey = JSON.stringify(current
     ? { fr, online, sim: ctx.simConnected }
-    : { block, extra, flt: rel.flightNumber, reg: rel.aircraft.reg, online, stale, frFinal: fr.finalFuelKg, frReg: fr.aircraftReg, name: pilot.name, auto: pilot.gsxAutoRefuel, menu: pilot.gsxRefuelMenuChoice });
+    : { mx: ctx.maintenanceBlocked, block, extra, flt: rel.flightNumber, reg: rel.aircraft.reg, online, stale, frFinal: fr.finalFuelKg, frReg: fr.aircraftReg, name: pilot.name, auto: pilot.gsxAutoRefuel, menu: pilot.gsxRefuelMenuChoice });
   if (root.dataset.frKey === renderKey) return;
   root.dataset.frKey = renderKey;
 
@@ -78,8 +78,9 @@ export function renderFuelReleasePanel(root, ctx) {
           </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-          <button type="submit" class="btn btn-primary" ${online ? '' : 'disabled'}>Sign Fuel Release — ${fmt(block)} kg</button>
+          <button type="submit" class="btn btn-primary" ${online && !ctx.maintenanceBlocked ? '' : 'disabled'}>Sign Fuel Release — ${fmt(block)} kg</button>
           ${online ? '' : '<span class="muted">Start the bridge to sign a release.</span>'}
+          ${ctx.maintenanceBlocked ? '<span class="muted">Aircraft not released by maintenance — see the Tech Log above.</span>' : ''}
         </div>
         <div class="muted" style="font-size:12px;">Signing is the go-ahead to refuel. Enter ${fmt(block)} kg in your aircraft's fuel planner / EFB / MCDU, then request refuelling in GSX${pilot.gsxAutoRefuel ? ' (DispatchX will also try to request it)' : ''}. DispatchX tracks fuel on board against this release; it cannot choose the quantity GSX loads.</div>
       </form>`;
