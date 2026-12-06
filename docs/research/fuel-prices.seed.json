@@ -1,0 +1,335 @@
+{
+  "asOf": "2026-12-06",
+  "unit": "USD_per_kg",
+  "baseline": {
+    "label": "US EIA Gulf Coast Kerosene-Type Jet Fuel Spot FOB (2026-12-01: $3.34/gal, density 0.80 kg/L, 3.785 L/gal)",
+    "usdPerKg": 1.10,
+    "basis": "derived",
+    "sources": [
+      "https://www.eia.gov/petroleum/prices/",
+      "https://www.oilpriceapi.com/live/jet-fuel-price"
+    ]
+  },
+  "airports": {
+    "VHHH": {
+      "iata": "HKG",
+      "usdPerKg": 1.12,
+      "indexVsBaseline": 1.02,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Major Asia-Pacific hub, tax-exempt international uplift, competitive multi-supplier into-plane fees"],
+      "sources": ["https://www.iata.org/en/iata-repository/publications/economic-reports/global-outlook-for-air-transport-june-2026/"]
+    },
+    "RCTP": {
+      "iata": "TPE",
+      "usdPerKg": 1.16,
+      "indexVsBaseline": 1.05,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Island import/refining logistics, moderate into-plane fees"],
+      "sources": []
+    },
+    "RCKH": {
+      "iata": "KHH",
+      "usdPerKg": 1.19,
+      "indexVsBaseline": 1.08,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Secondary Taiwan airport, smaller uplift volume than TPE"],
+      "sources": []
+    },
+    "RJFF": {
+      "iata": "FUK",
+      "usdPerKg": 1.24,
+      "indexVsBaseline": 1.13,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Japan import-dependent refining, higher into-plane/handling costs"],
+      "sources": []
+    },
+    "RJBB": {
+      "iata": "KIX",
+      "usdPerKg": 1.23,
+      "indexVsBaseline": 1.12,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Japan offshore hub, import-dependent supply, higher airport throughput fees"],
+      "sources": []
+    },
+    "RJGG": {
+      "iata": "NGO",
+      "usdPerKg": 1.24,
+      "indexVsBaseline": 1.13,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Japan offshore airport, import-dependent supply"],
+      "sources": []
+    },
+    "RKSI": {
+      "iata": "ICN",
+      "usdPerKg": 1.14,
+      "indexVsBaseline": 1.04,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Major Northeast Asia hub near large South Korean refineries"],
+      "sources": []
+    },
+    "VTBS": {
+      "iata": "BKK",
+      "usdPerKg": 1.13,
+      "indexVsBaseline": 1.03,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Major SE Asia hub, competitive regional supply"],
+      "sources": []
+    },
+    "VTSP": {
+      "iata": "HKT",
+      "usdPerKg": 1.22,
+      "indexVsBaseline": 1.11,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Island leisure destination, barge/trucking supply premium over BKK"],
+      "sources": []
+    },
+    "WSSS": {
+      "iata": "SIN",
+      "usdPerKg": 1.08,
+      "indexVsBaseline": 0.98,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Asia-Pacific refining and trading hub (Platts Singapore benchmark), minimal transport markup"],
+      "sources": ["https://www.iata.org/en/iata-repository/publications/economic-reports/global-outlook-for-air-transport-june-2026/"]
+    },
+    "WMKK": {
+      "iata": "KUL",
+      "usdPerKg": 1.10,
+      "indexVsBaseline": 1.00,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Proximity to Singapore/domestic refining, competitive hub pricing"],
+      "sources": []
+    },
+    "WMKP": {
+      "iata": "PEN",
+      "usdPerKg": 1.18,
+      "indexVsBaseline": 1.07,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Secondary Malaysian airport, coastal/road distribution premium"],
+      "sources": []
+    },
+    "VVNB": {
+      "iata": "HAN",
+      "usdPerKg": 1.20,
+      "indexVsBaseline": 1.09,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Import-dependent jet fuel supply, inland pipeline/trucking"],
+      "sources": []
+    },
+    "VVTS": {
+      "iata": "SGN",
+      "usdPerKg": 1.18,
+      "indexVsBaseline": 1.07,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Coastal port access, import-dependent supply"],
+      "sources": []
+    },
+    "VDTI": {
+      "iata": "KTI",
+      "usdPerKg": 1.28,
+      "indexVsBaseline": 1.16,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["New greenfield airport, import-dependent supply, limited supplier competition"],
+      "sources": []
+    },
+    "RPLL": {
+      "iata": "MNL",
+      "usdPerKg": 1.19,
+      "indexVsBaseline": 1.08,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Archipelago import/storage logistics, congested hub"],
+      "sources": []
+    },
+    "RPVM": {
+      "iata": "CEB",
+      "usdPerKg": 1.25,
+      "indexVsBaseline": 1.14,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Secondary island airport, inter-island barge/tanker premium"],
+      "sources": []
+    },
+    "ZGGG": {
+      "iata": "CAN",
+      "usdPerKg": 1.15,
+      "indexVsBaseline": 1.05,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Major Pearl River Delta hub, China regulated domestic/bonded pricing"],
+      "sources": ["https://www.procurementresource.com/resource-center/jet-fuel-price-trends"]
+    },
+    "ZSAM": {
+      "iata": "XMN",
+      "usdPerKg": 1.18,
+      "indexVsBaseline": 1.07,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Coastal China airport, bonded international fuel"],
+      "sources": []
+    },
+    "ZSFZ": {
+      "iata": "FOC",
+      "usdPerKg": 1.20,
+      "indexVsBaseline": 1.09,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Regional coastal China airport, smaller uplift volume"],
+      "sources": []
+    },
+    "ZJHK": {
+      "iata": "HAK",
+      "usdPerKg": 1.22,
+      "indexVsBaseline": 1.11,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Hainan island logistics"],
+      "sources": []
+    },
+    "ZSWZ": {
+      "iata": "WNZ",
+      "usdPerKg": 1.21,
+      "indexVsBaseline": 1.10,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Regional China airport, smaller uplift volume"],
+      "sources": []
+    },
+    "ZSHC": {
+      "iata": "HGH",
+      "usdPerKg": 1.17,
+      "indexVsBaseline": 1.06,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Yangtze River Delta secondary hub"],
+      "sources": []
+    },
+    "ZSNB": {
+      "iata": "NGB",
+      "usdPerKg": 1.20,
+      "indexVsBaseline": 1.09,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Regional coastal China airport"],
+      "sources": []
+    },
+    "ZGHA": {
+      "iata": "CSX",
+      "usdPerKg": 1.21,
+      "indexVsBaseline": 1.10,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland China airport, rail/pipeline distribution"],
+      "sources": []
+    },
+    "ZHHH": {
+      "iata": "WUH",
+      "usdPerKg": 1.20,
+      "indexVsBaseline": 1.09,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Central China hub, inland distribution"],
+      "sources": []
+    },
+    "ZSNJ": {
+      "iata": "NKG",
+      "usdPerKg": 1.18,
+      "indexVsBaseline": 1.07,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Yangtze River Delta airport, river/pipeline access"],
+      "sources": []
+    },
+    "ZSPD": {
+      "iata": "PVG",
+      "usdPerKg": 1.14,
+      "indexVsBaseline": 1.04,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Major China international hub, high uplift volume, coastal refinery proximity"],
+      "sources": ["https://www.procurementresource.com/resource-center/jet-fuel-price-trends"]
+    },
+    "ZUCK": {
+      "iata": "CKG",
+      "usdPerKg": 1.23,
+      "indexVsBaseline": 1.12,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland southwest China hub, longer supply chain"],
+      "sources": []
+    },
+    "ZUUU": {
+      "iata": "CTU",
+      "usdPerKg": 1.22,
+      "indexVsBaseline": 1.11,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland southwest China hub"],
+      "sources": []
+    },
+    "ZUTF": {
+      "iata": "TFU",
+      "usdPerKg": 1.22,
+      "indexVsBaseline": 1.11,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland southwest China hub"],
+      "sources": []
+    },
+    "ZHCC": {
+      "iata": "CGO",
+      "usdPerKg": 1.21,
+      "indexVsBaseline": 1.10,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland central China cargo/passenger hub"],
+      "sources": []
+    },
+    "ZLXY": {
+      "iata": "XIY",
+      "usdPerKg": 1.23,
+      "indexVsBaseline": 1.12,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Inland northwest China hub"],
+      "sources": []
+    },
+    "ZSQD": {
+      "iata": "TAO",
+      "usdPerKg": 1.18,
+      "indexVsBaseline": 1.07,
+      "basis": "estimate",
+      "confidence": "low",
+      "drivers": ["Coastal Shandong port/refinery proximity"],
+      "sources": []
+    },
+    "ZBAA": {
+      "iata": "PEK",
+      "usdPerKg": 1.16,
+      "indexVsBaseline": 1.05,
+      "basis": "estimate",
+      "confidence": "medium",
+      "drivers": ["Major China capital hub, high volume"],
+      "sources": ["https://www.procurementresource.com/resource-center/jet-fuel-price-trends"]
+    }
+  },
+  "notes": [
+    "Airport-level commercial airline contract jet fuel prices are confidential and not published for free.",
+    "Baseline ($1.10/kg) is derived from the US EIA Gulf Coast Kerosene-Type Jet Fuel Spot Price FOB ($3.34/gal on 2026-12-01) using 0.80 kg/L and 3.785 L/gal.",
+    "Individual airport indices are game-simulation estimates reflecting hub scale, refinery proximity, and island/inland logistics."
+  ]
+}

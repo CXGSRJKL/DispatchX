@@ -1,0 +1,257 @@
+{
+  "events": [
+    {
+      "id": "MEDICAL",
+      "title": "In-Flight Passenger Medical Emergency",
+      "description": "A passenger requires medical attention in flight; cabin crew coordinate with ground-based medical support (MedLink/StatMD) and the captain.",
+      "realWorldRatePerFlight": {
+        "value": 0.00166,
+        "basis": "1 in 604 flights (Peterson et al., NEJM 2013); newer 2025 US study reports ~1 in 212 flights",
+        "source": "https://library.au.int/outcomes-medical-emergencies-commercial-airline-flights-4"
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.002,
+        "normal": 0.02,
+        "frequent": 0.06
+      },
+      "phases": ["CLIMB", "CRUISE", "DESCENT"],
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.25,
+        "severe": 0.10
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.10,
+        "severe": 0.50
+      },
+      "typicalDelayMin": {
+        "min": 60,
+        "max": 240
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC ADVICE: MEDLINK RECOMMENDS DIVERSION TO NEAREST SUITABLE AIRPORT. EMS AND AMBULANCE REQUESTED ON ARRIVAL. ADVISE ETA AND FUEL REMAINING.",
+        "advice_continue": "OCC ADVICE: PHYSICIAN ON BOARD ASSISTING. MEDLINK ADVISES CONTINUE TO DESTINATION. PRIORITY HANDLING AND EMS REQUESTED ON ARRIVAL."
+      },
+      "sources": [
+        "https://library.au.int/outcomes-medical-emergencies-commercial-airline-flights-4",
+        "https://airadvisor.com/en/statistics/flight-diversions"
+      ]
+    },
+    {
+      "id": "FUEL_LEAK_INFLIGHT",
+      "title": "In-Flight Fuel Leak",
+      "description": "Unexplained fuel quantity discrepancy or imbalance indicating a possible fuel leak.",
+      "realWorldRatePerFlight": {
+        "value": 0.00001,
+        "basis": "ESTIMATE: Extremely rare in commercial airline operations (<1 in 100,000 flights)",
+        "source": "https://safetyfirst.airbus.com/fuel-leak-management-in-flight/"
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.00001,
+        "normal": 0.005,
+        "frequent": 0.02
+      },
+      "phases": ["CLIMB", "CRUISE"],
+      "severity": {
+        "minor": 0.50,
+        "moderate": 0.35,
+        "severe": 0.15
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.20,
+        "moderate": 0.80,
+        "severe": 1.0
+      },
+      "typicalDelayMin": {
+        "min": 90,
+        "max": 360
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC FUEL ADVISORY: FUEL DISCREPANCY NOTED ON ACARS. DO NOT OPEN X-FEED UNTIL LEAK RULED OUT. ADVISE INTENTIONS AND DIVERSION AIRPORT IF REQUIRED.",
+        "advice_continue": "OCC FUEL ADVISORY: MONITORING FUEL BURN. ADVISE FOB AND PREDICTED DEST FUEL AT NEXT WAYPOINT."
+      },
+      "sources": [
+        "https://safetyfirst.airbus.com/fuel-leak-management-in-flight/",
+        "https://www.faa.gov/lessons_learned/transport_airplane/accidents/C-GITS"
+      ]
+    },
+    {
+      "id": "FUEL_LEAK_GROUND",
+      "title": "Pre-Departure Ground Fuel Leak",
+      "description": "Fuel leak detected during walk-around or refueling prior to departure; aircraft requires maintenance inspection.",
+      "realWorldRatePerFlight": {
+        "value": 0.0002,
+        "basis": "ESTIMATE: Rare ground maintenance/refueling event (~1 in 5,000 departures)",
+        "source": null
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.0002,
+        "normal": 0.005,
+        "frequent": 0.015
+      },
+      "phases": ["PREFLIGHT"],
+      "severity": {
+        "minor": 0.60,
+        "moderate": 0.30,
+        "severe": 0.10
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "typicalDelayMin": {
+        "min": 45,
+        "max": 240
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC MAINT NOTICE: FUEL LEAK REPORTED AT STAND. REFUELLING HALTED. ENG DISPATCHED FOR INSPECTION. EXPECT DELAY OR TAIL SWAP.",
+        "advice_continue": "OCC MAINT NOTICE: MINOR SEEPAGE CHECKED BY ENG WITHIN AMM LIMITS. CLEARED FOR DISPATCH."
+      },
+      "sources": []
+    },
+    {
+      "id": "TANKERING_ADVICE",
+      "title": "Economic Fuel Tankering Recommendation",
+      "description": "OCC recommends uplifting extra fuel at departure due to significant fuel price differential at destination.",
+      "realWorldRatePerFlight": {
+        "value": 0.15,
+        "basis": "ESTIMATE: Common on short/medium-haul sectors outside ReFuelEU mandates when price gap >5%",
+        "source": "https://www.eurocontrol.int/sites/default/files/2019-06/think-paper-fuel-tankering-2019_0.pdf"
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.15,
+        "normal": 0.25,
+        "frequent": 0.40
+      },
+      "phases": ["PREFLIGHT"],
+      "severity": {
+        "minor": 1.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "typicalDelayMin": {
+        "min": 0,
+        "max": 5
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC FUEL OPT: TANKERING RECOMMENDED FOR RETURN LEG. UPLIFT EXTRA FUEL PER LOADSHEET TO SAVE AT DEST.",
+        "advice_continue": "OCC FUEL OPT: NO TANKERING REQUIRED. UPLIFT STANDARD RELEASE FUEL."
+      },
+      "sources": [
+        "https://www.eurocontrol.int/sites/default/files/2019-06/think-paper-fuel-tankering-2019_0.pdf"
+      ]
+    },
+    {
+      "id": "AIRCRAFT_SWAP",
+      "title": "Aircraft Tail Swap (AOG / Technical)",
+      "description": "Assigned aircraft is unserviceable; OCC reassigns flight to a spare or incoming tail.",
+      "realWorldRatePerFlight": {
+        "value": 0.005,
+        "basis": "ESTIMATE: ~0.5% of flights experience a late tail swap",
+        "source": null
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.005,
+        "normal": 0.02,
+        "frequent": 0.05
+      },
+      "phases": ["PREFLIGHT"],
+      "severity": {
+        "minor": 0.70,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "typicalDelayMin": {
+        "min": 30,
+        "max": 120
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC OPS NOTICE: AIRCRAFT SWAP DUE TECH ISSUE. NEW TAIL ASSIGNED. REVISED LOADSHEET AND FUEL RELEASE TO FOLLOW.",
+        "advice_continue": "OCC OPS NOTICE: STANDBY FOR GATE CHANGE FOLLOWING TAIL SWAP."
+      },
+      "sources": []
+    },
+    {
+      "id": "MEL_DEFERRAL",
+      "title": "MEL Deferral Notice",
+      "description": "Maintenance defers a non-critical item under the Minimum Equipment List with operational/performance penalties.",
+      "realWorldRatePerFlight": {
+        "value": 0.03,
+        "basis": "ESTIMATE: ~3% of commercial sectors operate with at least one active MEL item",
+        "source": null
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.03,
+        "normal": 0.06,
+        "frequent": 0.12
+      },
+      "phases": ["PREFLIGHT"],
+      "severity": {
+        "minor": 0.80,
+        "moderate": 0.20,
+        "severe": 0.0
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "typicalDelayMin": {
+        "min": 0,
+        "max": 20
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC TECH LOG: MEL ITEM DEFERRED. CHECK PERFORMANCE/FUEL PENALTY IN DISPATCH BRIEFING.",
+        "advice_continue": "OCC TECH LOG: MEL DEFERRAL RECORDED. NO OPERATIONAL PENALTY."
+      },
+      "sources": []
+    },
+    {
+      "id": "AOG_NOTICE",
+      "title": "Aircraft On Ground (AOG) Notice",
+      "description": "Critical technical defect grounds the aircraft; flight cancelled or indefinitely delayed pending parts/engineering.",
+      "realWorldRatePerFlight": {
+        "value": 0.002,
+        "basis": "ESTIMATE: ~0.2% of departures",
+        "source": null
+      },
+      "suggestedGameRatePerFlight": {
+        "realistic": 0.002,
+        "normal": 0.01,
+        "frequent": 0.025
+      },
+      "phases": ["PREFLIGHT"],
+      "severity": {
+        "minor": 0.0,
+        "moderate": 0.40,
+        "severe": 0.60
+      },
+      "diversionShareBySeverity": {
+        "minor": 0.0,
+        "moderate": 0.0,
+        "severe": 0.0
+      },
+      "typicalDelayMin": {
+        "min": 120,
+        "max": 480
+      },
+      "messageTemplates": {
+        "advice_divert": "OCC AOG NOTICE: AIRCRAFT GROUNDED PENDING ENGINEERING CLEARANCE. PAX REBOOKING INITIATED. STANDBY FOR CREW REASSIGNMENT.",
+        "advice_continue": "OCC AOG NOTICE: GROUNDING LIFTED. PREPARE FOR REVISED ETD."
+      },
+      "sources": []
+    }
+  ]
+}
