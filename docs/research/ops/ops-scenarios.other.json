@@ -1,0 +1,337 @@
+{
+  "asOf": "2026-12-06",
+  "category": "OTHER",
+  "scenarios": [
+    {
+      "id": "OTHER_LATE_INBOUND_ROTATION",
+      "category": "OTHER",
+      "title": "Late Inbound Aircraft (Rotation Knock-On)",
+      "description": "Previous sector operated by the same tail arrives late, compressing turnaround and propagating reactionary delay.",
+      "hooks": [
+        "ROSTER",
+        "PREFLIGHT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.084,
+        "basis": "US BTS 2025: Late-arriving aircraft is 39.7% of delay minutes (~8.0% of all flights); EUROCONTROL CODA: 46% of delay min",
+        "source": "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.084,
+        "normal": 0.126,
+        "frequent": 0.21,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.28,
+        "severe": 0.07
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            15,
+            30
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            30,
+            65
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            65,
+            150
+          ],
+          "tailSwap": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [
+          "CREW_FDP_EXCEEDED",
+          "APT_GATE_CONFLICT",
+          "COMM_PAX_MISCONNECT"
+        ],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: INBOUND {TAIL} DELAYED {DELAY} MIN EX {PREV_ORG}.",
+        "ioc_advice": "OCC OPS: MINIMUM TURNAROUND TARGETED; STAND BY FOR TAIL SWAP OPTION.",
+        "ioc_resolution": "OCC OPS: INBOUND ON BLOCKS; TURNAROUND UNDERWAY."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025",
+        "https://airadvisor.com/en/statistics/airline-delay-recovery-time"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "#1 single cause of airline delays in both US BTS and EUROCONTROL CODA."
+    },
+    {
+      "id": "OTHER_GROUND_HANDLING_DAMAGE",
+      "category": "OTHER",
+      "title": "Ground Handling Ramp Damage",
+      "description": "Catering truck, belt loader, or airbridge contacts fuselage/door, grounding the aircraft for structural inspection and forcing a tail swap.",
+      "hooks": [
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0004,
+        "basis": "ESTIMATE: ~4 per 10,000 turns",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0004,
+        "normal": 0.002,
+        "frequent": 0.006,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.2,
+        "moderate": 0.4,
+        "severe": 0.4
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            30,
+            60
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            60,
+            150
+          ],
+          "tailSwap": true
+        },
+        "severe": {
+          "departureDelayMin": [
+            120,
+            300
+          ],
+          "defectSpawn": {
+            "ataChapter": "53",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          },
+          "tailSwap": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: GROUND EQUIPMENT CONTACT REPORTED ON {TAIL}.",
+        "ioc_advice": "OCC OPS: AIRCRAFT REMOVED FROM SERVICE FOR NDT INSPECTION; TAIL SWAP INITIATED.",
+        "ioc_resolution": "OCC OPS: CREW REASSIGNED TO {NEW_TAIL}."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Realistic AOG / tail-swap trigger."
+    },
+    {
+      "id": "OTHER_CABIN_WATER_LAV",
+      "category": "OTHER",
+      "title": "Cabin Water / Lavatory System Fault (MEL 38)",
+      "description": "Potable water or vacuum lavatory system fault reduces usable lavatories, requiring MEL dispatch or passenger-load limit on long sectors.",
+      "hooks": [
+        "PREFLIGHT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.007,
+        "basis": "ESTIMATE: ~0.7% of sectors",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.007,
+        "normal": 0.035,
+        "frequent": 0.105,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.8,
+        "moderate": 0.15,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            15
+          ],
+          "defectSpawn": {
+            "ataChapter": "38",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            15,
+            35
+          ],
+          "paxLoadDeltaPct": -10,
+          "defectSpawn": {
+            "ataChapter": "38",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            45,
+            90
+          ],
+          "tailSwap": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: LAVATORY / POTABLE WATER FAULT ON {TAIL}.",
+        "ioc_advice": "OCC TECH: MEL 38 APPLIED; {LAVS} LAVS REMAIN SERVICEABLE.",
+        "ioc_resolution": "OCC TECH: SERVICING COMPLETE; CLEARED FOR DISPATCH."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Common cabin MEL."
+    }
+  ]
+}

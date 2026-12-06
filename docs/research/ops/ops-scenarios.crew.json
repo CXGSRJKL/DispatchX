@@ -1,0 +1,450 @@
+{
+  "asOf": "2026-12-06",
+  "category": "CREW",
+  "scenarios": [
+    {
+      "id": "CREW_SICKNESS_PRE_REPORT",
+      "category": "CREW",
+      "title": "Crew Sickness Before Report",
+      "description": "Operating flight or cabin crew member calls in sick before sign-on, requiring standby callout or delay.",
+      "hooks": [
+        "ROSTER",
+        "PREFLIGHT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.012,
+        "basis": "ESTIMATE: ~1.2% of pairings require standby crew replacement",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.012,
+        "normal": 0.06,
+        "frequent": 0.18,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.3,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            0,
+            15
+          ],
+          "crewState": {
+            "sickCrew": 1,
+            "replacementDelayMin": 15
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            20,
+            50
+          ],
+          "crewState": {
+            "sickCrew": 1,
+            "replacementDelayMin": 45
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            60,
+            150
+          ],
+          "crewState": {
+            "sickCrew": 2,
+            "replacementDelayMin": 120
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC CREW: SICK CALL RECEIVED FOR {FLIGHT}. STANDBY ACTIVATED.",
+        "ioc_advice": "OCC CREW: STANDBY CREW REPORTING; EXPECT {DELAY} MIN DELAY.",
+        "ioc_resolution": "OCC CREW: FULL CREW COMPLEMENT CONFIRMED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Directly integrates with DispatchX crew-rostering system."
+    },
+    {
+      "id": "CREW_FDP_EXCEEDED",
+      "category": "CREW",
+      "title": "Flight Duty Period (FDP) Exceedance / Discretion",
+      "description": "Cumulative delays push crew close to CAD 371 / FTL FDP limits, requiring commander discretion or crew replacement.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.006,
+        "basis": "ESTIMATE: ~0.6% of sectors encounter FDP boundary",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.006,
+        "normal": 0.03,
+        "frequent": 0.09,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.55,
+        "moderate": 0.35,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ],
+          "crewState": {
+            "fdpExceeded": false,
+            "replacementDelayMin": 0
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            45,
+            90
+          ],
+          "crewState": {
+            "fdpExceeded": true,
+            "replacementDelayMin": 60
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            120,
+            300
+          ],
+          "crewState": {
+            "fdpExceeded": true,
+            "replacementDelayMin": 180
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "USE_DISCRETION",
+          "label": "Exercise Captain's Discretion",
+          "consequences": "Extend FDP within legal limits and depart."
+        },
+        {
+          "id": "REQUEST_RELIEF",
+          "label": "Decline discretion / Request relief crew",
+          "consequences": "Major delay or flight cancellation."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [
+          "OTHER_LATE_INBOUND_ROTATION",
+          "WX_TYPHOON_CLOSURE"
+        ],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC CREW: FDP LIMIT APPROACHING FOR {CREW}. ADVISE DISCRETION.",
+        "ioc_advice": "OCC CREW: STANDBY RELIEF CREW ON ALERT AT {BASE}.",
+        "ioc_resolution": "OCC CREW: DISCRETION LOGGED / RELIEF CREW ASSIGNED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Core CAD 371 crew-roster gameplay mechanic."
+    },
+    {
+      "id": "CREW_LATE_INBOUND_CONN",
+      "category": "CREW",
+      "title": "Late Inbound Operating Crew",
+      "description": "Operating crew arriving on a delayed inbound sector causes turnaround delay.",
+      "hooks": [
+        "ROSTER",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.015,
+        "basis": "ESTIMATE: Common hub crew-connection knock-on (~1.5%)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.015,
+        "normal": 0.075,
+        "frequent": 0.225,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ],
+          "crewState": {
+            "replacementDelayMin": 15
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            25,
+            55
+          ],
+          "crewState": {
+            "replacementDelayMin": 40
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            60,
+            120
+          ],
+          "crewState": {
+            "replacementDelayMin": 90
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC CREW: INBOUND CREW DELAYED ON {INBOUND_FLT}.",
+        "ioc_advice": "OCC CREW: EXPEDITED AIRSIDE TRANSFER ARRANGED.",
+        "ioc_resolution": "OCC CREW: CREW ON BOARD; BOARDING COMMENCED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Realistic hub crew-pairing friction."
+    },
+    {
+      "id": "CREW_INFLIGHT_INCAPACITATION",
+      "category": "CREW",
+      "title": "In-Flight Flight Crew Incapacitation",
+      "description": "A flight crew member becomes suddenly incapacitated in flight, requiring single-pilot workload management and immediate diversion.",
+      "hooks": [
+        "CLIMB",
+        "CRUISE",
+        "DESCENT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 5e-06,
+        "basis": "ESTIMATE: Extremely rare (<1 in 200,000 flights)",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 5e-06,
+        "normal": 0.0005,
+        "frequent": 0.0015,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.0,
+        "moderate": 0.2,
+        "severe": 0.8
+      },
+      "effectsBySeverity": {
+        "minor": {},
+        "moderate": {
+          "divertAdvice": {
+            "probability": 0.8,
+            "reasonCode": "CREW_INCAP",
+            "candidateCriteria": "nearestSuitable"
+          }
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 1.0,
+            "reasonCode": "CREW_INCAP",
+            "candidateCriteria": "nearestSuitable"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: PAN-PAN / MAYDAY CREW INCAPACITATION ACKNOWLEDGED.",
+        "ioc_advice": "OCC OPS: PRIORITY HANDLING AND EMS ARRANGED AT {ALTN}.",
+        "ioc_resolution": "OCC OPS: SAFE LANDING AT {ALTN}."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 3,
+      "implementationTierReason": "Rare high-impact emergency."
+    }
+  ]
+}

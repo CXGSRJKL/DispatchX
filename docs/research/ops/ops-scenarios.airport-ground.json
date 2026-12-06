@@ -1,0 +1,534 @@
+{
+  "asOf": "2026-12-06",
+  "category": "AIRPORT",
+  "scenarios": [
+    {
+      "id": "APT_WILDLIFE_STRIKE",
+      "category": "AIRPORT",
+      "title": "Bird / Wildlife Strike & Runway Inspection",
+      "description": "Bird strike on takeoff/landing or wildlife on runway triggers temporary runway closure for FOD inspection and airframe engineering check.",
+      "hooks": [
+        "TAKEOFF",
+        "ARRIVAL",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0025,
+        "basis": "FAA NWSD 2025: 24,447 US strike reports (~2.5 per 1,000 flights; small fraction damaging)",
+        "source": "https://casrai.org/guides/faa-wildlife-strike-database",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0025,
+        "normal": 0.0125,
+        "frequent": 0.0375,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.25,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "taxiDelayMin": [
+            10,
+            25
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            30,
+            75
+          ],
+          "holdMin": [
+            15,
+            30
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            90,
+            240
+          ],
+          "defectSpawn": {
+            "ataChapter": "52",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: BIRD STRIKE REPORTED ON RWY {RWY}. INSPECTION UNDERWAY.",
+        "ioc_advice": "OCC OPS: ENG INSPECTING RADOME/FAN BLADES PRIOR TO NEXT SECTOR.",
+        "ioc_resolution": "OCC OPS: NO DAMAGE FOUND; CLEARED FOR SERVICE."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://casrai.org/guides/faa-wildlife-strike-database"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "Verified FAA NWSD statistic with direct simulator impact."
+    },
+    {
+      "id": "APT_FUELLING_DELAY",
+      "category": "AIRPORT",
+      "title": "Fuel Truck / Hydrant Refuelling Delay",
+      "description": "Shortage of fuel bowsers or hydrant pressure fault delays refuelling at the stand.",
+      "hooks": [
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.018,
+        "basis": "ESTIMATE: Common turnaround bottleneck (~1.8%)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.018,
+        "normal": 0.09,
+        "frequent": 0.27,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            20
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            20,
+            45
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            45,
+            90
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC GND: FUEL BOWSER DELAYED AT STAND {STAND}.",
+        "ioc_advice": "OCC GND: FUELLING COMMENCED; EXPEDITE LOADSHEET.",
+        "ioc_resolution": "OCC GND: FUELLING COMPLETE."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Pairs directly with DispatchX GSX Pro refuelling monitor."
+    },
+    {
+      "id": "APT_GATE_CONFLICT",
+      "category": "AIRPORT",
+      "title": "Gate / Stand Unavailability",
+      "description": "Assigned gate is occupied by a delayed departure, forcing remote stand bussing or apron holding after landing.",
+      "hooks": [
+        "GROUND_OUT",
+        "ARRIVAL",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.025,
+        "basis": "ESTIMATE: Very common at slot-constrained hubs (HKG, MNL, HND, PVG)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.025,
+        "normal": 0.125,
+        "frequent": 0.375,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "taxiDelayMin": [
+            5,
+            15
+          ]
+        },
+        "moderate": {
+          "taxiDelayMin": [
+            15,
+            30
+          ],
+          "departureDelayMin": [
+            15,
+            30
+          ]
+        },
+        "severe": {
+          "taxiDelayMin": [
+            30,
+            50
+          ],
+          "departureDelayMin": [
+            30,
+            60
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [
+          "OTHER_LATE_INBOUND_ROTATION"
+        ],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC GND: GATE {GATE} OCCUPIED. HOLD ON TAXIWAY / REASSIGNED STAND {NEW_STAND}.",
+        "ioc_advice": "OCC GND: BUSSED REMOTE STAND CONFIRMED.",
+        "ioc_resolution": "OCC GND: ON BLOCKS AT STAND {NEW_STAND}."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Common real-world arrival/turnaround friction."
+    },
+    {
+      "id": "APT_TUG_GPU_FAULT",
+      "category": "AIRPORT",
+      "title": "Pushback Tug / GPU / Air-Start Fault",
+      "description": "Towbarless tug breakdown or unavailable GPU/air-start delays pushback.",
+      "hooks": [
+        "GROUND_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.01,
+        "basis": "ESTIMATE: ~1% of departures",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.01,
+        "normal": 0.05,
+        "frequent": 0.15,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            20
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            20,
+            40
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            40,
+            75
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC GND: TUG / GPU UNSERVICEABLE AT STAND {STAND}. REPLACEMENT DISPATCHED.",
+        "ioc_advice": "OCC GND: STANDBY FOR REPLACEMENT TUG.",
+        "ioc_resolution": "OCC GND: TUG CONNECTED; CLEARED FOR PUSH."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Frequent minor ground delay."
+    },
+    {
+      "id": "APT_BAGGAGE_HANDLING",
+      "category": "AIRPORT",
+      "title": "Baggage System / Ground Handling Delay",
+      "description": "Terminal baggage belt outage or ramp-staffing shortage delays baggage loading and loadsheet finalization.",
+      "hooks": [
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.022,
+        "basis": "ESTIMATE: ~2.2% of departures",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.022,
+        "normal": 0.11,
+        "frequent": 0.33,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            25,
+            50
+          ]
+        },
+        "severe": {
+          "departureDelayMin": [
+            50,
+            90
+          ],
+          "cargoDeltaKg": -400
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC GND: BAGGAGE SYSTEM DELAY AT TERMINAL.",
+        "ioc_advice": "OCC GND: LOADING INCOMPLETE; STAND BY FOR FINAL ZFW.",
+        "ioc_resolution": "OCC GND: BAGS LOADED; FINAL LOADSHEET SENT."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Directly ties to loadsheet finalization."
+    }
+  ]
+}

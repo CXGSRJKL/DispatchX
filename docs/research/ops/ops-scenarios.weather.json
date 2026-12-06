@@ -1,0 +1,644 @@
+{
+  "asOf": "2026-12-06",
+  "category": "WEATHER",
+  "scenarios": [
+    {
+      "id": "WX_TYPHOON_CLOSURE",
+      "category": "WEATHER",
+      "title": "Typhoon / Tropical Cyclone Disruption",
+      "description": "Tropical cyclone (e.g., Hong Kong Signal No. 8/9) causes severe crosswinds, windshear, ground stops, and hundreds of cancellations over 24-48h.",
+      "hooks": [
+        "ROSTER",
+        "PREFLIGHT",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "HKG",
+          "TW",
+          "PH",
+          "CN_SOUTH",
+          "JP"
+        ],
+        "regions": [
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "months": "TYPHOON",
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.004,
+        "basis": "HKIA 2025-2026 press releases: ~2-4 Signal 8+ events/year grounding 350-400+ flights each",
+        "source": "https://www.hongkongairport.com/en/media-centre/press-release/2026/pr_1878",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.004,
+        "normal": 0.02,
+        "frequent": 0.06,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.3,
+        "moderate": 0.4,
+        "severe": 0.3
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            30,
+            90
+          ],
+          "requiredExtraFuelKg": 600,
+          "maxCrosswindKt": 30
+        },
+        "moderate": {
+          "departureDelayMin": [
+            90,
+            240
+          ],
+          "altnChange": true,
+          "requiredExtraFuelKg": 1200,
+          "divertAdvice": {
+            "probability": 0.45,
+            "reasonCode": "WX_TYPHOON",
+            "candidateCriteria": "outsideStorm"
+          }
+        },
+        "severe": {
+          "groundStop": true,
+          "departureDelayMin": [
+            240,
+            720
+          ],
+          "divertAdvice": {
+            "probability": 0.85,
+            "reasonCode": "WX_TYPHOON",
+            "candidateCriteria": "outsideStorm"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: TROPICAL CYCLONE WARNING ISSUED FOR {AIRPORT}.",
+        "ioc_advice": "OCC WX: ADD EXTRA HOLDING/ALTERNATE FUEL. MONITOR WIND LIMITS.",
+        "ioc_resolution": "OCC WX: STORM SIGNAL LOWERED; RECOVERY SCHEDULE ACTIVE."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.hongkongairport.com/en/media-centre/press-release/2026/pr_1878"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "Signature seasonal hazard for Cathay Pacific HKG network."
+    },
+    {
+      "id": "WX_THUNDERSTORM_CONVECTION",
+      "category": "WEATHER",
+      "title": "En-Route / Terminal Convective Thunderstorms",
+      "description": "Severe convective cells require weather deviations, ramp lightning closures, and holding.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT",
+        "CRUISE",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": "TSRA",
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.025,
+        "basis": "ESTIMATE: Frequent in summer/monsoon across East & SE Asia",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.025,
+        "normal": 0.125,
+        "frequent": 0.375,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.55,
+        "moderate": 0.35,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            15,
+            35
+          ],
+          "fuelPenaltyKg": 250
+        },
+        "moderate": {
+          "holdMin": [
+            15,
+            35
+          ],
+          "fuelPenaltyKg": 600,
+          "routeChange": true
+        },
+        "severe": {
+          "holdMin": [
+            30,
+            60
+          ],
+          "fuelPenaltyKg": 1100,
+          "divertAdvice": {
+            "probability": 0.5,
+            "reasonCode": "WX_TSRA",
+            "candidateCriteria": "clearAlternate"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: CONVECTIVE SIGMET / RAMP LIGHTNING ALERT AT {AIRPORT}.",
+        "ioc_advice": "OCC WX: EXPECT {HOLD} MIN HOLDING AND WEATHER DEVIATIONS.",
+        "ioc_resolution": "OCC WX: CELLS CLEARING; NORMAL FLOW RESUMING."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Most frequent weather disruption worldwide."
+    },
+    {
+      "id": "WX_LOW_VIS_CAT23",
+      "category": "WEATHER",
+      "title": "Low Visibility / Fog (LVP / CAT II/III)",
+      "description": "Radiation or sea fog drops RVR below CAT I minima, triggering Low Visibility Procedures and reduced runway acceptance rate.",
+      "hooks": [
+        "PREFLIGHT",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          1,
+          2,
+          3,
+          11,
+          12
+        ],
+        "months": "FG",
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.012,
+        "basis": "ESTIMATE: Common in winter/spring in China, Korea, and HKG",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.012,
+        "normal": 0.06,
+        "frequent": 0.18,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.5,
+        "moderate": 0.35,
+        "severe": 0.15
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            15,
+            40
+          ],
+          "holdMin": [
+            10,
+            20
+          ]
+        },
+        "moderate": {
+          "holdMin": [
+            20,
+            45
+          ],
+          "requiredExtraFuelKg": 500,
+          "altnChange": true
+        },
+        "severe": {
+          "groundStop": true,
+          "divertAdvice": {
+            "probability": 0.65,
+            "reasonCode": "WX_FOG",
+            "candidateCriteria": "cat3_or_clear"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: LVP IN FORCE AT {AIRPORT}. RVR BELOW 550M.",
+        "ioc_advice": "OCC WX: VERIFY CAT II/III CREW & AIRCRAFT STATUS BEFORE APPROACH.",
+        "ioc_resolution": "OCC WX: VISIBILITY IMPROVING; LVP TERMINATED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Tests MEL avionics and alternate fuel planning."
+    },
+    {
+      "id": "WX_CROSSWIND_WINDSHEAR",
+      "category": "WEATHER",
+      "title": "Severe Crosswind / Windshear Go-Around",
+      "description": "Strong gusting crosswinds or low-level windshear on final approach force a go-around or diversion.",
+      "hooks": [
+        "TAKEOFF",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.008,
+        "basis": "ESTIMATE: ~0.8% of approaches encounter significant windshear/gusts",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.008,
+        "normal": 0.04,
+        "frequent": 0.12,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.6,
+        "moderate": 0.3,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            10,
+            20
+          ],
+          "fuelPenaltyKg": 200
+        },
+        "moderate": {
+          "holdMin": [
+            15,
+            30
+          ],
+          "fuelPenaltyKg": 450,
+          "runwayChange": true
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 0.7,
+            "reasonCode": "WX_WINDSHEAR",
+            "candidateCriteria": "favorableWind"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: WINDSHEAR ALERTS ACTIVE ON RWY {RWY} AT {AIRPORT}.",
+        "ioc_advice": "OCC WX: EXPECT GO-AROUND OR RWY CHANGE; PROTECT DIVERSION FUEL.",
+        "ioc_resolution": "OCC WX: AIRCRAFT LANDED ON {RWY}."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "High pilot engagement in MSFS 2024."
+    },
+    {
+      "id": "WX_ICE_DEICING",
+      "category": "WEATHER",
+      "title": "Winter Snow / Icing & De-Icing Delay",
+      "description": "Sub-zero precipitation requires Type I/IV de-icing/anti-icing, holdover-time tracking, and runway snow clearing.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT",
+        "TAXI_OUT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "CN_NORTH",
+          "JP",
+          "KR"
+        ],
+        "regions": [
+          12,
+          1,
+          2,
+          3
+        ],
+        "months": "SN",
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.02,
+        "basis": "ESTIMATE: ~2% of winter departures in northern hubs (CTS, HRB, PEK, ICN)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.02,
+        "normal": 0.1,
+        "frequent": 0.3,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.6,
+        "moderate": 0.3,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "taxiDelayMin": [
+            15,
+            30
+          ],
+          "fuelPenaltyKg": 150
+        },
+        "moderate": {
+          "taxiDelayMin": [
+            30,
+            60
+          ],
+          "fuelPenaltyKg": 300,
+          "landingDistFactor": 1.2
+        },
+        "severe": {
+          "runwayClosed": true,
+          "departureDelayMin": [
+            90,
+            240
+          ]
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: DE-ICING IN PROGRESS AT {AIRPORT}.",
+        "ioc_advice": "OCC WX: MONITOR HOLDOVER TIME; REQUEST RE-SPRAY IF EXCEEDED.",
+        "ioc_resolution": "OCC WX: DE-ICING COMPLETE; TAXIING FOR DEPARTURE."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Key seasonal realism for Japan/Korea/North China."
+    },
+    {
+      "id": "WX_VOLCANIC_ASH",
+      "category": "WEATHER",
+      "title": "Volcanic Ash Cloud / Airport Closure",
+      "description": "Volcanic eruption (e.g., Anak Krakatau, Semeru, Taal, Sakurajima) closes airspace sectors or airports via VAAC SIGMET/NOTAM.",
+      "hooks": [
+        "ROSTER",
+        "PREFLIGHT",
+        "CRUISE",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ID",
+          "PH",
+          "JP"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.001,
+        "basis": "ADRC 2026: Anak Krakatau Sep 2026 closed 8 Indonesian airports (1,558 flights disrupted)",
+        "source": "https://www.adrc.asia/view_disaster_en.php?NationCode=360&Lang=en&Key=2855",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.001,
+        "normal": 0.005,
+        "frequent": 0.015,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.2,
+        "moderate": 0.4,
+        "severe": 0.4
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "routeChange": true,
+          "fuelPenaltyKg": 400
+        },
+        "moderate": {
+          "enrouteDelayMin": [
+            30,
+            60
+          ],
+          "altnChange": true,
+          "fuelPenaltyKg": 800
+        },
+        "severe": {
+          "groundStop": true,
+          "divertAdvice": {
+            "probability": 1.0,
+            "reasonCode": "VOLCANIC_ASH",
+            "candidateCriteria": "ashFree"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC WX: VAAC ASH ADVISORY ISSUED NEAR {AIRPORT}.",
+        "ioc_advice": "OCC WX: AVOID ASH PLUME; DIVERTING/CANCELLING PER NOTAM.",
+        "ioc_resolution": "OCC WX: ASH CLOUD CLEARED; AIRSPACE REOPENED."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.adrc.asia/view_disaster_en.php?NationCode=360&Lang=en&Key=2855"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 2,
+      "implementationTierReason": "Verified high-impact Ring of Fire hazard."
+    }
+  ]
+}

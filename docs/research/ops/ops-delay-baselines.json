@@ -1,0 +1,69 @@
+{
+  "asOf": "2026-12-06",
+  "regions": {
+    "US_BTS": {
+      "period": "2023-2025 / Q1-Q3 2025",
+      "onTimeArrival15MinPct": 78.8,
+      "delayRate15MinPct": 21.2,
+      "cancellationRatePer1000": 14.1,
+      "diversionRatePer1000": 2.41,
+      "delayCauseSharesPctOfDelayMinutes": {
+        "lateArrivingAircraft": 39.7,
+        "airCarrier": 31.8,
+        "nationalAviationSystem": 21.4,
+        "extremeWeather": 6.9,
+        "security": 0.13
+      },
+      "sources": [
+        "https://www.delayguard.ai/airlines",
+        "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025",
+        "https://airadvisor.com/en/statistics/flight-diversions"
+      ]
+    },
+    "EUROPE_EUROCONTROL_CODA": {
+      "period": "2024-2025",
+      "averageAllCausesDelayMinPerFlight": {
+        "2024": 17.5,
+        "2025": 14.7
+      },
+      "reactionaryKnockOnMinPerFlight": {
+        "2024": 8.0,
+        "sharePct2024": 46.0,
+        "reactionaryMultiplier2025": 0.79
+      },
+      "enRouteAtfmDelayMinPerFlight2025": 1.7,
+      "diversionRatePer1000": 3.2,
+      "sources": [
+        "https://www.eurocontrol.int/publication/all-causes-delays-air-transport-europe-annual-2024",
+        "https://airadvisor.com/en/statistics/airline-delay-recovery-time",
+        "https://airadvisor.com/en/statistics/flight-diversions"
+      ]
+    },
+    "ASIA_PACIFIC": {
+      "period": "2025-2026",
+      "top10AirlinesOnTimeArrival15MinPct2025": 78.14,
+      "chinaDomesticRegularityPct2025": 91.09,
+      "southeastAsiaOnTimeArrival15MinPctOct2026": 76.87,
+      "japanJalOnTimeDeparturePctOct2026": 85.5,
+      "japanJalCancellationRatePer1000Oct2026": 13.8,
+      "sources": [
+        "https://www.timeout.com/australia/news/revealed-the-10-most-on-time-airlines-in-asia-pacific-for-2025-only-two-are-aussie-010826",
+        "https://www.caac.gov.cn/English/News/202604/t20260422_230642.html",
+        "https://www.cirium.com/thoughtcloud/cirium-southeast-asia-monthly-on-time-performance-reports/",
+        "https://www.jal.com/en/safety/quality/information/"
+      ]
+    }
+  },
+  "iataDelayCodeGroupsSummary": {
+    "00_09": "Internal airline / commercial",
+    "11_19": "Passenger and baggage",
+    "21_29": "Cargo and mail",
+    "31_39": "Aircraft and ramp handling",
+    "41_48": "Technical and aircraft equipment",
+    "51_58": "Damage to aircraft and EDP/automated equipment",
+    "61_69": "Flight operations and crewing",
+    "71_77": "Weather",
+    "81_89": "Air Traffic Flow Management / Airport / Governmental",
+    "91_99": "Reactionary (late inbound aircraft/crew) and miscellaneous"
+  }
+}
