@@ -9,7 +9,7 @@ import {
   formatFlightNumber,
   createProfile
 } from '../engine/profile.js';
-import { getFtlRuleset } from '../engine/ftl.js';
+import { getFtlRuleset, getMaxFdpMinutes } from '../engine/ftl.js';
 import { estimateSectorDemand } from '../engine/demand-model.js';
 import { buildDispatchRelease } from '../engine/loadsheet.js';
 import { buildSimBriefUrl, formatMcduBriefing } from '../engine/simbrief.js';
@@ -40,7 +40,16 @@ import { getFuelPrice, isFuelPriceDataStale, FUEL_PRICES } from '../data/fuel-pr
 import { getDefectDefinition } from '../data/defects.js';
 import { normalizeIocEventFrequency } from '../engine/ioc-events.js';
 import { sumOpsDelayMin, resolveOpsDecision, opsEventApplyKey } from '../engine/ops-execution.js';
+import {
+  appendAiDecision,
+  calibrationTable,
+  markAiDecisionResult,
+  sampleDecisionOutcome,
+  seededRng
+} from '../engine/decision-provider.js';
+import { getDecisionOutcomes } from '../data/ops-decision-outcomes.js';
 import { renderProfilePanel } from './profile-panel.js';
+import { renderAiSettings } from './ai-settings.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
 const DEFAULT_SIM_DATE = '2026-12-06';
@@ -189,6 +198,9 @@ let acars = {
   lastHandledPirepKey: null
 };
 
+/** Runtime-only Jev status for the settings card (never persisted, never contains the key). */
+let aiStatus = { state: 'off', reason: null, usedOn: 0, model: null, tested: null };
+
 function getBridgeBaseUrl() {
   const custom = (state.pilot.acarsBridgeUrl || '').trim().replace(/\/+$/, '');
   if (custom) return custom;
@@ -198,6 +210,20 @@ function getBridgeBaseUrl() {
   return 'http://127.0.0.1:3210';
 }
 
+/** Bridge copy of the career store never carries the Jev key (localStorage is its only home). */
+function storeWithoutSecrets(source) {
+  try {
+    const copy = JSON.parse(JSON.stringify(source));
+    for (const career of Object.values(copy.careers || {})) {
+      if (career && career.pilot && typeof career.pilot === 'object') delete career.pilot.jevApiKey;
+    }
+    if (copy.shared?.pilot && typeof copy.shared.pilot === 'object') delete copy.shared.pilot.jevApiKey;
+    return copy;
+  } catch {
+    return source;
+  }
+}
+
 function persistState() {
   store = putCareer(store, profile.id, state);
   saveStore(store);
@@ -205,7 +231,7 @@ function persistState() {
     fetch(`${getBridgeBaseUrl()}/api/career`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(store)
+      body: JSON.stringify(storeWithoutSecrets(store))
     }).catch(() => {});
   }
 }
@@ -470,15 +496,34 @@ function renderOpsInbox(root) {
           body: JSON.stringify({ ids })
         }).catch(() => {});
       },
-      onDecision: (messageId, decisionId) => {
+      onDecision: async (messageId, decisionId) => {
         const message = (Array.isArray(state.opsMessages) ? state.opsMessages : []).find((m) => m.id === messageId);
+        if (!message) return;
+        const outcome = await sampleOutcomeForDecision(message, decisionId);
         const result = resolveOpsDecision(message, decisionId, {
           dateStr: state.simDateStr,
-          flight: acars.tracker?.armedFlight || null
+          flight: acars.tracker?.armedFlight || null,
+          outcome
         });
         if (!result) return;
         state.opsMessages = state.opsMessages.map((m) => (m.id === messageId ? result.updated : m));
         state.opsMessages = pushMessages(state.opsMessages, [result.followUp]);
+        applyDecisionOutcome(result, outcome, result.updated);
+        if (!state.pilot.aiDecisions) {
+          persistState();
+          updateOpsHeaderBadge();
+          draw();
+          return;
+        }
+        if (!Array.isArray(state.aiDecisionLog)) state.aiDecisionLog = [];
+        state.aiDecisionLog = appendAiDecision(state.aiDecisionLog, {
+          ts: new Date().toISOString(),
+          kind: 'outcome',
+          scenarioId: result.updated.meta?.scenarioId || '',
+          question: decisionId,
+          p: outcome?.probabilities || null,
+          result: outcome?.key || 'fallback'
+        });
         persistState();
         updateOpsHeaderBadge();
         draw();
@@ -486,6 +531,70 @@ function renderOpsInbox(root) {
     });
   };
   draw();
+}
+
+/** Runtime-only Jev status + calibration helpers (key never leaves the browser/bridge header). */
+function aiStatusText() {
+  if (!state?.pilot?.aiDecisions) return 'off';
+  if (aiStatus.state === 'fallback') return `fallback: ${aiStatus.reason || 'unavailable'}`;
+  if (aiStatus.state === 'used') {
+    return `used on ${aiStatus.usedOn || 0} event${(aiStatus.usedOn || 0) === 1 ? '' : 's'}${aiStatus.model ? ` · ${aiStatus.model}` : ''}`;
+  }
+  if (aiStatus.state === 'ready') return `ready${aiStatus.model ? ` · ${aiStatus.model}` : ''}`;
+  return state.pilot.jevApiKey ? 'ready' : 'enter a TypeSafe API key';
+}
+
+function aiCalibrationRowsHtml() {
+  const rows = calibrationTable(state?.aiDecisionLog);
+  return rows.map((row) => `
+    <tr>
+      <td class="mono">${esc(row.label)}</td>
+      <td class="mono">${row.total}</td>
+      <td class="mono">${row.fired}</td>
+      <td class="mono">${row.pct == null ? '—' : `${row.pct}%`}</td>
+    </tr>`).join('');
+}
+
+/** Merge arm-time answers and fired-event outcomes into the bounded calibration log. */
+function syncAiFromPayload(payload) {
+  if (!state) return false;
+  const jev = payload?.ioc?.jev;
+  if (!jev) return false;
+  let changed = false;
+  const enabled = Boolean(jev.enabled);
+  if (!enabled) {
+    aiStatus = { ...aiStatus, state: 'off', usedOn: 0 };
+  } else if (jev.assisted) {
+    aiStatus = { ...aiStatus, state: 'used', usedOn: Number(jev.usedOn) || 0, model: jev.model || null, reason: null };
+  } else if (jev.fallbackReason) {
+    aiStatus = { ...aiStatus, state: 'fallback', reason: jev.fallbackReason, usedOn: 0, model: jev.model || null };
+  } else {
+    aiStatus = { ...aiStatus, state: 'ready', reason: null, usedOn: 0, model: jev.model || null };
+  }
+
+  let log = Array.isArray(state.aiDecisionLog) ? state.aiDecisionLog : [];
+  const known = new Set(log.map((entry) => `${entry.ts}|${entry.scenarioId}|${entry.p}`));
+  for (const entry of Array.isArray(jev.log) ? jev.log : []) {
+    const key = `${entry.ts}|${entry.scenarioId}|${entry.p}`;
+    if (known.has(key)) continue;
+    log = appendAiDecision(log, entry);
+    known.add(key);
+    changed = true;
+  }
+  for (const event of payload.ioc?.fired || []) {
+    if (event?.scenarioId && jev.armKey) {
+      const next = markAiDecisionResult(log, { scenarioId: event.scenarioId, armKey: jev.armKey });
+      if (next !== log) {
+        log = next;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    state.aiDecisionLog = log;
+    persistState();
+  }
+  return changed;
 }
 
 /** Flight-duty context for the current pairing, used by crew/FDP scenario advice. */
@@ -497,6 +606,145 @@ function activePairingContext() {
     sectorCount: Number(pairing?.sectorCount) || 1,
     ruleId: profile.ftl || 'CAD371'
   };
+}
+
+/** Conservative remaining-duty estimate for the Jev state (no career/logbook data is sent). */
+function pairingRemainingDutyMin(pairingCtx = activePairingContext()) {
+  const maxFdp = getMaxFdpMinutes(
+    Number(pairingCtx.signOnMin) || 480,
+    Number(pairingCtx.sectorCount) || 1,
+    pairingCtx.ruleId || profile.ftl || 'CAD371'
+  );
+  return Math.max(0, Math.round(maxFdp - (Number(ui.opsDelayMin) || 0)));
+}
+
+function jevRequestHeaders() {
+  const key = (state?.pilot?.jevApiKey || '').trim();
+  return key ? { 'X-Jev-Key': key } : {};
+}
+
+/** Open defect titles/chapters only (the whitelist in engine/decision-provider.js sends nothing else). */
+function activeOpenDefects(reg) {
+  const aircraft = (state?.fleetState || []).find((ac) => ac.reg === reg);
+  return (aircraft?.defects || [])
+    .filter((d) => d && d.status === 'OPEN')
+    .slice(0, 10)
+    .map((d) => ({ title: d.title, ata: d.ata, ataChapter: d.ata, kind: d.kind }));
+}
+
+/** Jev is asked one choice question when a table-backed decision is clicked. */
+async function sampleOutcomeForDecision(message, decisionId) {
+  const meta = message?.meta || {};
+  const tableEntry = getDecisionOutcomes(meta.scenarioId, decisionId);
+  if (!tableEntry) return null;
+  const rng = seededRng(`${message.id}|${decisionId}|${meta.scenarioId}`);
+  let probabilities = null;
+  let model = null;
+  let aiAssisted = false;
+  const hasKey = Boolean((state.pilot.jevApiKey || '').trim());
+  if (state.pilot.aiDecisions && hasKey) {
+    const pairing = activePairingContext();
+    try {
+      const resp = await fetch(`${getBridgeBaseUrl()}/api/ioc/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...jevRequestHeaders() },
+        body: JSON.stringify({
+          aiDecisions: true,
+          scenarioId: meta.scenarioId,
+          scenarioTitle: message.title,
+          decisionId,
+          decisionLabel: (meta.decisions || []).find((d) => d.id === decisionId)?.label || decisionId,
+          severity: meta.severity || null,
+          delayMin: Number(meta.delayMin) || 0,
+          remainingDutyMin: pairingRemainingDutyMin(pairing),
+          flight: acars.tracker?.armedFlight || null,
+          month: Number(String(message.dateStr || acars.tracker?.armedFlight?.dateStr || '').slice(5, 7)) || null,
+          sectorMin: Number(acars.tracker?.armedFlight?.scheduledBlockMin) || null,
+          aircraftType: acars.tracker?.armedFlight?.aircraftType || null,
+          firedScenarios: (acars.tracker?.ioc?.fired || []).map((e) => e.scenarioId).filter(Boolean),
+          openDefects: activeOpenDefects(message.reg || acars.tracker?.armedFlight?.aircraftReg)
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        probabilities = data.probabilities;
+        model = data.model || null;
+        aiAssisted = true;
+        aiStatus = { ...aiStatus, state: 'ready', reason: null, model: model || aiStatus.model };
+      } else {
+        aiStatus = { ...aiStatus, state: 'fallback', reason: data.reason || 'unavailable' };
+      }
+    } catch {
+      aiStatus = { ...aiStatus, state: 'fallback', reason: 'unreachable' };
+    }
+  }
+  const key = sampleDecisionOutcome({
+    scenarioId: meta.scenarioId,
+    decisionId,
+    probabilities,
+    rng
+  });
+  return key ? { key, probabilities, model, aiAssisted } : null;
+}
+
+/** Apply a saved decision outcome through the same safe paths used by scheduled events. */
+function applyDecisionOutcome(resolved, outcome, message) {
+  const saved = resolved?.updated?.meta?.outcome;
+  if (!saved) return false;
+  const effects = saved.effects || {};
+  const reg = message?.reg || acars.tracker?.armedFlight?.aircraftReg || '';
+  const flight = acars.tracker?.armedFlight || {};
+  const dateStr = message?.dateStr || state.simDateStr;
+  let changed = false;
+
+  const delay = sumOpsDelayMin(effects);
+  if (delay > 0) {
+    ui.opsDelayMin = (Number(ui.opsDelayMin) || 0) + delay;
+    changed = true;
+  }
+
+  if (effects.defectResolved && reg) {
+    const aircraft = state.fleetState.find((ac) => ac.reg === reg);
+    const spawnedAta = message?.meta?.effects?.defectSpawn?.ataChapter;
+    const defect = (aircraft?.defects || []).find((d) => d.status === 'OPEN' && (!spawnedAta || d.ata === spawnedAta))
+      || (aircraft?.defects || []).find((d) => d.status === 'OPEN');
+    if (aircraft && defect) {
+      const fixed = attemptFix(aircraft, defect.id, {
+        dateStr,
+        rng: seededRng(`${resolved.updated.id}|fix|${outcome?.key || saved.key}`)
+      });
+      if (fixed?.aircraft) {
+        state.fleetState = state.fleetState.map((ac) => (ac.reg === reg ? fixed.aircraft : ac));
+        changed = true;
+      }
+    }
+  }
+
+  if (effects.tailSwap && reg && !acars.tracker?.oooi?.offIso) {
+    const aircraft = state.fleetState.find((ac) => ac.reg === reg);
+    const replacement = findReplacementTail(state.fleetState, reg, {
+      station: aircraft?.currentStation || flight.orig,
+      dateStr,
+      variantPreference: aircraft?.variant
+    });
+    if (replacement && replacement.reg !== reg) {
+      ui.overrideTailReg = replacement.reg;
+      postOpsMessages([makeMessage({
+        source: 'MX',
+        severity: 'ADVISORY',
+        title: `AIRCRAFT SWAP — ${reg} → ${replacement.reg}`,
+        body: `DECISION OUTCOME REQUIRES A TAIL SWAP. AIRCRAFT SWAPPED TO ${replacement.reg} AT ${replacement.currentStation || flight.orig || 'BASE'}.`,
+        reg: replacement.reg,
+        dateStr,
+        kind: 'aircraft-swap',
+        key: `${dateStr}:${ui.activeLeg?.legId || ''}:outcome-swap:${reg}:${replacement.reg}`
+      })]);
+      changed = true;
+    }
+  }
+
+  if (changed) persistState();
+  return changed;
 }
 
 /**
@@ -1101,7 +1349,7 @@ function renderAcarsPanelContent(release) {
     try {
       const resp = await fetch(`${getBridgeBaseUrl()}/api/acars/arm`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...jevRequestHeaders() },
         body: JSON.stringify({
           profileId: profile.id,
           legId: ui.activeLeg?.legId || rel.releaseId,
@@ -1122,6 +1370,9 @@ function renderAcarsPanelContent(release) {
           iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
           applyFuelLeak: Boolean(state.pilot.applyFuelLeak),
           allowUnknownOps: Boolean(state.pilot.allowUnknownOps),
+          aiDecisions: Boolean(state.pilot.aiDecisions),
+          openDefects: activeOpenDefects(rel.aircraft.reg),
+          remainingDutyMin: pairingRemainingDutyMin(pairingCtx),
           aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
           altnIcao: rel.altnIcao,
           depGate: rel.origGate,
@@ -1131,6 +1382,7 @@ function renderAcarsPanelContent(release) {
       });
       if (!resp.ok) throw new Error('Arm failed');
       const data = await resp.json();
+      syncAiFromPayload(data);
       acars.tracker = data.tracker;
       updateAcarsHeaderPill();
       renderAcarsPanelContent(rel);
@@ -1158,9 +1410,10 @@ function renderAcarsPanelContent(release) {
     try {
       const resp = await fetch(`${getBridgeBaseUrl()}/api/acars/demo/start`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...jevRequestHeaders() },
         body: JSON.stringify({
           tickMs: 800,
+          aiDecisions: Boolean(state.pilot.aiDecisions),
           flightContext: {
             profileId: profile.id,
             legId: ui.activeLeg?.legId || rel.releaseId,
@@ -1182,6 +1435,8 @@ function renderAcarsPanelContent(release) {
             depGate: rel.origGate,
             aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
             dayNight: stdHour < 6 || stdHour >= 19 ? 'NIGHT' : 'DAY',
+            openDefects: activeOpenDefects(rel.aircraft.reg),
+            remainingDutyMin: pairingRemainingDutyMin(pairingCtx),
             ftl: pairingCtx
           },
           iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
@@ -1189,6 +1444,7 @@ function renderAcarsPanelContent(release) {
         })
       });
       const data = await resp.json();
+      syncAiFromPayload(data);
       acars.tracker = data.tracker;
       acars.demoActive = data.demoActive;
       updateAcarsHeaderPill();
@@ -2148,6 +2404,14 @@ function renderFleetTab() {
             </div>
           </div>
 
+          ${renderAiSettings({
+            aiDecisions: state.pilot.aiDecisions,
+            jevApiKey: state.pilot.jevApiKey || '',
+            statusText: aiStatusText(),
+            calibrationRowsHtml: aiCalibrationRowsHtml()
+          })}
+
+
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-allow-unknown-ops" type="checkbox" ${state.pilot.allowUnknownOps ? 'checked' : ''} />
             <span>Allow diversion candidates without runway/ARFF data (research data incomplete)</span>
@@ -2247,6 +2511,8 @@ function renderFleetTab() {
     const prevBridgeUrl = state.pilot.acarsBridgeUrl || '';
     const prevScope = state.pilot.liveScheduleScope || 'a21n';
     const prevKey = state.pilot.airlabsApiKey || '';
+    const prevAiDecisions = Boolean(state.pilot.aiDecisions);
+    const prevJevKey = state.pilot.jevApiKey || '';
     const prevEngineeringMode = state.pilot.engineeringMode || 'automatic';
     state.pilot.name = document.getElementById('set-pilot-name').value.trim().toUpperCase() || profile.defaultPilot.name;
     state.pilot.staffId = document.getElementById('set-staff-id').value.trim().toUpperCase() || profile.defaultPilot.staffId;
@@ -2256,6 +2522,8 @@ function renderFleetTab() {
     state.pilot.acarsBridgeUrl = document.getElementById('set-acars-url').value.trim();
     state.pilot.liveScheduleScope = document.getElementById('set-schedule-scope')?.value === 'all_cx' ? 'all_cx' : 'a21n';
     state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
+    state.pilot.aiDecisions = Boolean(document.getElementById('set-ai-decisions')?.checked);
+    state.pilot.jevApiKey = (document.getElementById('set-jev-key')?.value || '').trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
     state.pilot.defectFrequency = normalizeFrequency(document.getElementById('set-defect-freq').value);
     state.pilot.engineeringMode = document.getElementById('set-eng-mode')?.value === 'manual' ? 'manual' : 'automatic';
@@ -2268,12 +2536,46 @@ function renderFleetTab() {
     state.pilot.useLegacyKti = document.getElementById('set-legacy-kti')?.checked ?? state.pilot.useLegacyKti;
     persistState();
     updateHeader();
+    if (state.pilot.aiDecisions !== prevAiDecisions || state.pilot.jevApiKey !== prevJevKey) {
+      aiStatus = { state: 'off', reason: null, usedOn: 0, model: null, tested: null };
+      renderFleetTab();
+      showToast('Jev AI settings saved.');
+      return;
+    }
     if (state.pilot.engineeringMode !== prevEngineeringMode) renderCurrentTab();
     if (state.pilot.acarsBridgeUrl !== prevBridgeUrl) startAcarsStream(true);
     if (state.pilot.liveScheduleScope !== prevScope || state.pilot.airlabsApiKey !== prevKey) {
       syncLiveSchedules({ forceRefresh: true, silent: false });
     } else {
       showToast('Pilot, SimBrief & ACARS settings saved.');
+    }
+  });
+
+  document.getElementById('btn-test-jev')?.addEventListener('click', async () => {
+    const key = (document.getElementById('set-jev-key')?.value || '').trim();
+    const statusEl = document.getElementById('jev-status');
+    if (!key) {
+      aiStatus = { ...aiStatus, state: 'fallback', reason: 'no-key', tested: Date.now() };
+      if (statusEl) statusEl.textContent = aiStatusText();
+      showToast('Enter a TypeSafe / Jev API key first.');
+      return;
+    }
+    if (statusEl) statusEl.textContent = 'testing…';
+    try {
+      const resp = await fetch(`${getBridgeBaseUrl()}/api/jev/test`, {
+        method: 'POST',
+        headers: { 'X-Jev-Key': key }
+      });
+      const data = await resp.json();
+      aiStatus = data.ok
+        ? { ...aiStatus, state: 'ready', reason: null, tested: Date.now() }
+        : { ...aiStatus, state: 'fallback', reason: data.reason || 'rejected', tested: Date.now() };
+      if (statusEl) statusEl.textContent = aiStatusText();
+      showToast(data.ok ? 'Jev key accepted by api.typesafe.ai.' : `Jev key check failed: ${data.reason || 'rejected'}.`);
+    } catch {
+      aiStatus = { ...aiStatus, state: 'fallback', reason: 'unreachable', tested: Date.now() };
+      if (statusEl) statusEl.textContent = aiStatusText();
+      showToast('Could not reach the local bridge to test the Jev key.');
     }
   });
 
@@ -2403,6 +2705,7 @@ function handleAcarsPayload(payload) {
   if (Array.isArray(payload.ioc?.messages) && payload.ioc.messages.length > 0) {
     postOpsMessages(payload.ioc.messages);
   }
+  syncAiFromPayload(payload);
   const opsChanged = applyOpsPayload(payload);
   updateAcarsHeaderPill();
   if (ui.activeTab === 'dispatch') {

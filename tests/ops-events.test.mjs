@@ -297,19 +297,21 @@ test('Ops medical scenario preserves the existing diversion behaviour and carrie
 });
 
 test('Ops decision follow-ups label unimplemented consequences instead of faking them', () => {
-  const event = {
-    id: 'OPS-COMM-1',
-    type: 'OPS_SCENARIO',
-    scenarioId: 'COMM_PAX_MISCONNECT_HOLD',
-    severity: 'moderate',
-    hook: 'GROUND_OUT',
-    preDeparture: true,
-    rolledEffects: { departureDelayMin: 25, revenueUsd: 3500 }
-  };
-  const message = buildOpsEventMessage(event, { flight, sample: {}, airports: profile.airports, settings: { allowUnknownOps: true } });
-  assert.ok(message);
-  assert.ok(message.meta.decisions.every((d) => d.implemented === false));
-  assert.ok(message.meta.decisions.every((d) => /advice only/.test(d.label)));
+  // A decision with no outcome table (and no legacy implementation) stays advice-only.
+  const message = makeMessage({
+    source: 'IOC',
+    severity: 'WARNING',
+    title: 'LEGACY OPS EVENT',
+    body: 'LEGACY EVENT',
+    dateStr: '2026-12-06',
+    meta: {
+      scenarioId: 'LEGACY_UNIMPLEMENTED',
+      rateBasis: 'ESTIMATE',
+      effectsText: '',
+      vars: {},
+      decisions: [{ id: 'HOLD_PAX', label: 'Hold for connecting pax', implemented: false, consequences: '' }]
+    }
+  });
   const resolved = resolveOpsDecision(message, 'HOLD_PAX', { dateStr: '2026-12-06' });
   assert.ok(resolved);
   assert.match(resolved.followUp.body, /NO SIMULATED CONSEQUENCE/);

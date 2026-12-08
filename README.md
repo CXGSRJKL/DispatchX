@@ -159,7 +159,19 @@ Pilot-decision buttons record the choice and post the catalogue's `ioc_advice`/`
 Phase 1 does **not** apply `flightLevelCap`, `fuelPenaltyPct`, `fuelPenaltyKg`, `requiredExtraFuelKg` to the loadsheet, nor `altnChange`, `groundStop`, `routeChange`, `runwayChange`, `cargoDeltaKg`, `paxLoadDeltaPct`, `costUsd` or `revenueUsd` — they are advice/display only (there is no routing/weather engine, and the pilot must accept a load change). `landingDistFactor` and `maxCrosswindKt` are displayed as advisories but not applied. Tier-2/3 scenarios and unknown event/effect keys are ignored safely. The rates are a research-based **game model** tuned for simulator cadence, not an operational risk model.
 
 
-### Data files and limits
+### Optional Jev AI decision layer
+
+*Fleet & Settings → Jev AI decision layer* is **Off by default**. When enabled with a TypeSafe API key, DispatchX asks **Jev (TypeSafe AI "System One")** for bounded probabilities at two moments only:
+
+1. **Once when a flight is armed**, batched into at most two requests: a yes/no *plausibility* question per applicable tier-1 scenario (scales that scenario's rate between 0.25x and 3x) and a minor/moderate/severe *severity* question (the catalogue weights and Jev probabilities are blended 50/50 and renormalised).
+2. **Once when a pilot clicks one of the four table-backed decisions** (`TECH_BLEED_PACK_MEL`, `TECH_APU_INOP`, `COMM_PAX_MISCONNECT_HOLD`, `CREW_FDP_EXCEEDED`): one choice question whose options are that decision's outcomes. The outcome is sampled with the flight's seeded RNG, saved on the IOC message, and applied only through existing paths (delay record, Maintenance Control tail swap, maintenance attempt-fix).
+
+The engine keeps every legality/safety/budget decision. If Jev is off, unreachable, slow (> 4 s), over budget or returns anything invalid, the app falls back to exactly the previous behaviour and shows `fallback: <reason>`. Answers are cached in `jev-answers.json` next to the career save, so a re-arm, SSE reconnect or **bridge restart** reuses them and never rerolls the flight. The API key is read from `TYPESAFE_API_KEY` / `JEV_API_KEY` or the `X-Jev-Key` request header (sent by the browser from Settings); it is never logged, returned in a snapshot/SSE event, or included in any error message.
+
+**What is sent:** only an explicit whitelist built by `buildJevState()` — airline/profile id, flight number, origin/destination ICAO, month, day/night, sector minutes, aircraft type, tail registration, open defect titles and ATA chapters, delay so far, remaining duty minutes and scenarios already fired this flight. **No pilot name, e-mail, SimBrief username, API keys, career money, logbook or save-file content is sent.**
+
+**Third party:** requests go directly to TypeSafe AI at `api.typesafe.ai` (`POST /v1/systemone`; `GET /v1/models` for the settings key check). TypeSafe's published API reference does **not** state its data-retention or training-on-data terms, so treat every flight context sent as leaving your machine. The probabilities are the vendor's claim of calibration, not verified here — hence the small calibration table in Settings, which buckets the returned plausibility `p` and shows how often the event actually fired. To turn the feature off, clear the checkbox in **Fleet & Settings** (the app then makes no Jev requests); removing the API key has the same effect. `JEV_BASE_URL` and `JEV_MODEL` are optional environment overrides, defaulting to the direct vendor endpoint and the floating `jev-latest` alias.
+
 
 | File | Contents | Limit |
 |---|---|---|
@@ -167,6 +179,7 @@ Phase 1 does **not** apply `flightLevelCap`, `fuelPenaltyPct`, `fuelPenaltyKg`, 
 | `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway and surface for 35 airports (OurAirports) | ARFF category and 24 h flag are **not published** and stay unknown. VDTI (Phnom Penh) has no runway data and is only offered when "allow unknown ops" is on. |
 | `data/ioc-events.js` (`IOC_EVENTS`) | event labels, per-flight game rates, severity mix, phases, typical delays (research) plus simulator tuning (trigger window, diversion timing, leak kg/min) | Real-world rates for fuel leaks, tail swaps, MEL and AOG are **estimates**; this is a game model, not an operational risk model. |
 | `data/ops-scenarios.js` (`OPS_SCENARIOS`) | 44 researched disruption scenarios, 21 tier-1, effects, decisions, messages, correlations and budget helpers | Tier 1 only executes. Rates are research-derived but budgeted for simulator cadence; tier-2/3 are data only. |
+| `data/ops-decision-outcomes.js` | Outcome tables for four pilot decisions (`TECH_BLEED_PACK_MEL`, `TECH_APU_INOP`, `COMM_PAX_MISCONNECT_HOLD`, `CREW_FDP_EXCEEDED`) with fallback weights and safe effects | Simulation-grade consequences; delays/tail swap/defect resolution only, costs are display only. |
 | `data/generated/ops-scenarios.seed.js` | Repaired seed generated from `docs/research/ops/*.json` | **Do not edit by hand.** Regenerate with the build tool; it also records every repair. |
 | `tools/build-ops-catalogue.mjs` | Research repair + validation + seed generator | Fails loudly on dangling correlation ids or broken input. |
 | `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |

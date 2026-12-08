@@ -19,7 +19,18 @@ import { IocFlightMonitor } from '../engine/ioc-monitor.js';
 import { scheduleOpsEvents } from '../engine/ops-events.js';
 import { scheduleFlightEvents } from '../engine/ioc-events.js';
 import { AIRPORT_OPS } from '../data/airport-ops.js';
-import { regionsForRoute } from '../data/ops-scenarios.js';
+import { OPS_NON_EVENT_IDS, OPS_SCENARIOS, regionsForRoute, scenarioApplies } from '../data/ops-scenarios.js';
+import { getDecisionOutcomes } from '../data/ops-decision-outcomes.js';
+import {
+  JEV_DEFAULT_MODEL,
+  applyAdjustments,
+  buildJevState,
+  buildOutcomeQuestion,
+  buildQuestions,
+  parseAnswers,
+  plausibilityLogEntry
+} from '../engine/decision-provider.js';
+import { createJevClient } from './jev-client.mjs';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
@@ -71,7 +82,7 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', res.corsOrigin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key, X-Jev-Key');
 }
 
 // Files the static server may serve (everything else, e.g. career saves, caches and .git, is private).
@@ -153,10 +164,59 @@ export function createAcarsServer({
   allowedOrigins = (process.env.DISPATCHX_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
   enableSimConnect = true,
   simbriefFetcher = null,
-  scheduleFetcher = fetch
+  scheduleFetcher = fetch,
+  jevFetch = null,
+  jevAnswerPath = path.join(path.dirname(careerFilePath), 'jev-answers.json'),
+  jevBaseUrl = process.env.JEV_BASE_URL || undefined,
+  jevModel = process.env.JEV_MODEL || JEV_DEFAULT_MODEL
 } = {}) {
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
+
+  // Jev answers are persisted so a re-arm, SSE reconnect or bridge restart never asks (and never
+  // rerolls) the same flight twice. Only probabilities, question keys and the returned model are kept.
+  const jevAnswers = { loaded: false, entries: {} };
+  async function loadJevAnswers() {
+    if (jevAnswers.loaded) return;
+    jevAnswers.loaded = true;
+    try {
+      const raw = await fs.readFile(jevAnswerPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object') {
+        jevAnswers.entries = parsed.entries;
+      }
+    } catch {
+      // Missing/corrupt cache is not an error: the next arm simply asks the vendor once.
+    }
+  }
+  async function saveJevAnswers() {
+    try {
+      await fs.mkdir(path.dirname(jevAnswerPath), { recursive: true });
+      const tmpPath = `${jevAnswerPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: jevAnswers.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, jevAnswerPath);
+    } catch {
+      // Caching is best-effort; the arm still uses its in-memory answers.
+    }
+  }
+
+  function jevKeyFromHeaders(headers = {}) {
+    return String(
+      process.env.TYPESAFE_API_KEY
+      || process.env.JEV_API_KEY
+      || headers?.['x-jev-key']
+      || ''
+    ).trim();
+  }
+
+  function jevClientFor(apiKey) {
+    return createJevClient({
+      apiKey,
+      model: jevModel,
+      baseUrl: jevBaseUrl,
+      fetchImpl: jevFetch || fetch
+    });
+  }
 
   /** Attach the airport table of the flight's profile so the tracker/demo can compute distances. */
   async function withAirports(ctx) {
@@ -315,7 +375,7 @@ export function createAcarsServer({
   }
 
   /** Arm IOC for the tracker's current flight. The schedule is fixed once, so it survives reconnects. */
-  function armIoc(context = {}) {
+  async function armIoc(context = {}, headers = null) {
     const flight = tracker.armedFlight;
     if (!flight) {
       ioc.disarm();
@@ -332,13 +392,128 @@ export function createAcarsServer({
       dayNight: context.dayNight || 'DAY',
       sectorMin: blockMin
     };
+
+    const aiEnabled = Boolean(context.aiDecisions);
+    const apiKey = aiEnabled ? jevKeyFromHeaders(headers) : '';
+    const jevSummary = {
+      enabled: aiEnabled,
+      armKey: seedBase,
+      assisted: false,
+      reused: false,
+      calls: 0,
+      model: null,
+      reason: aiEnabled ? null : 'off',
+      fallbackReason: null,
+      usedOn: 0,
+      answers: null,
+      log: []
+    };
+    let jevWeights = { rateMultipliers: null, severityWeights: null };
+    let aiMeta = null;
+
+    if (aiEnabled && !apiKey) {
+      jevSummary.reason = 'no-key';
+      jevSummary.fallbackReason = 'no-key';
+    } else if (aiEnabled) {
+      const scenarios = OPS_SCENARIOS.filter((s) => (
+        s.implementationTier === 1
+        && !OPS_NON_EVENT_IDS.includes(s.id)
+        && scenarioApplies(s, opsCtx)
+        && (Number(s.gameRate?.[frequency]) || 0) > 0
+      ));
+      const questions = buildQuestions({ scenarios, ctx: { ...opsCtx, frequency } });
+      if (Object.keys(questions).length === 0) {
+        jevSummary.reason = 'no-applicable-scenarios';
+      } else {
+        const cacheKey = `${seedBase}|${frequency}|${jevModel}`;
+        await loadJevAnswers();
+        let answers = null;
+        let answerModel = null;
+        const cached = jevAnswers.entries[cacheKey];
+        if (cached && cached.answers) {
+          // A re-arm or bridge restart reuses the saved answers: same weights, same seeded schedule.
+          answers = cached.answers;
+          answerModel = cached.model || jevModel;
+          jevSummary.reused = true;
+        } else {
+          const client = jevClientFor(apiKey);
+          const result = await client.decide({
+            state: buildJevState({ ...flight, aircraftType: context.aircraftType || 'A21N', blockMin }, {
+              ...opsCtx,
+              delayMin: 0,
+              remainingDutyMin: Number.isFinite(Number(context.remainingDutyMin)) ? Number(context.remainingDutyMin) : null,
+              firedScenarios: [],
+              openDefects: Array.isArray(context.openDefects) ? context.openDefects : []
+            }),
+            questions
+          });
+          jevSummary.calls = result.calls || 0;
+          if (result.ok) {
+            const parsed = parseAnswers(result.answers, questions);
+            const validAnswers = parsed ? Object.values(parsed).filter(Boolean).length : 0;
+            if (validAnswers > 0) {
+              answers = parsed;
+              answerModel = result.model || jevModel;
+              jevAnswers.entries[cacheKey] = { answers, model: answerModel, savedAt: new Date().toISOString() };
+              await saveJevAnswers();
+            } else {
+              jevSummary.fallbackReason = 'invalid-answers';
+              jevSummary.reason = 'invalid-answers';
+            }
+          } else {
+            jevSummary.fallbackReason = result.reason || 'failed';
+            jevSummary.reason = result.reason || 'failed';
+          }
+        }
+        jevSummary.answers = answers;
+        jevSummary.model = answerModel;
+        if (answers) {
+          const adjusted = applyAdjustments({ scenarios, answers });
+          if (adjusted.assisted) {
+            jevWeights = {
+              rateMultipliers: adjusted.rateMultipliers,
+              severityWeights: adjusted.severityWeights
+            };
+            jevSummary.assisted = true;
+            jevSummary.reason = 'ready';
+            aiMeta = {};
+            for (const scenario of scenarios) {
+              const multiplier = adjusted.rateMultipliers[scenario.id];
+              const weights = adjusted.severityWeights[scenario.id];
+              const changedOdds = Number.isFinite(multiplier) && Math.abs(multiplier - 1) > 1e-6;
+              if (!changedOdds && !weights) continue;
+              aiMeta[scenario.id] = {
+                model: answerModel,
+                p: adjusted.plausibility[scenario.id] ?? null,
+                rateMultiplier: Number.isFinite(multiplier) ? multiplier : 1,
+                severityProbabilities: weights || null
+              };
+            }
+            jevSummary.log = jevSummary.reused ? [] : scenarios
+              .filter((scenario) => adjusted.plausibility[scenario.id] != null)
+              .map((scenario) => plausibilityLogEntry({
+                scenarioId: scenario.id,
+                question: questions[`plausibility:${scenario.id}`]?.instructions || '',
+                p: adjusted.plausibility[scenario.id],
+                result: 'armed',
+                armKey: seedBase,
+                ts: new Date().toISOString()
+              }));
+          }
+        }
+      }
+    }
+
     const opsEvents = Array.isArray(context.iocSchedule)
       ? []
       : scheduleOpsEvents({
           rng: mulberry32(seedFrom(`${seedBase}|ops`)),
           frequency,
           flightHours,
-          ctx: opsCtx
+          ctx: opsCtx,
+          rateMultipliers: jevWeights.rateMultipliers,
+          severityWeights: jevWeights.severityWeights,
+          aiMeta
         });
     // The legacy scheduler still owns FUEL_LEAK_INFLIGHT; MEDICAL is replaced by the catalogue's
     // MED_INFLIGHT_EMERGENCY scenario and is filtered out to avoid a double medical event.
@@ -353,6 +528,7 @@ export function createAcarsServer({
     const scheduled = Array.isArray(context.iocSchedule)
       ? context.iocSchedule
       : [...opsEvents, ...legacyEvents].sort((a, b) => (a.triggerProgressPct - b.triggerProgressPct) || a.id.localeCompare(b.id));
+    jevSummary.usedOn = scheduled.filter((e) => e.aiAssisted).length;
 
     ioc.arm({
       events: scheduled,
@@ -376,7 +552,8 @@ export function createAcarsServer({
         // useless. Allow unknowns only while the dataset is absent; the seed restores strict minima.
         allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
       },
-      rng: mulberry32(seedFrom(`${seedBase}|monitor`))
+      rng: mulberry32(seedFrom(`${seedBase}|monitor`)),
+      jev: jevSummary
     });
     tracker.setIocSchedule(ioc.getSnapshot().events);
     for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
@@ -509,7 +686,7 @@ export function createAcarsServer({
             ...extraDiversionCandidates()
           ]
         });
-        armIoc(body);
+        await armIoc(body, req.headers);
         const payload = buildPayload();
         broadcastEvent('state', payload);
         sendJson(res, 200, payload);
@@ -574,6 +751,92 @@ export function createAcarsServer({
         });
         broadcastEvent('state', buildPayload());
         sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // ---------- JEV (optional AI decision layer) ----------
+    if (pathname === '/api/jev/test' && req.method === 'POST') {
+      try {
+        const apiKey = jevKeyFromHeaders(req.headers);
+        if (!apiKey) {
+          sendJson(res, 200, { ok: false, reason: 'no-key' });
+          return;
+        }
+        const result = await jevClientFor(apiKey).testJevKey();
+        sendJson(res, 200, {
+          ok: Boolean(result.ok),
+          reason: result.reason || null,
+          modelCount: Array.isArray(result.models) ? result.models.length : 0
+        });
+      } catch (err) {
+        sendJson(res, 200, { ok: false, reason: 'unreachable', error: err.message });
+      }
+      return;
+    }
+
+    // One `choice` question at pilot-decision click time; the browser samples with its seeded rng.
+    if (pathname === '/api/ioc/decision' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const entry = getDecisionOutcomes(body.scenarioId, body.decisionId);
+        if (!entry) {
+          sendJson(res, 200, { ok: false, reason: 'no-outcome-table' });
+          return;
+        }
+        if (!body.aiDecisions) {
+          sendJson(res, 200, { ok: false, reason: 'off' });
+          return;
+        }
+        const apiKey = jevKeyFromHeaders(req.headers);
+        if (!apiKey) {
+          sendJson(res, 200, { ok: false, reason: 'no-key' });
+          return;
+        }
+        const question = buildOutcomeQuestion({
+          scenarioId: body.scenarioId,
+          decisionId: body.decisionId,
+          decisionLabel: body.decisionLabel || body.decisionId
+        });
+        if (!question) {
+          sendJson(res, 200, { ok: false, reason: 'no-outcome-table' });
+          return;
+        }
+        const client = jevClientFor(apiKey);
+        const result = await client.decide({
+          state: buildJevState(body.flight || {}, {
+            month: body.month,
+            dayNight: body.dayNight,
+            sectorMin: body.sectorMin,
+            aircraftType: body.aircraftType,
+            delayMin: body.delayMin,
+            remainingDutyMin: body.remainingDutyMin,
+            firedScenarios: body.firedScenarios,
+            openDefects: body.openDefects,
+            scenario: { id: body.scenarioId, title: body.scenarioTitle, severity: body.severity },
+            severity: body.severity
+          }),
+          questions: { outcome: question }
+        });
+        if (!result.ok) {
+          sendJson(res, 200, { ok: false, reason: result.reason || 'unreachable' });
+          return;
+        }
+        const answers = parseAnswers(result.answers, { outcome: question });
+        const answer = answers?.outcome;
+        if (!answer) {
+          sendJson(res, 200, { ok: false, reason: 'invalid-answer' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          model: result.model,
+          choice: answer.choice,
+          probabilities: answer.probabilities,
+          calls: result.calls
+        });
       } catch (err) {
         sendJson(res, 400, { error: err.message });
       }
@@ -661,12 +924,14 @@ export function createAcarsServer({
         } else if (!tracker.armedFlight) {
           tracker.arm({ ...(await defaultDemoContext()), diversionCandidates: extraDiversionCandidates() });
         }
-        armIoc({
+        await armIoc({
           ...(body.flightContext || {}),
+          aiDecisions: Boolean(body.aiDecisions),
+          openDefects: Array.isArray(body.flightContext?.openDefects) ? body.flightContext.openDefects : [],
           iocFrequency: body.iocFrequency || body.flightContext?.iocFrequency || 'normal',
           applyFuelLeak: false,
           allowUnknownOps: body.allowUnknownOps
-        });
+        }, req.headers);
         demoActive = true;
         const tickMs = Number(body.tickMs) > 0 ? Number(body.tickMs) : 600;
         demoRunner = createDemoFlightRunner({
@@ -971,6 +1236,7 @@ export function createAcarsServer({
     openflights,
     async start() {
       await profiles.ensureManifest();
+      await loadJevAnswers();
       await new Promise((resolve) => server.listen(port, host, resolve));
       if (scClient) scClient.start();
       const addr = server.address();

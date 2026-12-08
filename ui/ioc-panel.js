@@ -31,6 +31,24 @@ function decisionsHtml(m, meta) {
     </div>`;
 }
 
+function aiDetailText(ai) {
+  if (!ai || typeof ai !== 'object') return '';
+  const parts = [];
+  if (ai.p != null && Number.isFinite(Number(ai.p))) parts.push(`plausibility p=${Number(ai.p).toFixed(2)}`);
+  if (ai.rateMultiplier != null && Number.isFinite(Number(ai.rateMultiplier)) && Number(ai.rateMultiplier) !== 1) {
+    parts.push(`rate x${Number(ai.rateMultiplier).toFixed(2)}`);
+  }
+  if (ai.severityProbabilities && typeof ai.severityProbabilities === 'object') {
+    const mix = Object.entries(ai.severityProbabilities)
+      .filter(([, v]) => Number.isFinite(Number(v)))
+      .map(([key, v]) => `${key} ${Math.round(Number(v) * 100)}%`)
+      .join(' / ');
+    if (mix) parts.push(`severity ${mix}`);
+  }
+  if (ai.model) parts.push(String(ai.model));
+  return parts.join(' · ');
+}
+
 function messageHtml(m, ctx) {
   const badge = SEVERITY_BADGE[m.severity] || 'badge-neutral';
   const critical = m.severity === 'CRITICAL';
@@ -42,6 +60,13 @@ function messageHtml(m, ctx) {
   const provenance = meta.rateBasis
     ? `<span class="badge badge-neutral mono" title="Data provenance for the scenario rate">${esc(meta.rateBasis)}</span>`
     : '';
+  const aiBadge = meta.aiAssisted
+    ? `<span class="badge badge-gold mono" title="Odds, severity and/or outcome were weighted by the optional Jev decision layer">AI-assisted</span>`
+    : '';
+  const aiText = meta.aiAssisted ? aiDetailText(meta.ai || meta.outcome) : '';
+  const aiDetails = aiText
+    ? `<div class="mono muted" style="font-size:11px;margin-top:4px;">AI INPUT · ${esc(aiText)}</div>`
+    : '';
   const effects = meta.effectsText
     ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">${esc(meta.effectsText)}</div>`
     : '';
@@ -52,12 +77,14 @@ function messageHtml(m, ctx) {
           <span class="badge ${badge}" style="text-transform:uppercase;">${esc(m.severity)}</span>
           ${m.source ? `<span class="badge badge-neutral mono">${esc(m.source)}</span>` : ''}
           ${provenance}
+          ${aiBadge}
           <strong>${esc(m.title)}</strong>
         </div>
         <span class="mono muted" style="font-size:11px;">${esc(metaLine)}</span>
       </div>
       <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(m.body)}</pre>
       ${effects}
+      ${aiDetails}
       ${decisionsHtml(m, meta)}
       ${ack ? `<div style="margin-top:8px;display:flex;justify-content:flex-end;">${ack}</div>` : ''}
     </div>`;

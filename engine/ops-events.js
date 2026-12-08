@@ -127,11 +127,46 @@ function ratesForCatalogue(scenarios, ctx, freq) {
   return rates.map((r) => ({ ...r, rate: Number((r.rate * scale).toFixed(6)) }));
 }
 
-function makeOpsEvent(scenario, rate, rng, seq, causeOf = null) {
-  const severity = pickWeighted(scenario.severity, rng) || 'moderate';
+/**
+ * Optional Jev weights: scale each scenario's rate before the per-flight budget is re-applied, and hand
+ * the blended severity table to the event builder. With no weights the rows are returned untouched, so
+ * the Jev-off schedule is byte-identical to the committed behaviour.
+ */
+function applyJevWeights(rateRows, rateMultipliers, freq, eligibleIds) {
+  if (!rateMultipliers || typeof rateMultipliers !== 'object' || Object.keys(rateMultipliers).length === 0) return rateRows;
+  const cap = OPS_BUDGET.expectedEventsPerFlight[freq];
+  const isEligible = (r) => !eligibleIds || eligibleIds.has(r.id);
+  const multiplierEntries = Object.entries(rateMultipliers)
+    .map(([id, value]) => [id, Number(value)])
+    .filter(([, value]) => Number.isFinite(value) && value > 0);
+  if (multiplierEntries.length === 0 || multiplierEntries.every(([, value]) => value === 1)) return rateRows;
+  const baseTotal = rateRows.reduce((sum, r) => sum + (isEligible(r) ? r.rate : 0), 0);
+  const adjusted = rateRows.map((r) => {
+    const raw = Number(rateMultipliers[r.id]);
+    const multiplier = Number.isFinite(raw) && raw > 0 ? Math.min(3, Math.max(0.25, raw)) : NaN;
+    return isEligible(r) && Number.isFinite(multiplier) ? { ...r, rate: r.rate * multiplier } : r;
+  });
+  const total = adjusted.reduce((sum, r) => sum + (isEligible(r) ? r.rate : 0), 0);
+  // The budget already normalised the catalogue total down to the cap in this case, so normalise the
+  // adjusted total back to the same cap (up or down) and only the relative weights change. When the
+  // catalogue total was below the cap, keep today's "never scale up" rule.
+  const wasBudgeted = Math.abs(baseTotal - cap) < 1e-3;
+  const scale = total > 0 && (total > cap || wasBudgeted) ? cap / total : 1;
+  return adjusted.map((r) => (
+    isEligible(r) ? { ...r, rate: Number((r.rate * scale).toFixed(6)) } : r
+  ));
+}
+
+function sevTableFor(scenario, severityWeights) {
+  const weights = severityWeights?.[scenario.id];
+  return weights && typeof weights === 'object' ? weights : scenario.severity;
+}
+
+function makeOpsEvent(scenario, rate, rng, seq, causeOf = null, options = {}) {
+  const severity = pickWeighted(sevTableFor(scenario, options.severityWeights), rng) || 'moderate';
   const hook = pickHook(scenario.hooks, rng);
   const progress = hookProgress(hook, rng);
-  return {
+  const event = {
     id: `OPS-${scenario.id}-${seq}`,
     type: 'OPS_SCENARIO',
     scenarioId: scenario.id,
@@ -149,7 +184,14 @@ function makeOpsEvent(scenario, rate, rng, seq, causeOf = null) {
     implementationTier: scenario.implementationTier,
     pilotDecisions: (scenario.pilotDecisions || []).map((d) => ({ ...d }))
   };
+  const ai = options.aiMeta?.[scenario.id];
+  if (ai) {
+    event.aiAssisted = true;
+    event.ai = { ...ai };
+  }
+  return event;
 }
+
 
 function conflict(a, b, byId) {
   const sa = byId.get(a.scenarioId);
@@ -204,7 +246,10 @@ export function scheduleOpsEvents({
   frequency = 'normal',
   flightHours = 2,
   ctx = {},
-  catalogue = null
+  catalogue = null,
+  rateMultipliers = null,
+  severityWeights = null,
+  aiMeta = null
 } = {}) {
   const freq = normalizeIocEventFrequency(frequency);
   if (freq === 'off') return [];
@@ -232,6 +277,14 @@ export function scheduleOpsEvents({
     }
   }
 
+  const optionCtx = { severityWeights, aiMeta };
+  if (rateMultipliers && Object.keys(rateMultipliers).length > 0) {
+    const eligibleIds = new Set(rateRows
+      .filter((row) => isEligibleScenario(row.scenario || byId.get(row.id)))
+      .map((row) => row.id));
+    rateRows = applyJevWeights(rateRows, rateMultipliers, freq, eligibleIds);
+  }
+
   let seq = 0;
   const candidates = [];
   for (const row of rateRows) {
@@ -240,7 +293,7 @@ export function scheduleOpsEvents({
     const count = poisson(row.rate, rng, 2);
     for (let i = 0; i < count; i += 1) {
       seq += 1;
-      candidates.push(makeOpsEvent(scenario, row.rate, rng, seq));
+      candidates.push(makeOpsEvent(scenario, row.rate, rng, seq, null, optionCtx));
     }
   }
 
@@ -263,7 +316,7 @@ export function scheduleOpsEvents({
       if ((Number(rng()) || 0) >= probability) continue;
       const rate = rateRows.find((r) => r.id === causeId)?.rate || 0;
       seq += 1;
-      consequences.push(makeOpsEvent(causeScenario, rate, rng, seq, scenario.id));
+      consequences.push(makeOpsEvent(causeScenario, rate, rng, seq, scenario.id, optionCtx));
     }
   }
 

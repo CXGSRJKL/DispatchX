@@ -52,6 +52,8 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       customSimbriefAirframeId: '',
       acarsBridgeUrl: '',
       airlabsApiKey: '',
+      aiDecisions: false,
+      jevApiKey: '',
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
       gsxAutoRefuel: false,
@@ -77,6 +79,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
     },
     opsMessages: [],
     appliedOpsEventIds: [],
+    aiDecisionLog: [],
     visitedAirports: [],
     completedLegIds: [],
     logbook: [],
@@ -233,6 +236,9 @@ export function importCareerJson(jsonStr, profile) {
     appliedOpsEventIds: Array.isArray(parsed.appliedOpsEventIds)
       ? parsed.appliedOpsEventIds.slice(-200)
       : base.appliedOpsEventIds,
+    aiDecisionLog: Array.isArray(parsed.aiDecisionLog)
+      ? parsed.aiDecisionLog.slice(-300)
+      : base.aiDecisionLog,
     bids: { ...base.bids, ...(parsed.bids || {}) },
     fleetState: Array.isArray(parsed.fleetState) && parsed.fleetState.length > 0
       ? parsed.fleetState.map(withMaintenance)

@@ -36,6 +36,7 @@ export class IocFlightMonitor {
     this.airports = {};
     this.airportOps = {};
     this.settings = {};
+    this.jev = null;
     this.events = [];
     this.fired = [];
     this.messages = [];
@@ -58,10 +59,12 @@ export class IocFlightMonitor {
     airports = {},
     airportOps = {},
     settings = {},
-    rng = Math.random
+    rng = Math.random,
+    jev = null
   } = {}) {
     this._reset();
     this.armed = true;
+    this.jev = jev && typeof jev === 'object' ? { ...jev } : null;
     this.flight = {
       profileId: flight.profileId || '',
       legId: flight.legId || '',
@@ -406,7 +409,8 @@ export class IocFlightMonitor {
       },
       opsDelayMin: this.opsDelayMin,
       applyFuelLeakEnabled: Boolean(this.settings.applyFuelLeak),
-      lastApplyFuelLeakKg: this._lastApplyKg
+      lastApplyFuelLeakKg: this._lastApplyKg,
+      jev: this.jev ? { ...this.jev } : null
     };
   }
 }

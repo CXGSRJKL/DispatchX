@@ -6,6 +6,7 @@
  */
 
 import { getOpsScenario } from '../data/ops-scenarios.js';
+import { getDecisionOutcomes, hasDecisionOutcomes } from '../data/ops-decision-outcomes.js';
 import { makeMessage } from './ioc.js';
 import { getMaxFdpMinutes } from './ftl.js';
 import { rankDiversionAirports } from './diversion.js';
@@ -154,7 +155,8 @@ export function buildOpsVars({ flight = {}, effects = {} } = {}) {
 export function decorateOpsDecisions(scenarioId, decisions = []) {
   const honoured = IMPLEMENTED_OPS_DECISIONS[scenarioId] || [];
   return (Array.isArray(decisions) ? decisions : []).map((d) => {
-    const implemented = d.id === 'ACKNOWLEDGE' || honoured.includes(d.id);
+    // A decision is simulated when either a legacy implementation exists or an outcome table was added.
+    const implemented = d.id === 'ACKNOWLEDGE' || honoured.includes(d.id) || hasDecisionOutcomes(scenarioId, d.id);
     return {
       id: d.id,
       label: implemented ? d.label : `${d.label} (advice only)`,
@@ -236,7 +238,9 @@ export function buildOpsEventMessage(event, ctx = {}) {
       vars,
       decisions,
       delayMin: sumOpsDelayMin(effects),
-      causeOf: event.causeOf || null
+      causeOf: event.causeOf || null,
+      aiAssisted: Boolean(event.aiAssisted),
+      ai: event.ai || null
     }
   });
 }
@@ -256,30 +260,54 @@ export function opsMetaForEvent(event, ctx = {}) {
     vars: buildOpsVars({ flight: ctx.flight, effects }),
     decisions: decorateOpsDecisions(scenario.id, event.pilotDecisions || scenario.pilotDecisions || []),
     delayMin: sumOpsDelayMin(effects),
-    causeOf: event.causeOf || null
+    causeOf: event.causeOf || null,
+    aiAssisted: Boolean(event.aiAssisted),
+    ai: event.ai || null
   };
 }
 
 /**
  * Record a pilot decision on an ops message and produce the follow-up IOC message.
- * Unimplemented consequences are labelled, never faked.
+ * Unimplemented consequences are labelled, never faked. Table-backed decisions also carry the sampled
+ * outcome (saved on the message so a reload cannot reroll it) and its display effects.
  */
-export function resolveOpsDecision(message, decisionId, { dateStr = null, flight = null } = {}) {
+export function resolveOpsDecision(message, decisionId, { dateStr = null, flight = null, outcome = null } = {}) {
   const meta = message?.meta;
   if (!meta || !Array.isArray(meta.decisions)) return null;
   const decision = meta.decisions.find((d) => d.id === decisionId);
   if (!decision) return null;
   const scenario = getOpsScenario(meta.scenarioId);
+  const tableEntry = getDecisionOutcomes(meta.scenarioId, decisionId);
+  const outcomeDef = outcome?.key ? tableEntry?.outcomes?.[outcome.key] || null : null;
+  const savedOutcome = outcomeDef
+    ? {
+        key: outcome.key,
+        label: outcomeDef.label || outcome.key,
+        effects: { ...outcomeDef.effects },
+        ioc: outcomeDef.ioc || '',
+        aiAssisted: Boolean(outcome.aiAssisted),
+        model: outcome.model || null,
+        probabilities: outcome.probabilities ? { ...outcome.probabilities } : null
+      }
+    : null;
   const updated = {
     ...message,
-    meta: { ...meta, decision: { id: decision.id, label: decision.label, implemented: decision.implemented } }
+    meta: {
+      ...meta,
+      decision: { id: decision.id, label: decision.label, implemented: decision.implemented },
+      ...(savedOutcome ? { outcome: savedOutcome } : {})
+    }
   };
-  const template = decision.implemented
-    ? (scenario?.messageTemplates?.ioc_advice || scenario?.messageTemplates?.ioc_resolution || decision.consequences)
-    : null;
-  const body = decision.implemented
-    ? `${applyTemplate(template, meta.vars || {})} DECISION: ${decision.label}.`
-    : `DECISION RECORDED: ${decision.label}. NO SIMULATED CONSEQUENCE — ADVICE ONLY.`;
+  let body;
+  if (savedOutcome) {
+    const effectsText = opsEffectsText(savedOutcome.effects);
+    body = `${applyTemplate(savedOutcome.ioc, meta.vars || {})} OUTCOME: ${savedOutcome.label}.${effectsText ? ` ${effectsText}.` : ''} DECISION: ${decision.label}.`;
+  } else if (decision.implemented) {
+    const template = scenario?.messageTemplates?.ioc_advice || scenario?.messageTemplates?.ioc_resolution || decision.consequences;
+    body = `${applyTemplate(template, meta.vars || {})} DECISION: ${decision.label}.`;
+  } else {
+    body = `DECISION RECORDED: ${decision.label}. NO SIMULATED CONSEQUENCE — ADVICE ONLY.`;
+  }
   const followUp = makeMessage({
     source: 'IOC',
     severity: decision.implemented ? 'INFO' : 'ADVISORY',
@@ -288,12 +316,17 @@ export function resolveOpsDecision(message, decisionId, { dateStr = null, flight
     reg: message.reg || flight?.aircraftReg || '',
     flight: message.flight || flight?.flightNumber || '',
     dateStr: dateStr || message.dateStr || '',
-    kind: `ops-decision:${meta.scenarioId}:${decision.id}`,
+    kind: `ops-decision:${meta.scenarioId}:${decision.id}:${savedOutcome?.key || 'none'}`,
     key: `ioc:${message.id}:decision:${decision.id}`,
     meta: {
       scenarioId: meta.scenarioId,
       decision: decision.id,
-      implemented: decision.implemented
+      implemented: decision.implemented,
+      ...(savedOutcome ? {
+        outcome: savedOutcome,
+        outcomeDelayMin: sumOpsDelayMin(savedOutcome.effects),
+        aiAssisted: savedOutcome.aiAssisted
+      } : {})
     }
   });
   return { updated, followUp };
