@@ -207,6 +207,31 @@ When **Traffic-aware congestion events** is on (Settings, default on), the bridg
 - If there is no traffic in the sim, or in demo mode, the schedule is identical to having the setting off.
 - The thresholds are tuned by hand and haven't been tested in the live sim yet.
 
+### Flight-data monitoring (FDM)
+
+Every ACARS-tracked flight is reviewed the way an airline's flight-data programme would review it. Each event is graded **CAUTION** (1 point) or **WARNING** (3 points):
+
+| Event | Caution | Warning |
+|---|---|---|
+| Hard landing (first contact; a bounce keeps the firmest) | ≥ 450 fpm or ≥ 1.8 g | ≥ 600 fpm or ≥ 2.6 g → hard-landing inspection |
+| Bounced landing | any | — |
+| Tail-strike risk (pitch at rotation or touchdown) | type limit − 2° | type limit (A321neo 9.7°) → tail-strike inspection |
+| Unstable at 1,000 ft (gear, landing flaps, sink > 1,000 fpm) | yes | — |
+| Still unstable at 500 ft | — | yes |
+| High sink rate below 1,000 ft (2 s) | ≥ 1,200 fpm | ≥ 1,500 fpm |
+| Overspeed | any | ≥ 3 s → overspeed inspection |
+| Stall warning (1 s) | — | yes |
+| Bank angle (2 s) | ≥ 33° | ≥ 45° |
+| Taxi speed (> 30 kt in a turn, > 35 kt straight) | yes | — |
+
+- **Go-arounds aren't penalised.** A go-around from an unstable approach marks those approach events RESOLVED (0 points) and is logged as a go-around.
+- **Data quality comes first.** Events near a sim pause, a sim rate other than 1×, a slew or position jump, a telemetry gap of more than 3 s, or a one-sample pitch or bank spike are marked INDETERMINATE: they're shown, but score nothing and raise no inspection.
+- **Consequences:** a VALID WARNING hard landing, tail strike or overspeed raises a NO-GO conditional inspection (ATA 05) on the tail. Maintenance Control then handles it like any other defect. The PIREP remarks, the logbook and an **FDM** message in the IOC inbox (with a small trace of each event) show the review. The career keeps a safety record: flights reviewed, clean flights, points per 10 flights, warnings and cautions.
+- **Demo flights** are graded for practice but don't raise inspections or count toward the record.
+- **Sources:** g, pitch, bank, flap lever, gear lever, overspeed and stall warning come from a separate SimConnect stream. Peak g between samples is kept, so a touchdown spike isn't missed. If any of these are missing, that check simply switches off.
+
+The limits are DispatchX simulation defaults based on public references, not any airline's FDM programme. They haven't been checked against the live sim yet.
+
 ### Career modes
 
 *Fleet & Settings → Career mode*:

@@ -9,6 +9,19 @@
  */
 
 import { calcDistanceAndBearing } from './loadsheet.js';
+import { createFdmMonitor, fdmSummaryText } from './flight-data-events.js';
+
+/** Light FDM view for live snapshots (no traces). */
+function fdmLight(report) {
+  if (!report) return null;
+  return {
+    grade: report.grade,
+    points: report.points,
+    provisional: report.provisional,
+    counts: { ...report.counts },
+    events: report.events.map((e) => ({ id: e.id, code: e.code, label: e.label, level: e.level, status: e.status, value: e.value, unit: e.unit }))
+  };
+}
 
 export const ACARS_PHASES = {
   IDLE: 'IDLE',
@@ -94,6 +107,8 @@ export class AcarsFlightTracker {
     this._airborneDebounce = 0;
     this._recentAirVs = [];
     this._bounceVs = [];
+    this.fdm = null;
+    this.fdmReport = null;
   }
 
   arm(flightContext) {
@@ -130,6 +145,7 @@ export class AcarsFlightTracker {
       loadFactorPct: Number(flightContext.loadFactorPct) || 0,
       dateStr: flightContext.dateStr || new Date().toISOString().slice(0, 10)
     };
+    this.fdm = createFdmMonitor({ aircraftType: flightContext.aircraftType || '' });
     this.phase = ACARS_PHASES.PREFLIGHT;
     return this.getSnapshot();
   }
@@ -178,7 +194,26 @@ export class AcarsFlightTracker {
     return Math.round(clamp(mostNegative, -1800, -30));
   }
 
+  /** Feed one telemetry tick: OOOI state machine first, then flight-data monitoring. */
   ingestTelemetry(sample) {
+    const phaseBefore = this.phase;
+    const result = this._ingestCore(sample);
+    const tracking = this.fdm && this.armedFlight && phaseBefore !== ACARS_PHASES.IDLE && phaseBefore !== ACARS_PHASES.ON_BLOCKS;
+    if (tracking) this.fdm.ingest(sample, this.phase);
+    if (result.justCompletedPirep && this.fdm) {
+      const report = this.fdm.finish();
+      this.fdmReport = report;
+      const pirep = result.justCompletedPirep;
+      pirep.fdm = report;
+      pirep.remarks = `${pirep.remarks} · ${fdmSummaryText(report)}`;
+      this.completedPirep = pirep;
+      return { state: this.getSnapshot(), justCompletedPirep: pirep };
+    }
+    if (tracking) result.state = this.getSnapshot();
+    return result;
+  }
+
+  _ingestCore(sample) {
     const ts = Number(sample.timestampMs) || Date.now();
     const iso = new Date(ts).toISOString();
     const lat = Number(sample.lat) || 0;
@@ -416,6 +451,7 @@ export class AcarsFlightTracker {
         fired: this.firedIocEvents.map((e) => ({ ...e }))
       },
       opsDelayMin: this.opsDelayMin,
+      fdm: fdmLight(this.fdmReport || (this.fdm ? this.fdm.snapshot() : null)),
       completedPirep: this.completedPirep ? { ...this.completedPirep } : null
     };
   }

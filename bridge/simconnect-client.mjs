@@ -27,6 +27,10 @@ const TRAFFIC_DEFINITION_ID = 7;
 const TRAFFIC_REQUEST_BASE = 1000;
 const TRAFFIC_SIMOBJECT_AIRCRAFT = 2;
 const TRAFFIC_MAX_OBJECTS = 2000;
+// Flight-data monitoring parameters live in their own definition: an unrecognised SimVar there can
+// never misalign the main telemetry block.
+const FDM_DEFINITION_ID = 8;
+const FDM_REQUEST_ID = 8;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
@@ -47,6 +51,7 @@ export class SimConnectClient {
     this._trafficRequests = new Map();
     this._trafficSeq = 0;
     this._trafficReady = false;
+    this._fdm = null;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
 
@@ -197,6 +202,59 @@ export class SimConnectClient {
     } catch {
       this._trafficReady = false;
     }
+  }
+
+  _registerFdm(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'G FORCE', 'GForce', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'PLANE PITCH DEGREES', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'PLANE BANK DEGREES', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'FLAPS HANDLE INDEX', 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'FLAPS NUM HANDLE POSITIONS', 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'GEAR HANDLE POSITION', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'OVERSPEED WARNING', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'STALL WARNING', 'Bool', SimConnectDataType.INT32);
+      handle.requestDataOnSimObject(FDM_REQUEST_ID, FDM_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.VISUAL_FRAME);
+    } catch {
+      this._fdm = null;
+    }
+  }
+
+  _handleFdmData(recvData) {
+    try {
+      const buf = recvData.data;
+      const gForce = buf.readFloat64();
+      const pitch = buf.readFloat64();
+      const bank = buf.readFloat64();
+      const flapsIndex = buf.readFloat64();
+      const flapsPositions = buf.readFloat64();
+      const gearDown = buf.readInt32() !== 0;
+      const overspeed = buf.readInt32() !== 0;
+      const stallWarning = buf.readInt32() !== 0;
+      const prevPeak = this._fdm?.gPeak;
+      this._fdm = {
+        // Peak g since the last telemetry emit, so a touchdown spike between 5 Hz samples is kept.
+        gPeak: Number.isFinite(prevPeak) ? Math.max(prevPeak, gForce) : gForce,
+        // MSFS reports pitch as negative nose-up; FDM uses positive nose-up.
+        pitchDeg: -pitch,
+        bankDeg: bank,
+        flapsIndex,
+        flapsPositions,
+        gearDown,
+        overspeed,
+        stallWarning
+      };
+    } catch {
+      // Malformed packet: FDM fields are simply absent from the next sample.
+    }
+  }
+
+  _takeFdmFields() {
+    if (!this._fdm) return {};
+    const { gPeak, ...rest } = this._fdm;
+    this._fdm = { ...this._fdm, gPeak: undefined };
+    return { ...rest, gForce: Number.isFinite(gPeak) ? gPeak : undefined };
   }
 
   _handleTrafficData(recvData) {
@@ -401,6 +459,7 @@ export class SimConnectClient {
     this._registerGsx(handle, sc);
     this._registerFuelTanks(handle, sc);
     this._registerTraffic(handle, sc);
+    this._registerFdm(handle, sc);
     handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
@@ -418,6 +477,10 @@ export class SimConnectClient {
       }
       if (recvData.requestID === FUEL_TANK_REQUEST_ID) {
         this._handleFuelTankData(recvData);
+        return;
+      }
+      if (recvData.requestID === FDM_REQUEST_ID) {
+        this._handleFdmData(recvData);
         return;
       }
       if (recvData.requestID !== REQUEST_ID) return;
@@ -463,7 +526,8 @@ export class SimConnectClient {
           fuelWeightKg: fuelLbs * LBS_TO_KG,
           simRate,
           aircraftTitle,
-          paused: this._paused
+          paused: this._paused,
+          ...this._takeFdmFields()
         });
       } catch {
         // Ignore malformed frame packets
@@ -478,6 +542,7 @@ export class SimConnectClient {
       this._gsxState = null;
       this._tankGallons = null;
       this._trafficReady = false;
+      this._fdm = null;
       this._failTrafficRequests();
       this._simName = '';
       if (this._running) {

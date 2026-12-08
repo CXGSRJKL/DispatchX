@@ -9,6 +9,7 @@
  */
 
 import { SEVERITY_BADGE } from '../engine/ioc.js';
+import { renderFdmEvents } from './fdm-view.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (s) => (s ? String(s) : '—');
@@ -85,6 +86,7 @@ function messageHtml(m, ctx) {
       <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(m.body)}</pre>
       ${effects}
       ${aiDetails}
+      ${meta.fdm ? renderFdmEvents(meta.fdm) : ''}
       ${decisionsHtml(m, meta)}
       ${ack ? `<div style="margin-top:8px;display:flex;justify-content:flex-end;">${ack}</div>` : ''}
     </div>`;

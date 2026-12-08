@@ -1336,6 +1336,7 @@ function renderAcarsPanelContent(release) {
       <div class="acars-cell"><div class="acars-cell-label">ON (Touchdown)</div><div class="acars-cell-val">${formatUtcShort(oooi.onIso)}${tr.landingRateFpm != null ? ` · ${tr.landingRateFpm} fpm` : ''}</div></div>
       <div class="acars-cell"><div class="acars-cell-label">IN (Engines Off)</div><div class="acars-cell-val">${formatUtcShort(oooi.inIso)}</div></div>
     </div>
+    ${tr.fdm && tr.fdm.events.length > 0 ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">FLIGHT DATA ${tr.fdm.provisional ? '(LIVE)' : ''}: ${tr.fdm.events.map((e) => esc(`${e.label} ${e.status === 'VALID' ? e.level : e.status}`)).join(' · ')}</div>` : ''}
   `;
 
   document.getElementById('acars-auto-pirep-toggle')?.addEventListener('change', (e) => {
@@ -2181,6 +2182,9 @@ function renderLogbookTab() {
   const avgLf = s.sectorsFlown > 0 ? Math.round(s.totalLoadFactorSum / s.sectorsFlown) : 0;
   const avgRate = s.sectorsFlown > 0 ? Math.round(s.landingRateSum / s.sectorsFlown) : 0;
   const onTimePct = s.sectorsFlown > 0 ? Math.round((s.onTimeCount / s.sectorsFlown) * 100) : 100;
+  const fdmStats = { flights: 0, clean: 0, points: 0, warnings: 0, cautions: 0, ...(s.fdm || {}) };
+  const cleanPct = fdmStats.flights > 0 ? Math.round((fdmStats.clean / fdmStats.flights) * 100) : null;
+  const pointsPer10 = fdmStats.flights > 0 ? ((fdmStats.points / fdmStats.flights) * 10).toFixed(1) : null;
 
   const unlockCardsHtml = Object.values(profile.fleets).map((fl) => {
     const unlocked = s.totalHours >= fl.unlockHours && fl.active;
@@ -2232,7 +2236,7 @@ function renderLogbookTab() {
       <td class="mono">${e.landingRateFpm} fpm</td>
       <td class="mono">${e.paxCount} pax (${e.loadFactorPct}%)</td>
       <td><span class="badge ${e.onTime ? 'badge-success' : 'badge-warn'}">${e.onTime ? 'ON TIME' : 'DELAYED'}</span></td>
-      <td class="muted">${e.remarks || '—'}${e.opsDelayMin ? ` <span class="badge badge-warn mono">OPS +${e.opsDelayMin}m</span>` : ''}${e.diverted ? ` <span class="badge badge-danger mono">DIVERTED${e.divertReason ? ` · ${e.divertReason}` : ''}</span>` : ''}</td>
+      <td class="muted">${e.remarks || '—'}${e.opsDelayMin ? ` <span class="badge badge-warn mono">OPS +${e.opsDelayMin}m</span>` : ''}${e.diverted ? ` <span class="badge badge-danger mono">DIVERTED${e.divertReason ? ` · ${e.divertReason}` : ''}</span>` : ''}${e.fdm ? ` <span class="badge ${e.fdm.grade === 'REPORTABLE' ? 'badge-danger' : e.fdm.grade === 'MINOR' ? 'badge-warn' : 'badge-success'} mono">FDM ${esc(e.fdm.grade)}${e.fdm.points ? ` · ${esc(e.fdm.points)} PTS` : ''}</span>` : ''}</td>
     </tr>
   `).join('');
 
@@ -2256,6 +2260,13 @@ function renderLogbookTab() {
       <div class="kpi-card"><div class="kpi-label">Passengers / Freight</div><div class="kpi-val mono">${s.paxCarried.toLocaleString()} / ${(s.cargoKgCarried / 1000).toFixed(1)}t</div></div>
       <div class="kpi-card"><div class="kpi-label">Avg LF / Touchdown</div><div class="kpi-val mono">${avgLf}% / ${avgRate} fpm</div></div>
       <div class="kpi-card"><div class="kpi-label">Network Stamps / OTP</div><div class="kpi-val mono">${state.visitedAirports.length} / ${outstations.length} (${onTimePct}%)</div></div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:16px;">
+      <div class="kpi-card"><div class="kpi-label">FDM Flights Reviewed</div><div class="kpi-val mono">${fdmStats.flights}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Clean Flights</div><div class="kpi-val mono">${cleanPct == null ? '—' : `${cleanPct}%`}</div></div>
+      <div class="kpi-card"><div class="kpi-label">FDM Points / 10 Flights</div><div class="kpi-val mono">${pointsPer10 ?? '—'}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Warnings / Cautions</div><div class="kpi-val mono">${fdmStats.warnings} / ${fdmStats.cautions}</div></div>
     </div>
 
     <div class="grid-2">

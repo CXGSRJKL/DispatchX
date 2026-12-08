@@ -4,9 +4,64 @@
  */
 
 import { getActiveFleet, buildDefaultRanks } from './profile.js';
-import { rollPostFlightDefects, withMaintenance, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
+import { rollPostFlightDefects, spawnDefect, withMaintenance, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
+import { fdmInspections } from './flight-data-events.js';
 import { runMaintenanceControl } from './maintenance-control.js';
-import { pushMessages } from './ioc.js';
+import { makeMessage, pushMessages } from './ioc.js';
+
+const EMPTY_FDM_STATS = Object.freeze({ flights: 0, clean: 0, points: 0, warnings: 0, cautions: 0 });
+
+/** Keep the logbook copy of an FDM report small: events with their traces, no provisional state. */
+function fdmLogEntry(report) {
+  if (!report || !Array.isArray(report.events)) return null;
+  return {
+    grade: report.grade,
+    points: Number(report.points) || 0,
+    counts: { ...report.counts },
+    events: report.events.slice(0, 20).map((e) => ({
+      id: e.id,
+      code: e.code,
+      label: e.label,
+      level: e.level,
+      status: e.status,
+      value: e.value,
+      unit: e.unit,
+      limit: e.limit,
+      phase: e.phase,
+      aglFt: e.aglFt,
+      reasons: [...(e.reasons || [])],
+      dataQuality: [...(e.dataQuality || [])],
+      points: Number(e.points) || 0,
+      trace: e.trace ? { param: e.trace.param, onsetIndex: e.trace.onsetIndex, values: (e.trace.values || []).slice(0, 40) } : null
+    }))
+  };
+}
+
+function fdmMessage(pirep, fdm, inspections) {
+  const lines = fdm.events
+    .filter((e) => e.level !== 'INFO' || e.status !== 'VALID')
+    .map((e) => `${e.label.toUpperCase()}: ${e.status === 'VALID' ? e.level : e.status}${Number.isFinite(Number(e.value)) ? ` (${Math.abs(Number(e.value))} ${e.unit.toUpperCase()})` : ''}${e.reasons?.length ? ` — ${e.reasons.join(', ')}` : ''}`);
+  const goArounds = fdm.events.filter((e) => e.code === 'GO_AROUND').length;
+  const body = [
+    `FLIGHT DATA REVIEW ${pirep.flightNumber} ${pirep.orig}-${pirep.dest}: ${fdm.grade}, ${fdm.points} POINTS.`,
+    ...lines,
+    goArounds ? `GO-AROUND FLOWN ${goArounds}X — NOTED, NOT PENALISED.` : '',
+    inspections.length ? `MAINTENANCE NOTIFIED: ${inspections.map((i) => i.code).join(', ')} BEFORE NEXT FLIGHT.` : '',
+    fdm.grade === 'REPORTABLE' ? 'PLEASE SUBMIT A SAFETY REPORT FOR THE WARNING EVENT(S).' : ''
+  ].filter(Boolean).join(' ');
+  return makeMessage({
+    source: 'FDM',
+    severity: fdm.grade === 'REPORTABLE' ? 'WARNING' : (fdm.grade === 'MINOR' ? 'ADVISORY' : 'INFO'),
+    title: `FLIGHT DATA — ${pirep.flightNumber} ${fdm.grade}`,
+    body,
+    reg: pirep.aircraftReg || '',
+    flight: pirep.flightNumber || '',
+    dateStr: pirep.dateStr || '',
+    kind: 'fdm-review',
+    key: `fdm:${pirep.legId || pirep.flightNumber}:${pirep.oooi?.inIso || pirep.dateStr}`,
+    meta: { fdm }
+  });
+}
 
 export const DEFAULT_RANKS = buildDefaultRanks(['A21N']);
 
@@ -76,7 +131,8 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       totalLoadFactorSum: 0,
       landingRateSum: 0,
       onTimeCount: 0,
-      tankerSavingsUsd: 0
+      tankerSavingsUsd: 0,
+      fdm: { ...EMPTY_FDM_STATS }
     },
     opsMessages: [],
     appliedOpsEventIds: [],
@@ -124,6 +180,9 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
   const firstTimeLogged = !pirep.legId || !state.completedLegIds.includes(pirep.legId);
   let defectsRaised = [];
   const maintenanceMessages = [];
+  // Flight-data review: demo flights are graded for practice but never raise inspections or count.
+  const fdm = firstTimeLogged && pirep.source !== 'MSFS_ACARS_DEMO' ? fdmLogEntry(pirep.fdm) : null;
+  const inspections = fdm ? fdmInspections(fdm) : [];
   const autoEngineering = state.pilot?.engineeringMode === 'automatic';
   const updatedFleet = state.fleetState.map((ac) => {
     if (ac.reg !== pirep.aircraftReg) return ac;
@@ -133,6 +192,13 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
       hours: Number((ac.hours + actualBlockMin / 60).toFixed(1))
     };
     if (firstTimeLogged) {
+      for (const inspection of inspections) {
+        const spawned = spawnDefect(flown, { code: inspection.code, dateStr: pirep.dateStr, legId: pirep.legId });
+        if (spawned.defect) {
+          flown = spawned.aircraft;
+          defectsRaised.push(spawned.defect);
+        }
+      }
       const result = rollPostFlightDefects(flown, {
         rng,
         dateStr: pirep.dateStr,
@@ -141,7 +207,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
         fleetCode: ac.fleet
       });
       flown = result.aircraft;
-      defectsRaised = result.raised;
+      defectsRaised = [...defectsRaised, ...result.raised];
       if (autoEngineering) {
         const controlled = runMaintenanceControl(flown, { rng, dateStr: pirep.dateStr });
         flown = controlled.aircraft;
@@ -187,6 +253,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
         }))
       : [],
     remarks: (pirep.remarks || '').trim(),
+    fdm: fdmLogEntry(pirep.fdm),
     defectsRaised: defectsRaised.map((d) => ({ id: d.id, title: d.title, repeat: d.repeat }))
   };
 
@@ -201,13 +268,22 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
       totalLoadFactorSum: state.careerStats.totalLoadFactorSum + loadFactorPct,
       landingRateSum: state.careerStats.landingRateSum + landingRateFpm,
       onTimeCount: state.careerStats.onTimeCount + (entry.onTime ? 1 : 0),
-      tankerSavingsUsd: Number(((state.careerStats.tankerSavingsUsd || 0) + entry.tankerSavingUsd).toFixed(2))
+      tankerSavingsUsd: Number(((state.careerStats.tankerSavingsUsd || 0) + entry.tankerSavingUsd).toFixed(2)),
+      fdm: fdm
+        ? {
+            flights: (state.careerStats.fdm?.flights || 0) + 1,
+            clean: (state.careerStats.fdm?.clean || 0) + (fdm.grade === 'CLEAN' ? 1 : 0),
+            points: (state.careerStats.fdm?.points || 0) + fdm.points,
+            warnings: (state.careerStats.fdm?.warnings || 0) + (fdm.counts?.warning || 0),
+            cautions: (state.careerStats.fdm?.cautions || 0) + (fdm.counts?.caution || 0)
+          }
+        : { ...EMPTY_FDM_STATS, ...(state.careerStats.fdm || {}) }
     },
     visitedAirports: Array.from(visitedSet),
     completedLegIds: Array.from(completedSet),
     logbook: [entry, ...state.logbook],
-    opsMessages: maintenanceMessages.length > 0
-      ? pushMessages(state.opsMessages, maintenanceMessages)
+    opsMessages: maintenanceMessages.length > 0 || fdm
+      ? pushMessages(state.opsMessages, [...(fdm ? [fdmMessage(pirep, fdm, inspections)] : []), ...maintenanceMessages])
       : (Array.isArray(state.opsMessages) ? state.opsMessages : []),
     fleetState: updatedFleet
   };

@@ -7,7 +7,7 @@
 
 export const OPS_MESSAGE_CAP = 100;
 export const OPS_SEVERITIES = ['INFO', 'ADVISORY', 'WARNING', 'CRITICAL'];
-export const OPS_SOURCES = ['IOC', 'MX'];
+export const OPS_SOURCES = ['IOC', 'MX', 'FDM'];
 
 export const SEVERITY_BADGE = {
   INFO: 'badge-neutral',
