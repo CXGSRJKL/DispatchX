@@ -249,7 +249,8 @@ export function scheduleOpsEvents({
   catalogue = null,
   rateMultipliers = null,
   severityWeights = null,
-  aiMeta = null
+  aiMeta = null,
+  rateBoost = null
 } = {}) {
   const freq = normalizeIocEventFrequency(frequency);
   if (freq === 'off') return [];
@@ -283,6 +284,14 @@ export function scheduleOpsEvents({
       .filter((row) => isEligibleScenario(row.scenario || byId.get(row.id)))
       .map((row) => row.id));
     rateRows = applyJevWeights(rateRows, rateMultipliers, freq, eligibleIds);
+  }
+  // Late-decided scenarios (traffic-aware arrival holding) are armed above their budgeted rate and
+  // thinned by the monitor when they come due, so the boost is applied after the budget on purpose.
+  if (rateBoost && typeof rateBoost === 'object') {
+    rateRows = rateRows.map((row) => {
+      const boost = Number(rateBoost[row.id]);
+      return Number.isFinite(boost) && boost > 1 ? { ...row, rate: Number((row.rate * boost).toFixed(6)) } : row;
+    });
   }
 
   let seq = 0;

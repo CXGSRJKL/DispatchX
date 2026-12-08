@@ -31,6 +31,18 @@ import {
   plausibilityLogEntry
 } from '../engine/decision-provider.js';
 import { createJevClient } from './jev-client.mjs';
+import {
+  ARRIVAL_BOOST,
+  TRAFFIC_RADIUS_M,
+  TRAFFIC_SCENARIOS,
+  arrivalKeepProbability,
+  combineMultipliers,
+  departureTrafficMultipliers,
+  haversineKm,
+  summarizeAirportTraffic,
+  trafficLevel,
+  trafficText
+} from '../engine/traffic-density.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
@@ -168,7 +180,10 @@ export function createAcarsServer({
   jevFetch = null,
   jevAnswerPath = path.join(path.dirname(careerFilePath), 'jev-answers.json'),
   jevBaseUrl = process.env.JEV_BASE_URL || undefined,
-  jevModel = process.env.JEV_MODEL || JEV_DEFAULT_MODEL
+  jevModel = process.env.JEV_MODEL || JEV_DEFAULT_MODEL,
+  trafficSource = null,
+  trafficArmPath = path.join(path.dirname(careerFilePath), 'traffic-arm.json'),
+  trafficPollMs = 30000
 } = {}) {
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
@@ -216,6 +231,84 @@ export function createAcarsServer({
       baseUrl: jevBaseUrl,
       fetchImpl: jevFetch || fetch
     });
+  }
+
+  // ---------- Traffic-aware congestion ----------
+  // Read-only view of the simulator's other aircraft. The arm-time origin picture is saved per flight
+  // (like the Jev answers) so a re-arm or bridge restart rebuilds the identical schedule.
+  const trafficArm = { loaded: false, entries: {} };
+  let trafficAware = false;
+  let latestTraffic = null; // { atMs, aircraft }
+  let lastUserPoint = null;
+  let trafficPollTimer = null;
+  const TRAFFIC_FRESH_MS = 120000;
+  const TRAFFIC_DEST_RANGE_KM = 140;
+
+  async function loadTrafficArm() {
+    if (trafficArm.loaded) return;
+    trafficArm.loaded = true;
+    try {
+      const parsed = JSON.parse(await fs.readFile(trafficArmPath, 'utf8'));
+      if (parsed && typeof parsed.entries === 'object' && parsed.entries) trafficArm.entries = parsed.entries;
+    } catch {
+      // No saved pictures yet.
+    }
+  }
+  async function saveTrafficArm() {
+    try {
+      const keys = Object.keys(trafficArm.entries);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete trafficArm.entries[key];
+      await fs.mkdir(path.dirname(trafficArmPath), { recursive: true });
+      const tmpPath = `${trafficArmPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: trafficArm.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, trafficArmPath);
+    } catch {
+      // Best effort; the in-memory picture still serves this session.
+    }
+  }
+
+  async function readTraffic() {
+    try {
+      const source = trafficSource || (() => (scClient ? scClient.sampleTraffic({ radiusM: TRAFFIC_RADIUS_M }) : null));
+      const aircraft = await source();
+      if (!Array.isArray(aircraft)) return null;
+      latestTraffic = { atMs: Date.now(), aircraft };
+      return latestTraffic;
+    } catch {
+      return null;
+    }
+  }
+
+  function ensureTrafficPolling() {
+    if (trafficPollTimer || !(trafficPollMs > 0)) return;
+    trafficPollTimer = setInterval(() => {
+      if (trafficAware && ioc.armed && !demoActive) readTraffic();
+    }, trafficPollMs);
+    trafficPollTimer.unref?.();
+  }
+
+  function airportPoint(code) {
+    const ap = tracker.airportDb?.[code];
+    return ap && Number.isFinite(Number(ap.lat)) && Number.isFinite(Number(ap.lon))
+      ? { lat: Number(ap.lat), lon: Number(ap.lon) }
+      : null;
+  }
+
+  /** Monitor callback for a boosted arrival event: destination traffic -> keep probability. */
+  function arrivalTrafficGate(event) {
+    if (!trafficAware || demoActive) return null;
+    const flight = tracker.armedFlight;
+    const dest = flight ? airportPoint(flight.dest) : null;
+    if (!dest || !latestTraffic || Date.now() - latestTraffic.atMs > TRAFFIC_FRESH_MS) return null;
+    // Beyond this range the 200 km SimConnect bubble cannot see the destination's inbound stream.
+    if (!lastUserPoint || haversineKm(lastUserPoint, dest) > TRAFFIC_DEST_RANGE_KM) return null;
+    const summary = summarizeAirportTraffic(latestTraffic.aircraft, dest);
+    const level = trafficLevel('arrival', summary);
+    if (!level) return null;
+    return {
+      keepProbability: arrivalKeepProbability(summary, Number(event.trafficGate?.boost) || ARRIVAL_BOOST),
+      traffic: { kind: 'arrival', level, text: trafficText(flight.destIcao || flight.dest, 'arrival', summary) }
+    };
   }
 
   /** Attach the airport table of the flight's profile so the tracker/demo can compute distances. */
@@ -504,6 +597,47 @@ export function createAcarsServer({
       }
     }
 
+    // Traffic-aware congestion: origin picture at arm time (saved per flight), arrival decided late.
+    trafficAware = Boolean(context.trafficAwareOps) && !context.demo;
+    let trafficSummary = { enabled: trafficAware, origin: null, level: null, multipliers: null, arrivalBoost: false, reason: trafficAware ? null : 'off' };
+    let trafficMultipliers = null;
+    let originText = '';
+    if (trafficAware && !Array.isArray(context.iocSchedule)) {
+      ensureTrafficPolling();
+      await loadTrafficArm();
+      const trafficKey = `${seedBase}|${frequency}`;
+      let picture = trafficArm.entries[trafficKey] || null;
+      if (!picture) {
+        const origin = airportPoint(flight.orig);
+        const sample = origin ? await readTraffic() : null;
+        const summary = sample ? summarizeAirportTraffic(sample.aircraft, origin) : null;
+        if (summary && summary.seen > 0) {
+          picture = { origin: summary, savedAt: new Date().toISOString() };
+          trafficArm.entries[trafficKey] = picture;
+          await saveTrafficArm();
+        } else {
+          trafficSummary.reason = !origin ? 'no-origin-coordinates' : (sample ? 'no-traffic-seen' : 'simulator-unavailable');
+        }
+      }
+      if (picture) {
+        trafficMultipliers = departureTrafficMultipliers(picture.origin);
+        originText = trafficText(flight.origIcao || flight.orig, 'gate', picture.origin);
+        trafficSummary = {
+          enabled: true,
+          origin: picture.origin,
+          level: { gate: trafficLevel('gate', picture.origin), movement: trafficLevel('movement', picture.origin) },
+          multipliers: trafficMultipliers,
+          arrivalBoost: true,
+          reason: 'ready'
+        };
+      }
+    } else if (trafficAware) {
+      ensureTrafficPolling();
+    }
+    const opsRateMultipliers = trafficMultipliers
+      ? combineMultipliers(jevWeights.rateMultipliers, trafficMultipliers)
+      : jevWeights.rateMultipliers;
+
     const opsEvents = Array.isArray(context.iocSchedule)
       ? []
       : scheduleOpsEvents({
@@ -511,10 +645,21 @@ export function createAcarsServer({
           frequency,
           flightHours,
           ctx: opsCtx,
-          rateMultipliers: jevWeights.rateMultipliers,
+          rateMultipliers: opsRateMultipliers,
           severityWeights: jevWeights.severityWeights,
-          aiMeta
+          aiMeta,
+          rateBoost: trafficSummary.arrivalBoost ? { ATC_HOLDING_CONGESTION: ARRIVAL_BOOST } : null
         });
+    if (trafficSummary.arrivalBoost) {
+      for (const event of opsEvents) {
+        const kind = TRAFFIC_SCENARIOS[event.scenarioId];
+        if (kind === 'arrival') {
+          event.trafficGate = { boost: ARRIVAL_BOOST, keepRoll: mulberry32(seedFrom(`${seedBase}|traffic|${event.id}`))() };
+        } else if (kind && originText) {
+          event.traffic = { kind, level: trafficSummary.level?.[kind] || null, text: originText };
+        }
+      }
+    }
     // The legacy scheduler still owns FUEL_LEAK_INFLIGHT; MEDICAL is replaced by the catalogue's
     // MED_INFLIGHT_EMERGENCY scenario and is filtered out to avoid a double medical event.
     const legacyEvents = Array.isArray(context.iocSchedule)
@@ -553,7 +698,9 @@ export function createAcarsServer({
         allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
       },
       rng: mulberry32(seedFrom(`${seedBase}|monitor`)),
-      jev: jevSummary
+      jev: jevSummary,
+      traffic: trafficSummary,
+      trafficGate: arrivalTrafficGate
     });
     tracker.setIocSchedule(ioc.getSnapshot().events);
     for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
@@ -561,6 +708,9 @@ export function createAcarsServer({
   }
 
   function handleTelemetrySample(sample, forceBroadcast = false) {
+    if (Number.isFinite(Number(sample?.lat)) && Number.isFinite(Number(sample?.lon))) {
+      lastUserPoint = { lat: Number(sample.lat), lon: Number(sample.lon) };
+    }
     const prevPhase = tracker.phase;
     const { state, justCompletedPirep } = tracker.ingestTelemetry(sample);
     const phaseChanged = state.phase !== prevPhase;
@@ -927,6 +1077,7 @@ export function createAcarsServer({
         await armIoc({
           ...(body.flightContext || {}),
           aiDecisions: Boolean(body.aiDecisions),
+          demo: true,
           openDefects: Array.isArray(body.flightContext?.openDefects) ? body.flightContext.openDefects : [],
           iocFrequency: body.iocFrequency || body.flightContext?.iocFrequency || 'normal',
           applyFuelLeak: false,
@@ -1246,6 +1397,7 @@ export function createAcarsServer({
     ioc,
     async close() {
       clearInterval(keepaliveTimer);
+      if (trafficPollTimer) clearInterval(trafficPollTimer);
       stopFuelSim();
       if (demoRunner) {
         demoRunner.stop();

@@ -215,7 +215,8 @@ export function buildOpsEventMessage(event, ctx = {}) {
   const initial = applyTemplate(scenario.messageTemplates?.ioc_initial || scenario.title, vars);
   const effectsText = opsEffectsText(effects, ctx);
   const divert = diversionText(effects.divertAdvice, { ...ctx, severity });
-  const body = [initial, effectsText, divert].filter(Boolean).join(' ');
+  const trafficLine = event.traffic?.text ? `${event.traffic.text}.` : '';
+  const body = [initial, effectsText, divert, trafficLine].filter(Boolean).join(' ');
   const decisions = decorateOpsDecisions(scenario.id, event.pilotDecisions || scenario.pilotDecisions || []);
 
   return makeMessage({

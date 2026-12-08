@@ -1371,6 +1371,7 @@ function renderAcarsPanelContent(release) {
           applyFuelLeak: Boolean(state.pilot.applyFuelLeak),
           allowUnknownOps: Boolean(state.pilot.allowUnknownOps),
           aiDecisions: Boolean(state.pilot.aiDecisions),
+          trafficAwareOps: state.pilot.trafficAwareOps !== false,
           openDefects: activeOpenDefects(rel.aircraft.reg),
           remainingDutyMin: pairingRemainingDutyMin(pairingCtx),
           aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
@@ -2413,6 +2414,11 @@ function renderFleetTab() {
 
 
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="set-traffic-aware-ops" type="checkbox" ${state.pilot.trafficAwareOps !== false ? 'checked' : ''} />
+            <span>Traffic-aware congestion events (gate, slot and holding odds follow the simulator's AI / injected traffic; no traffic = unchanged)</span>
+          </label>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-allow-unknown-ops" type="checkbox" ${state.pilot.allowUnknownOps ? 'checked' : ''} />
             <span>Allow diversion candidates without runway/ARFF data (research data incomplete)</span>
           </label>
@@ -2523,6 +2529,7 @@ function renderFleetTab() {
     state.pilot.liveScheduleScope = document.getElementById('set-schedule-scope')?.value === 'all_cx' ? 'all_cx' : 'a21n';
     state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
     state.pilot.aiDecisions = Boolean(document.getElementById('set-ai-decisions')?.checked);
+    state.pilot.trafficAwareOps = document.getElementById('set-traffic-aware-ops')?.checked ?? true;
     state.pilot.jevApiKey = (document.getElementById('set-jev-key')?.value || '').trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
     state.pilot.defectFrequency = normalizeFrequency(document.getElementById('set-defect-freq').value);

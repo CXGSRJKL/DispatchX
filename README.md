@@ -197,6 +197,16 @@ node tools/build-ops-catalogue.mjs
 
 The runtime **never** fetches prices or catalogues over the network. SimConnect fuel-write and failure triggering on third-party airliners has not been tested against the simulator, so the in-sim fuel-leak effect is experimental.
 
+### Traffic-aware congestion
+
+When **Traffic-aware congestion events** is on (Settings, default on), the bridge reads the other aircraft the simulator knows about through SimConnect. That includes default AI traffic, FSLTL, BeyondATC and SayIntentions.AI. The bridge only reads them: it never creates, moves or removes aircraft. SimConnect only sees aircraft within 200 km of you.
+
+- **At arm:** the bridge counts parked, taxiing and inbound aircraft at the origin and rates it QUIET, NORMAL, BUSY or VERY BUSY. Gate conflicts follow the parked count, and ATFM slot delays follow taxiing plus inbound. The multipliers are ×0.4, ×1, ×1.6 and ×2.2, combined with any Jev multiplier and clamped to 0.25–3. The per-flight event budget still applies, so busy traffic changes which events you get, not how many. The origin picture is saved per flight in `traffic-arm.json`, so re-arming gives the same schedule.
+- **On arrival:** holding is armed at 2.2× its budgeted rate. When it comes due within 140 km of the destination, it is kept with probability (destination multiplier ÷ 2.2), so its expected rate is the base rate × the destination multiplier. If the destination can't be seen, it keeps the base rate.
+- Affected IOC messages include a line such as `TRAFFIC VHHH BUSY: 31 PARKED, 7 TAXIING, 6 INBOUND`.
+- If there is no traffic in the sim, or in demo mode, the schedule is identical to having the setting off.
+- The thresholds are tuned by hand and haven't been tested in the live sim yet.
+
 ### Career modes
 
 *Fleet & Settings → Career mode*:

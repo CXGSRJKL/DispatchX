@@ -22,6 +22,11 @@ const FUEL_TANK_DEFINITION_ID = 5;
 const FUEL_TANK_REQUEST_ID = 5;
 const FUEL_TANK_WRITE_DEFINITION_ID = 6;
 const FUEL_TANK_COUNT = 8;
+// Surrounding traffic (AI, FSLTL, BeyondATC, SayIntentions.AI...) read on demand by object type.
+const TRAFFIC_DEFINITION_ID = 7;
+const TRAFFIC_REQUEST_BASE = 1000;
+const TRAFFIC_SIMOBJECT_AIRCRAFT = 2;
+const TRAFFIC_MAX_OBJECTS = 2000;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
@@ -39,6 +44,9 @@ export class SimConnectClient {
     this._gsxState = null;
     this._tankGallons = null;
     this._sc = null;
+    this._trafficRequests = new Map();
+    this._trafficSeq = 0;
+    this._trafficReady = false;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
 
@@ -89,6 +97,7 @@ export class SimConnectClient {
     this._clearGsxTimers();
     this._gsxState = null;
     this._tankGallons = null;
+    this._failTrafficRequests();
     this._emitStatus('DISCONNECTED');
   }
 
@@ -173,6 +182,83 @@ export class SimConnectClient {
     } catch {
       return false;
     }
+  }
+
+  _registerTraffic(handle, sc) {
+    const { SimConnectDataType } = sc;
+    try {
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE LATITUDE', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE LONGITUDE', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE ALTITUDE', 'feet', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'GROUND VELOCITY', 'knots', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'SIM ON GROUND', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'IS USER SIM', 'Bool', SimConnectDataType.INT32);
+      this._trafficReady = true;
+    } catch {
+      this._trafficReady = false;
+    }
+  }
+
+  _handleTrafficData(recvData) {
+    const pending = this._trafficRequests.get(recvData.requestID);
+    if (!pending) return;
+    try {
+      const outOf = Number(recvData.outOf) || 0;
+      if (outOf > 0) {
+        const buf = recvData.data;
+        const lat = buf.readFloat64();
+        const lon = buf.readFloat64();
+        const altFt = buf.readFloat64();
+        const gsKt = buf.readFloat64();
+        const onGround = buf.readInt32() !== 0;
+        const isUser = buf.readInt32() !== 0;
+        if (!isUser && pending.aircraft.length < TRAFFIC_MAX_OBJECTS) {
+          pending.aircraft.push({ lat, lon, altFt, gsKt, onGround });
+        }
+      }
+      if (outOf === 0 || Number(recvData.entryNumber) >= outOf) this._finishTraffic(recvData.requestID, pending.aircraft);
+    } catch {
+      // A malformed entry is skipped; the timeout still resolves the request.
+    }
+  }
+
+  _finishTraffic(requestId, aircraft) {
+    const pending = this._trafficRequests.get(requestId);
+    if (!pending) return;
+    this._trafficRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(aircraft);
+  }
+
+  _failTrafficRequests() {
+    for (const [requestId] of this._trafficRequests) this._finishTraffic(requestId, null);
+  }
+
+  /**
+   * Read every other aircraft within `radiusM` (SimConnect caps this at 200 km). Read-only: nothing is
+   * created, moved or removed. Resolves null when the simulator is not connected or the request fails,
+   * and with whatever arrived when the timeout hits. Never rejects.
+   * @returns {Promise<Array<{lat:number, lon:number, altFt:number, gsKt:number, onGround:boolean}>|null>}
+   */
+  sampleTraffic({ radiusM = 200000, timeoutMs = 2000 } = {}) {
+    if (!this._handle || !this._trafficReady) return Promise.resolve(null);
+    this._trafficSeq = (this._trafficSeq + 1) % 1000;
+    const requestId = TRAFFIC_REQUEST_BASE + this._trafficSeq;
+    return new Promise((resolve) => {
+      const pending = { aircraft: [], resolve, timer: null };
+      pending.timer = setTimeout(() => this._finishTraffic(requestId, pending.aircraft), Math.max(250, timeoutMs));
+      this._trafficRequests.set(requestId, pending);
+      try {
+        this._handle.requestDataOnSimObjectType(
+          requestId,
+          TRAFFIC_DEFINITION_ID,
+          Math.min(200000, Math.max(0, Number(radiusM) || 0)),
+          TRAFFIC_SIMOBJECT_AIRCRAFT
+        );
+      } catch {
+        this._finishTraffic(requestId, null);
+      }
+    });
   }
 
   _handleGsxData(recvData) {
@@ -314,6 +400,8 @@ export class SimConnectClient {
 
     this._registerGsx(handle, sc);
     this._registerFuelTanks(handle, sc);
+    this._registerTraffic(handle, sc);
+    handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
 
@@ -389,6 +477,8 @@ export class SimConnectClient {
       this._clearGsxTimers();
       this._gsxState = null;
       this._tankGallons = null;
+      this._trafficReady = false;
+      this._failTrafficRequests();
       this._simName = '';
       if (this._running) {
         this._emitStatus('WAITING_FOR_SIM', reason);

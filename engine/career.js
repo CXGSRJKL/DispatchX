@@ -53,6 +53,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       acarsBridgeUrl: '',
       airlabsApiKey: '',
       aiDecisions: false,
+      trafficAwareOps: true,
       jevApiKey: '',
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,

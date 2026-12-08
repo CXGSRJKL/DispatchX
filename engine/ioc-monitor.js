@@ -37,6 +37,8 @@ export class IocFlightMonitor {
     this.airportOps = {};
     this.settings = {};
     this.jev = null;
+    this.traffic = null;
+    this.trafficGate = null;
     this.events = [];
     this.fired = [];
     this.messages = [];
@@ -60,11 +62,15 @@ export class IocFlightMonitor {
     airportOps = {},
     settings = {},
     rng = Math.random,
-    jev = null
+    jev = null,
+    traffic = null,
+    trafficGate = null
   } = {}) {
     this._reset();
     this.armed = true;
     this.jev = jev && typeof jev === 'object' ? { ...jev } : null;
+    this.traffic = traffic && typeof traffic === 'object' ? { ...traffic } : null;
+    this.trafficGate = typeof trafficGate === 'function' ? trafficGate : null;
     this.flight = {
       profileId: flight.profileId || '',
       legId: flight.legId || '',
@@ -212,6 +218,29 @@ export class IocFlightMonitor {
     });
   }
 
+  /**
+   * Thinning for late-decided traffic events: keep with the probability the bridge computes from the
+   * destination's live traffic, compared against the event's pre-rolled `keepRoll`. Without a gate
+   * function (or traffic) the keep probability is 1 / boost, which restores the base rate.
+   */
+  _passTrafficGate(event) {
+    const gate = event.trafficGate;
+    let verdict = null;
+    try {
+      verdict = this.trafficGate ? this.trafficGate(event) : null;
+    } catch {
+      verdict = null;
+    }
+    const boost = num(gate.boost, 1) > 1 ? num(gate.boost, 1) : 1;
+    const keep = Number.isFinite(Number(verdict?.keepProbability))
+      ? Math.max(0, Math.min(1, Number(verdict.keepProbability)))
+      : 1 / boost;
+    if (verdict?.traffic) event.traffic = { ...verdict.traffic };
+    if (num(gate.keepRoll, 0) < keep) return true;
+    event.suppressed = true;
+    return false;
+  }
+
   _fire(event, sample) {
     if (event.fired) return null;
     event.fired = true;
@@ -298,9 +327,10 @@ export class IocFlightMonitor {
     const messagesNow = [];
 
     for (const event of this.events) {
-      if (event.fired) continue;
+      if (event.fired || event.suppressed) continue;
       const phaseOk = !event.phase || !telemetry.phase || AIRBORNE_PHASES.has(telemetry.phase);
       if (phaseOk && telemetry.progressPct >= num(event.triggerProgressPct, 0)) {
+        if (event.trafficGate && !this._passTrafficGate(event)) continue;
         const result = this._fire(event, telemetry);
         if (result) {
           firedNow.push(result.event);
@@ -410,7 +440,8 @@ export class IocFlightMonitor {
       opsDelayMin: this.opsDelayMin,
       applyFuelLeakEnabled: Boolean(this.settings.applyFuelLeak),
       lastApplyFuelLeakKg: this._lastApplyKg,
-      jev: this.jev ? { ...this.jev } : null
+      jev: this.jev ? { ...this.jev } : null,
+      traffic: this.traffic ? { ...this.traffic } : null
     };
   }
 }
