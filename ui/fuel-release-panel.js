@@ -46,7 +46,7 @@ export function renderFuelReleasePanel(root, ctx) {
   // The bridge streams state about once a second; do not rebuild the sign-off form (and wipe typing) unless it changed.
   const renderKey = JSON.stringify(current
     ? { fr, online, sim: ctx.simConnected }
-    : { mx: ctx.maintenanceBlocked, block, extra, flt: rel.flightNumber, reg: rel.aircraft.reg, online, stale, frFinal: fr.finalFuelKg, frReg: fr.aircraftReg, name: pilot.name, auto: pilot.gsxAutoRefuel, menu: pilot.gsxRefuelMenuChoice });
+    : { mx: ctx.maintenanceBlocked, block, extra, flt: rel.flightNumber, reg: rel.aircraft.reg, online, stale, frFinal: fr.finalFuelKg, frReg: fr.aircraftReg, name: pilot.name, auto: pilot.gsxAutoRefuel });
   if (root.dataset.frKey === renderKey) return;
   root.dataset.frKey = renderKey;
 
@@ -71,10 +71,7 @@ export function renderFuelReleasePanel(root, ctx) {
               <input id="fr-auto" type="checkbox" ${pilot.gsxAutoRefuel ? 'checked' : ''} />
               <span>Ask GSX to start refuelling when I sign (experimental)</span>
             </label>
-            <div id="fr-menu-row" style="margin-top:6px;${pilot.gsxAutoRefuel ? '' : 'display:none;'}">
-              <label for="fr-menu" class="field-label">GSX menu entry number for "Refuelling" (0 = first line)</label>
-              <input id="fr-menu" type="number" min="0" max="20" step="1" class="input mono" style="width:90px;" value="${esc(pilot.gsxRefuelMenuChoice ?? '')}" />
-            </div>
+            <div class="muted" style="font-size:12px;margin-top:4px;">DispatchX opens the GSX menu, reads it and presses the line that says "Refuel…". If it can't find that line it presses nothing and tells you to request it yourself.</div>
           </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
@@ -134,22 +131,12 @@ export function renderFuelReleasePanel(root, ctx) {
     </div>
     ${body}`;
 
-  const autoBox = root.querySelector('#fr-auto');
-  autoBox?.addEventListener('change', () => {
-    root.querySelector('#fr-menu-row').style.display = autoBox.checked ? '' : 'none';
-  });
-
   root.querySelector('#fr-sign-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const gsxAuto = root.querySelector('#fr-auto').checked;
-    const menuRaw = root.querySelector('#fr-menu').value;
-    if (gsxAuto && menuRaw === '') {
-      ctx.showToast('Enter the GSX menu entry number for "Refuelling", or untick the automatic request.');
-      return;
-    }
     const signedBy = root.querySelector('#fr-signer').value.trim();
     try {
-      ctx.savePilotSettings({ gsxAutoRefuel: gsxAuto, gsxRefuelMenuChoice: menuRaw === '' ? '' : Number(menuRaw) });
+      ctx.savePilotSettings({ gsxAutoRefuel: gsxAuto });
       await ctx.post('/api/fuel-release/sign', {
         releaseId: rel.releaseId,
         flightNumber: rel.flightNumber,
@@ -159,8 +146,7 @@ export function renderFuelReleasePanel(root, ctx) {
         extraFuelKg: extra,
         finalFuelKg: block,
         signedBy,
-        gsxAuto,
-        gsxMenuChoice: gsxAuto ? Number(menuRaw) : null
+        gsxAuto
       });
       ctx.showToast(`Fuel released: ${fmt(block)} kg.`);
     } catch (err) {

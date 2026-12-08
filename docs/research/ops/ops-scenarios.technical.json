@@ -1,0 +1,830 @@
+{
+  "asOf": "2026-12-06",
+  "category": "TECHNICAL",
+  "scenarios": [
+    {
+      "id": "TECH_BLEED_PACK_MEL",
+      "category": "TECHNICAL",
+      "title": "Bleed Air / Pack Fault (MEL 21 / 36)",
+      "description": "An engine bleed valve or air-conditioning pack fails pre-departure or in cruise, requiring MEL dispatch with altitude/fuel penalty or single-pack operation.",
+      "hooks": [
+        "PREFLIGHT",
+        "CLIMB",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "A21N",
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.008,
+        "basis": "ESTIMATE: Common narrowbody MEL dispatch (~1 in 125 flights)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.008,
+        "normal": 0.04,
+        "frequent": 0.12,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.3,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ],
+          "defectSpawn": {
+            "ataChapter": "21",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            20,
+            45
+          ],
+          "flightLevelCap": 310,
+          "fuelPenaltyPct": 4,
+          "defectSpawn": {
+            "ataChapter": "36",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            45,
+            120
+          ],
+          "defectSpawn": {
+            "ataChapter": "36",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          },
+          "tailSwap": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "DISPATCH_MEL",
+          "label": "Accept MEL & FL cap",
+          "consequences": "Dispatch with single pack and extra trip fuel."
+        },
+        {
+          "id": "REQUEST_MAINT",
+          "label": "Request engineering fix",
+          "consequences": "Incur ground delay or tail swap."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.25,
+        "windowFlights": 4,
+        "note": "Pack/bleed defects often recur until scheduled night maintenance."
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: PACK/BLEED FAULT REPORTED ON {TAIL}. ENG ASSESSING MEL 21-51.",
+        "ioc_advice": "OCC TECH: CLEARED UNDER MEL CAT C. MAX FL310, +4 PCT FUEL PENALTY APPLIED.",
+        "ioc_resolution": "OCC TECH: PACK/BLEED DEFECT SIGNED OFF IN TECH LOG."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "High-frequency ATA 21/36 defect directly impacting cruise FL and fuel burn."
+    },
+    {
+      "id": "TECH_APU_INOP",
+      "category": "TECHNICAL",
+      "title": "APU Inoperative (MEL 49)",
+      "description": "Auxiliary Power Unit fails to start or is deferred under MEL 49, requiring external GPU/air-start carts and potentially restricting ETOPS or remote-station dispatch.",
+      "hooks": [
+        "PREFLIGHT",
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.015,
+        "basis": "ESTIMATE: Very common MEL item (~1.5% of sectors)",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.015,
+        "normal": 0.075,
+        "frequent": 0.225,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            5,
+            20
+          ],
+          "defectSpawn": {
+            "ataChapter": "49",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            15,
+            40
+          ],
+          "requiredExtraFuelKg": 150,
+          "defectSpawn": {
+            "ataChapter": "49",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            30,
+            90
+          ],
+          "defectSpawn": {
+            "ataChapter": "49",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.4,
+        "windowFlights": 6,
+        "note": "APU MELs typically remain open for multiple days."
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: APU INOP ON {TAIL} UNDER MEL 49-11. GPU AND AIR-START REQUIRED.",
+        "ioc_advice": "OCC TECH: ARRANGE EXTERNAL AIR START AT {DEST} IF NO APU.",
+        "ioc_resolution": "OCC TECH: APU DEFERRED; GROUND SUPPORT CONFIRMED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Very common MEL affecting turnaround ground equipment and fuel."
+    },
+    {
+      "id": "TECH_ENGINE_IFSD",
+      "category": "TECHNICAL",
+      "title": "In-Flight Engine Shutdown / FADEC Fault (ATA 71-79)",
+      "description": "Severe engine vibration, oil pressure loss, or FADEC fault requires in-flight thrust reduction or precautionary shutdown and immediate diversion.",
+      "hooks": [
+        "TAKEOFF",
+        "CLIMB",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight_hour",
+        "value": 1e-05,
+        "basis": "FAA ETOPS-180+ world fleet IFSD threshold <= 1 per 100,000 engine flight hours",
+        "source": "https://www.faa.gov/sites/faa.gov/files/appendix_k.pdf",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 1e-05,
+        "normal": 0.001,
+        "frequent": 0.003,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.4,
+        "moderate": 0.35,
+        "severe": 0.25
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            10,
+            20
+          ],
+          "defectSpawn": {
+            "ataChapter": "73",
+            "kind": "MEL",
+            "melCategory": "B"
+          }
+        },
+        "moderate": {
+          "enrouteDelayMin": [
+            30,
+            60
+          ],
+          "flightLevelCap": 250,
+          "divertAdvice": {
+            "probability": 0.6,
+            "reasonCode": "ENG_VIB",
+            "candidateCriteria": "minRunwayM"
+          }
+        },
+        "severe": {
+          "enrouteDelayMin": [
+            60,
+            180
+          ],
+          "divertAdvice": {
+            "probability": 1.0,
+            "reasonCode": "ENG_IFSD",
+            "candidateCriteria": "minRunwayM_ARFF"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "DIVERT_NEAREST",
+          "label": "Divert to nearest suitable",
+          "consequences": "Single-engine diversion and AOG at alternate."
+        },
+        {
+          "id": "CONTINUE_MONITOR",
+          "label": "Continue at reduced thrust",
+          "consequences": "Only if parameters stabilize within QRH limits."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC MAINT: ENG PARAMETER EXCEEDANCE RECEIVED VIA ACARS. ADVISE STATUS.",
+        "ioc_advice": "OCC OPS: SINGLE-ENGINE DIVERSION SUPPORT ACTIVATED AT {ALTN}.",
+        "ioc_resolution": "OCC OPS: AIRCRAFT SAFELY ON BLOCKS AT {ALTN}. ENGINEERING DISPATCHED."
+      },
+      "simVerification": "ENG N1:1 or ENG COMBUSTION:1",
+      "sources": [
+        "https://www.faa.gov/sites/faa.gov/files/appendix_k.pdf"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 3,
+      "implementationTierReason": "Rare high-drama emergency anchored to FAA ETOPS IFSD rates."
+    },
+    {
+      "id": "TECH_BRAKE_TYRE_GEAR",
+      "category": "TECHNICAL",
+      "title": "Landing Gear / Brake Overheat / Tyre Fault (ATA 32)",
+      "description": "Brake temperature exceedance on quick turnaround, gear-door disagree, or tyre pressure warning delays pushback or limits landing performance.",
+      "hooks": [
+        "PREFLIGHT",
+        "TAXI_OUT",
+        "ARRIVAL",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.004,
+        "basis": "ESTIMATE: ~0.4% of flights experience brake cooling or gear sensor faults",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.004,
+        "normal": 0.02,
+        "frequent": 0.06,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.25,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            15,
+            35
+          ],
+          "defectSpawn": {
+            "ataChapter": "32",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            35,
+            75
+          ],
+          "landingDistFactor": 1.15
+        },
+        "severe": {
+          "departureDelayMin": [
+            90,
+            240
+          ],
+          "defectSpawn": {
+            "ataChapter": "32",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          },
+          "tailSwap": true
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: BRAKE TEMP / TPMS ADVISORY ON {TAIL}. COOLING TIME REQUIRED.",
+        "ioc_advice": "OCC TECH: DELAY DEPARTURE FOR BRAKE COOLING BELOW 300C.",
+        "ioc_resolution": "OCC TECH: BRAKE TEMPS NORMAL; CLEARED FOR PUSHBACK."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 1,
+      "implementationTierReason": "Common quick-turnaround operational constraint on A321neo."
+    },
+    {
+      "id": "TECH_HYDRAULIC_FLIGHT_CTRL",
+      "category": "TECHNICAL",
+      "title": "Hydraulic / Flap-Slat Fault (ATA 27 / 29)",
+      "description": "Hydraulic system low pressure/quantity or flap/slat asymmetry advisory requires ECAM/QRH action, speed/altitude restriction, or diversion.",
+      "hooks": [
+        "PREFLIGHT",
+        "CLIMB",
+        "APPROACH",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0015,
+        "basis": "ESTIMATE: ~1.5 per 1,000 flights",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0015,
+        "normal": 0.0075,
+        "frequent": 0.0225,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.5,
+        "moderate": 0.35,
+        "severe": 0.15
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            20,
+            45
+          ],
+          "defectSpawn": {
+            "ataChapter": "29",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "enrouteDelayMin": [
+            15,
+            30
+          ],
+          "landingDistFactor": 1.25,
+          "divertAdvice": {
+            "probability": 0.35,
+            "reasonCode": "HYD_FAULT",
+            "candidateCriteria": "longRunway"
+          }
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 0.9,
+            "reasonCode": "FLT_CTRL",
+            "candidateCriteria": "longRunway_ARFF"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: HYD / FLT CTRL ECAM MESSAGE RECEIVED.",
+        "ioc_advice": "OCC OPS: CHECK LANDING DISTANCE FACTOR FOR {DEST} LONGEST RUNWAY.",
+        "ioc_resolution": "OCC OPS: AIRCRAFT LANDED SAFELY; MAINT INSPECTION SCHEDULED."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Moderate frequency with significant landing-distance impact."
+    },
+    {
+      "id": "TECH_AVIONICS_ADIRU",
+      "category": "TECHNICAL",
+      "title": "Avionics / ADIRU / FMS Fault (ATA 31 / 34)",
+      "description": "ADIRU/IR disagree, radio altimeter fault, or FMS reset requires MEL dispatch or degraded navigation/autoland capability.",
+      "hooks": [
+        "PREFLIGHT",
+        "CRUISE",
+        "ARRIVAL"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.003,
+        "basis": "ESTIMATE: ~3 per 1,000 flights",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.003,
+        "normal": 0.015,
+        "frequent": 0.045,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            25
+          ],
+          "defectSpawn": {
+            "ataChapter": "34",
+            "kind": "MEL",
+            "melCategory": "C"
+          }
+        },
+        "moderate": {
+          "departureDelayMin": [
+            25,
+            60
+          ],
+          "unmappedEffects": {
+            "noAutoland": "CAT II/III suspended"
+          }
+        },
+        "severe": {
+          "departureDelayMin": [
+            60,
+            180
+          ],
+          "defectSpawn": {
+            "ataChapter": "34",
+            "kind": "NO_GO",
+            "melCategory": "A"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC TECH: ADIRU / RA FAULT LOGGED ON {TAIL}.",
+        "ioc_advice": "OCC TECH: CAT II/III AUTOLAND PROHIBITED UNDER MEL 34.",
+        "ioc_resolution": "OCC TECH: BITE TEST PASSED; CLEARED FOR SERVICE."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Affects CAT II/III low-visibility dispatch."
+    },
+    {
+      "id": "TECH_FUEL_IMBALANCE_LEAK",
+      "category": "TECHNICAL",
+      "title": "Fuel System Imbalance / Leak (ATA 28)",
+      "description": "Fuel quantity discrepancy or tank imbalance triggers QRH leak check; crossfeed must remain closed until leak is ruled out.",
+      "hooks": [
+        "PREFLIGHT",
+        "CLIMB",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 1e-05,
+        "basis": "ESTIMATE: Extremely rare in-flight fuel leak (<1 in 100,000 flights)",
+        "source": "https://safetyfirst.airbus.com/fuel-leak-management-in-flight/",
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 1e-05,
+        "normal": 0.002,
+        "frequent": 0.005,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.5,
+        "moderate": 0.35,
+        "severe": 0.15
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "fuelPenaltyKg": 150,
+          "divertAdvice": {
+            "probability": 0.2,
+            "reasonCode": "FUEL_LEAK",
+            "candidateCriteria": "nearestSuitable"
+          }
+        },
+        "moderate": {
+          "fuelPenaltyKg": 750,
+          "divertAdvice": {
+            "probability": 0.8,
+            "reasonCode": "FUEL_LEAK",
+            "candidateCriteria": "nearestSuitable"
+          }
+        },
+        "severe": {
+          "fuelPenaltyKg": 2400,
+          "divertAdvice": {
+            "probability": 1.0,
+            "reasonCode": "FUEL_LEAK",
+            "candidateCriteria": "nearestSuitable"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC FUEL: ACARS FOB DISCREPANCY DETECTED. DO NOT OPEN X-FEED.",
+        "ioc_advice": "OCC FUEL: IF DEST FUEL BELOW FINAL RESERVE, DIVERT IMMEDIATELY.",
+        "ioc_resolution": "OCC FUEL: SAFE LANDING CONFIRMED."
+      },
+      "simVerification": "FUEL TOTAL QUANTITY",
+      "sources": [
+        "https://safetyfirst.airbus.com/fuel-leak-management-in-flight/"
+      ],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Core fuel-management scenario from earlier research."
+    }
+  ]
+}

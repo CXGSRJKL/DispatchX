@@ -1,0 +1,56 @@
+{
+  "asOf": "2026-12-06",
+  "rules": [
+    {
+      "id": "CORR_TYPHOON_SEASON",
+      "trigger": { "hazard": "typhoon", "months": [6, 7, 8, 9, 10], "regions": ["HKG", "TW", "PH", "CN_SOUTH", "JP"] },
+      "multipliers": {
+        "WX_TYPHOON_CLOSURE": 4.0,
+        "WX_CROSSWIND_WINDSHEAR": 2.5,
+        "ATC_HOLDING_WEATHER": 2.0,
+        "OTHER_LATE_INBOUND_ROTATION": 1.8,
+        "CREW_FDP_EXCEEDED": 1.6
+      },
+      "note": "Tropical cyclone season in Western North Pacific (Jun-Oct) drives cascading closures, diversions, and crew FDP knock-ons."
+    },
+    {
+      "id": "CORR_WINTER_ICE",
+      "trigger": { "hazard": "winter_ice", "months": [12, 1, 2, 3], "regions": ["CN_NORTH", "JP_NORTH", "KR"] },
+      "multipliers": {
+        "WX_ICE_DEICING": 5.0,
+        "APT_RUNWAY_SNOW_CLOSURE": 3.5,
+        "OTHER_LATE_INBOUND_ROTATION": 1.5
+      },
+      "note": "Winter snow/icing at CTS, HRB, PEK, TAO, ICN requires Type I/IV de-icing and runway clearing."
+    },
+    {
+      "id": "CORR_FOG_SPRING_WINTER",
+      "trigger": { "hazard": "radiation_fog", "months": [1, 2, 3, 11, 12], "regions": ["CN_EAST", "CN_SW", "CN_NORTH", "HKG"] },
+      "multipliers": {
+        "WX_LOW_VIS_CAT23": 3.0,
+        "ATC_HOLDING_WEATHER": 1.8
+      },
+      "note": "Radiation fog and sea fog (e.g., CTU/TFU/CKG/PVG/SHA/HKG spring) trigger LVPs and CAT II/III spacing."
+    },
+    {
+      "id": "CORR_LATE_INBOUND",
+      "trigger": { "event": "OTHER_LATE_INBOUND_ROTATION" },
+      "multipliers": {
+        "CREW_FDP_EXCEEDED": 2.2,
+        "APT_GATE_CONFLICT": 1.8,
+        "ATC_SLOT_MISSED": 2.0,
+        "COMM_PAX_MISCONNECT": 2.5
+      },
+      "note": "EUROCONTROL CODA: 1 min primary delay generates ~0.79 min reactionary delay."
+    },
+    {
+      "id": "CORR_VOLCANIC_RING_OF_FIRE",
+      "trigger": { "hazard": "volcanic_ash", "regions": ["ID", "PH", "JP_SOUTH"] },
+      "multipliers": {
+        "WX_VOLCANIC_ASH": 3.0,
+        "ATC_AIRSPACE_CLOSURE": 1.5
+      },
+      "note": "Active volcanoes near CGK/WADD/WARR (Indonesia), MNL (Taal), FUK/KIX (Sakurajima/Aso)."
+    }
+  ]
+}

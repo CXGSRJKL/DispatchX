@@ -6,7 +6,10 @@
 import { makeMessage, markRead } from './ioc.js';
 import { rankDiversionAirports, detectFuelDeviation, FuelLeakSimulator } from './diversion.js';
 import { getIocEventDefinition } from '../data/ioc-events.js';
+import { getOpsScenario } from '../data/ops-scenarios.js';
 import { scheduleFlightEvents, normalizeIocEventFrequency } from './ioc-events.js';
+import { rollOpsEffects } from './ops-events.js';
+import { buildOpsEventMessage, opsMetaForEvent, sumOpsDelayMin } from './ops-execution.js';
 
 const AIRBORNE_PHASES = new Set(['CLIMB', 'CRUISE', 'DESCENT', 'APPROACH']);
 const DEFAULT_BURN_KG_PER_HR = 2400;
@@ -44,6 +47,7 @@ export class IocFlightMonitor {
       expectedBurnKgPerHr: DEFAULT_BURN_KG_PER_HR
     };
     this._lastApplyKg = 0;
+    this.opsDelayMin = 0;
   }
 
   arm({
@@ -70,7 +74,11 @@ export class IocFlightMonitor {
       dateStr: flight.dateStr || '',
       blockMin: num(flight.blockMin, 0),
       burnKgPerHr: num(flight.burnKgPerHr, DEFAULT_BURN_KG_PER_HR),
-      flightHours: num(flightHours ?? (flight.blockMin ? flight.blockMin / 60 : 0), 2)
+      flightHours: num(flightHours ?? (flight.blockMin ? flight.blockMin / 60 : 0), 2),
+      altnIcao: flight.altnIcao || '',
+      depGate: flight.depGate || '',
+      aircraftType: flight.aircraftType || '',
+      ftl: flight.ftl || null
     };
     this.airports = airports && typeof airports === 'object' ? airports : {};
     this.airportOps = airportOps && typeof airportOps === 'object' ? airportOps : {};
@@ -81,7 +89,7 @@ export class IocFlightMonitor {
       minRunwayM: num(settings.minRunwayM, 1800),
       fuelBurnThresholdKgPerHr: num(settings.fuelBurnThresholdKgPerHr, 400)
     };
-    this.events = Array.isArray(events) && events.length > 0
+    this.events = Array.isArray(events)
       ? events.map((e) => ({ ...e, fired: Boolean(e.fired) }))
       : scheduleFlightEvents({
           rng,
@@ -91,6 +99,13 @@ export class IocFlightMonitor {
         });
     this.leak.expectedBurnKgPerHr = this.flight.burnKgPerHr || DEFAULT_BURN_KG_PER_HR;
     this.leak.thresholdKgPerHr = this.settings.fuelBurnThresholdKgPerHr;
+
+    // Pre-departure ops scenarios are decided at arming and surfaced immediately; in-flight
+    // scenarios stay queued for the IocFlightMonitor.ingest() path.
+    for (const event of this.events) {
+      if (!event.preDeparture || event.fired) continue;
+      this._fire(event, { timestampMs: this._now(), progressPct: 0, phase: 'PREFLIGHT', onGround: true });
+    }
     return this.getSnapshot();
   }
 
@@ -207,6 +222,32 @@ export class IocFlightMonitor {
     };
     this.fired.push(record);
 
+    if (event.scenarioId) {
+      const scenario = getOpsScenario(event.scenarioId);
+      if (!scenario) return { event: record, messages: [] }; // unknown/tier-2/3 ids are ignored safely
+      const ctx = {
+        flight: this.flight,
+        sample: sample || {},
+        airports: this.airports,
+        airportOps: this.airportOps,
+        settings: this.settings,
+        ftl: this.flight?.ftl,
+        severity: event.severity
+      };
+      let message;
+      if (event.scenarioId === 'MED_INFLIGHT_EMERGENCY') {
+        message = this._medicalMessage(event, sample || {});
+        const meta = opsMetaForEvent(event, ctx);
+        if (meta) message.meta = meta;
+      } else {
+        message = buildOpsEventMessage(event, ctx);
+      }
+      this.opsDelayMin += sumOpsDelayMin(event.rolledEffects);
+      if (!message) return { event: record, messages: [] };
+      this.messages.push(message);
+      return { event: record, messages: [message] };
+    }
+
     if (event.type === 'MEDICAL') {
       const message = this._medicalMessage(event, sample);
       this.messages.push(message);
@@ -299,7 +340,34 @@ export class IocFlightMonitor {
   }
 
   /** Practice/test path: force one event to fire immediately. */
-  fireTestEvent({ type = 'MEDICAL', severity = 'severe', sample = null } = {}) {
+  fireTestEvent({ type = 'MEDICAL', severity = 'severe', sample = null, effects = null } = {}) {
+    const scenario = getOpsScenario(type);
+    if (scenario) {
+      const sev = ['minor', 'moderate', 'severe'].includes(severity) ? severity : 'moderate';
+      const rolledEffects = effects || rollOpsEffects(scenario.effectsBySeverity?.[sev] || {}, () => 0.5);
+      const event = {
+        id: `TEST-OPS-${scenario.id}-${this.fired.length + 1}`,
+        type: 'OPS_SCENARIO',
+        scenarioId: scenario.id,
+        title: scenario.title || scenario.id,
+        severity: sev,
+        hook: 'CRUISE',
+        triggerProgressPct: num(sample?.progressPct, num(this.samples.at(-1)?.progressPct, 50)),
+        phase: sample?.phase || 'CRUISE',
+        preDeparture: false,
+        fired: false,
+        rolledEffects,
+        rate: 0,
+        rateBasis: scenario.rateBasis || 'UNKNOWN',
+        implementationTier: scenario.implementationTier,
+        pilotDecisions: (scenario.pilotDecisions || []).map((d) => ({ ...d }))
+      };
+      this.events.push(event);
+      const useSample = sample || this.samples.at(-1) || { timestampMs: this._now(), progressPct: 50, phase: 'CRUISE' };
+      const result = this._fire(event, useSample);
+      return result || { event, messages: [] };
+    }
+
     const def = getIocEventDefinition(type);
     if (!def) return null;
     const sev = ['minor', 'moderate', 'severe'].includes(severity) ? severity : 'moderate';
@@ -336,6 +404,7 @@ export class IocFlightMonitor {
         expectedBurnKgPerHr: this.leak.expectedBurnKgPerHr,
         thresholdKgPerHr: this.leak.thresholdKgPerHr
       },
+      opsDelayMin: this.opsDelayMin,
       applyFuelLeakEnabled: Boolean(this.settings.applyFuelLeak),
       lastApplyFuelLeakKg: this._lastApplyKg
     };

@@ -55,7 +55,6 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
       gsxAutoRefuel: false,
-      gsxRefuelMenuChoice: '',
       defectFrequency: DEFAULT_DEFECT_FREQUENCY,
       iocEvents: 'normal',
       tankerMode: 'auto',
@@ -77,6 +76,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       tankerSavingsUsd: 0
     },
     opsMessages: [],
+    appliedOpsEventIds: [],
     visitedAirports: [],
     completedLegIds: [],
     logbook: [],
@@ -169,9 +169,10 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
     paxCount,
     freightKg,
     loadFactorPct,
-    onTime: pirep.divertReason === 'MEDICAL' ? false : Boolean(pirep.onTime),
+    onTime: (pirep.divertReason === 'MEDICAL' || pirep.divertReason === 'MED_INFLIGHT_EMERGENCY') ? false : Boolean(pirep.onTime),
     diverted: Boolean(pirep.diverted),
     divertReason: pirep.divertReason || null,
+    opsDelayMin: Math.max(0, Math.round(Number(pirep.opsDelayMin) || 0)),
     tankerFuelKg: Math.max(0, Number(pirep.tankerFuelKg) || 0),
     tankerSavingUsd: Math.max(0, Number(pirep.tankerSavingUsd) || 0),
     iocEvents: Array.isArray(pirep.iocEvents)
@@ -229,6 +230,9 @@ export function importCareerJson(jsonStr, profile) {
     pilot: { ...base.pilot, ...parsed.pilot },
     careerStats: { ...base.careerStats, ...parsed.careerStats },
     opsMessages: Array.isArray(parsed.opsMessages) ? parsed.opsMessages.slice(0, 100) : base.opsMessages,
+    appliedOpsEventIds: Array.isArray(parsed.appliedOpsEventIds)
+      ? parsed.appliedOpsEventIds.slice(-200)
+      : base.appliedOpsEventIds,
     bids: { ...base.bids, ...(parsed.bids || {}) },
     fleetState: Array.isArray(parsed.fleetState) && parsed.fleetState.length > 0
       ? parsed.fleetState.map(withMaintenance)

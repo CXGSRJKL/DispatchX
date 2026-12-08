@@ -1,0 +1,565 @@
+{
+  "asOf": "2026-12-06",
+  "sources": [
+    "https://ourairports.com/data/",
+    "https://www.adrc.asia/view_disaster_en.php?NationCode=360&Lang=en&Key=2855",
+    "https://www.hongkongairport.com/en/media-centre/press-release/2026/pr_1878"
+  ],
+  "airports": {
+    "VHHH": {
+      "iata": "HKG",
+      "region": "HKG",
+      "runwayCount": 3,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_may_oct",
+        "spring_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RCTP": {
+      "iata": "TPE",
+      "region": "TW",
+      "runwayCount": 2,
+      "longestRunwayM": 3660,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_oct",
+        "ne_monsoon_crosswind"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RCKH": {
+      "iata": "KHH",
+      "region": "TW",
+      "runwayCount": 1,
+      "longestRunwayM": 3150,
+      "singleRunway": true,
+      "hazards": [
+        "typhoon_jun_oct",
+        "single_runway"
+      ],
+      "knownCurfew": true,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJFF": {
+      "iata": "FUK",
+      "region": "JP",
+      "runwayCount": 2,
+      "longestRunwayM": 2800,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_oct",
+        "winter_nw_wind",
+        "curfew_2200_0700"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJBB": {
+      "iata": "KIX",
+      "region": "JP",
+      "runwayCount": 2,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_oct",
+        "24h_offshore"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJGG": {
+      "iata": "NGO",
+      "region": "JP",
+      "runwayCount": 1,
+      "longestRunwayM": 3500,
+      "singleRunway": true,
+      "hazards": [
+        "typhoon_jul_oct",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RKSI": {
+      "iata": "ICN",
+      "region": "KR",
+      "runwayCount": 4,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "winter_ice_dec_feb",
+        "summer_monsoon",
+        "sea_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "VTBS": {
+      "iata": "BKK",
+      "region": "TH",
+      "runwayCount": 3,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "sw_monsoon_may_oct",
+        "convection"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "VTSP": {
+      "iata": "HKT",
+      "region": "TH",
+      "runwayCount": 1,
+      "longestRunwayM": 3100,
+      "singleRunway": true,
+      "hazards": [
+        "sw_monsoon_may_oct",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "congested_peak"
+    },
+    "WSSS": {
+      "iata": "SIN",
+      "region": "SG",
+      "runwayCount": 3,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "sumatra_squalls_apr_nov",
+        "haze_sep_oct"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "WMKK": {
+      "iata": "KUL",
+      "region": "MY",
+      "runwayCount": 3,
+      "longestRunwayM": 4124,
+      "singleRunway": false,
+      "hazards": [
+        "intermonsoon_convection",
+        "haze_sep_oct"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "WMKP": {
+      "iata": "PEN",
+      "region": "MY",
+      "runwayCount": 1,
+      "longestRunwayM": 3352,
+      "singleRunway": true,
+      "hazards": [
+        "intermonsoon_convection",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "VVNB": {
+      "iata": "HAN",
+      "region": "VN",
+      "runwayCount": 2,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_oct",
+        "winter_drizzle_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "VVTS": {
+      "iata": "SGN",
+      "region": "VN",
+      "runwayCount": 2,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "sw_monsoon_may_nov",
+        "high_congestion"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "VDTI": {
+      "iata": "KTI",
+      "region": "KH",
+      "runwayCount": null,
+      "longestRunwayM": null,
+      "singleRunway": null,
+      "hazards": [
+        "sw_monsoon_may_oct"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "greenfield"
+    },
+    "RPLL": {
+      "iata": "MNL",
+      "region": "PH",
+      "runwayCount": 2,
+      "longestRunwayM": 3737,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_nov",
+        "taal_volcano",
+        "high_congestion"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RPVM": {
+      "iata": "CEB",
+      "region": "PH",
+      "runwayCount": 2,
+      "longestRunwayM": 3310,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_dec",
+        "sw_monsoon"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "congested_peak"
+    },
+    "ZGGG": {
+      "iata": "CAN",
+      "region": "CN_SOUTH",
+      "runwayCount": 5,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_oct",
+        "convection",
+        "military_flow"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZSAM": {
+      "iata": "XMN",
+      "region": "CN_SOUTH",
+      "runwayCount": 1,
+      "longestRunwayM": 3400,
+      "singleRunway": true,
+      "hazards": [
+        "typhoon_jun_oct",
+        "spring_sea_fog",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZSFZ": {
+      "iata": "FOC",
+      "region": "CN_SOUTH",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_oct",
+        "spring_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZJHK": {
+      "iata": "HAK",
+      "region": "CN_SOUTH",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jun_nov",
+        "spring_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZSWZ": {
+      "iata": "WNZ",
+      "region": "CN_EAST",
+      "runwayCount": 1,
+      "longestRunwayM": 3200,
+      "singleRunway": true,
+      "hazards": [
+        "typhoon_jul_sep",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZSHC": {
+      "iata": "HGH",
+      "region": "CN_EAST",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_sep",
+        "winter_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZSNB": {
+      "iata": "NGB",
+      "region": "CN_EAST",
+      "runwayCount": 1,
+      "longestRunwayM": 3200,
+      "singleRunway": true,
+      "hazards": [
+        "typhoon_jul_sep",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZGHA": {
+      "iata": "CSX",
+      "region": "CN_CENTRAL",
+      "runwayCount": 2,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "summer_convection",
+        "winter_ice_freezing_rain"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZHHH": {
+      "iata": "WUH",
+      "region": "CN_CENTRAL",
+      "runwayCount": 3,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "summer_convection",
+        "winter_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZSNJ": {
+      "iata": "NKG",
+      "region": "CN_EAST",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "summer_convection",
+        "winter_fog"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZSPD": {
+      "iata": "PVG",
+      "region": "CN_EAST",
+      "runwayCount": 5,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_sep",
+        "spring_fog",
+        "military_flow"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZUCK": {
+      "iata": "CKG",
+      "region": "CN_SW",
+      "runwayCount": 4,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "winter_radiation_fog",
+        "summer_convection"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZUTF": {
+      "iata": "TFU",
+      "region": "CN_SW",
+      "runwayCount": 3,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "winter_radiation_fog",
+        "summer_convection"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZHCC": {
+      "iata": "CGO",
+      "region": "CN_CENTRAL",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "winter_fog_smog",
+        "summer_convection"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZLXY": {
+      "iata": "XIY",
+      "region": "CN_NORTH",
+      "runwayCount": 4,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "winter_fog_snow",
+        "spring_dust"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZSQD": {
+      "iata": "TAO",
+      "region": "CN_NORTH",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "spring_sea_fog",
+        "winter_snow"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZBAA": {
+      "iata": "PEK",
+      "region": "CN_NORTH",
+      "runwayCount": 3,
+      "longestRunwayM": 3800,
+      "singleRunway": false,
+      "hazards": [
+        "winter_snow_ice",
+        "summer_convection",
+        "military_flow"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "ZYHB": {
+      "iata": "HRB",
+      "region": "CN_NORTH",
+      "runwayCount": 2,
+      "longestRunwayM": 3600,
+      "singleRunway": false,
+      "hazards": [
+        "severe_winter_snow_ice_nov_mar"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    },
+    "ZSSS": {
+      "iata": "SHA",
+      "region": "CN_EAST",
+      "runwayCount": 2,
+      "longestRunwayM": 3400,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_sep",
+        "curfew_night",
+        "high_congestion"
+      ],
+      "knownCurfew": true,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJAA": {
+      "iata": "NRT",
+      "region": "JP",
+      "runwayCount": 2,
+      "longestRunwayM": 4000,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_oct",
+        "curfew_2300_0600",
+        "crosswind"
+      ],
+      "knownCurfew": true,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJTT": {
+      "iata": "HND",
+      "region": "JP",
+      "runwayCount": 4,
+      "longestRunwayM": 3360,
+      "singleRunway": false,
+      "hazards": [
+        "typhoon_jul_oct",
+        "high_congestion"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "RJCC": {
+      "iata": "CTS",
+      "region": "JP",
+      "runwayCount": 2,
+      "longestRunwayM": 3000,
+      "singleRunway": false,
+      "hazards": [
+        "severe_winter_snow_dec_mar"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "WADD": {
+      "iata": "DPS",
+      "region": "ID",
+      "runwayCount": 1,
+      "longestRunwayM": 2984,
+      "singleRunway": true,
+      "hazards": [
+        "wet_monsoon_nov_mar",
+        "agung_volcanic_ash",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "congested_peak"
+    },
+    "WIII": {
+      "iata": "CGK",
+      "region": "ID",
+      "runwayCount": 3,
+      "longestRunwayM": 3660,
+      "singleRunway": false,
+      "hazards": [
+        "wet_monsoon_nov_mar",
+        "krakatau_volcanic_ash",
+        "high_congestion"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "slot_coordinated"
+    },
+    "WARR": {
+      "iata": "SUB",
+      "region": "ID",
+      "runwayCount": 1,
+      "longestRunwayM": 3000,
+      "singleRunway": true,
+      "hazards": [
+        "wet_monsoon_nov_mar",
+        "semeru_bromo_ash",
+        "single_runway"
+      ],
+      "knownCurfew": false,
+      "slotRegime": "moderate"
+    }
+  }
+}

@@ -4,6 +4,9 @@
  * and streams 5 Hz aircraft telemetry for ACARS OOOI tracking.
  */
 
+import fs from 'node:fs';
+import { resolveGsxMenuFile, requestGsxMenuEntry } from './gsx-menu.mjs';
+
 const DEFINITION_ID = 1;
 const REQUEST_ID = 1;
 const EVENT_PAUSE_ID = 1;
@@ -28,7 +31,8 @@ export const GSX_LVARS = {
 const LBS_TO_KG = 0.45359237;
 
 export class SimConnectClient {
-  constructor({ onStatus, onTelemetry, onGsx, reconnectMs = 4000 } = {}) {
+  constructor({ onStatus, onTelemetry, onGsx, reconnectMs = 4000, gsxMenuFile = null } = {}) {
+    this.gsxMenuFile = gsxMenuFile;
     this.onStatus = onStatus || (() => {});
     this.onTelemetry = onTelemetry || (() => {});
     this.onGsx = onGsx || (() => {});
@@ -204,26 +208,24 @@ export class SimConnectClient {
   }
 
   /**
-   * Best-effort: open the GSX menu and pick the given entry (0-based) via GSX's menu L-vars.
-   * Returns false when the sim is not connected. GSX's menu layout changes with context, so the caller
-   * must verify the result through the refuel state.
+   * Best-effort: open the GSX menu, read the menu text GSX publishes, and pick the "Refuelling" line
+   * by its text (never by a typed number — the menu order changes with context and a wrong index
+   * requests another service such as catering). If the line cannot be identified exactly once, the
+   * menu is cancelled and nothing is requested.
+   * @returns {Promise<{ok:true, choice:number, label:string} | {ok:false, reason:string}>}
    */
-  requestGsxMenuChoice(menuChoice) {
-    if (!this._handle || !this._sc) return false;
+  async requestGsxRefuel() {
+    if (!this._handle || !this._sc) return { ok: false, reason: 'simulator not connected' };
+    const menuFile = resolveGsxMenuFile({ explicit: this.gsxMenuFile });
+    if (!menuFile) return { ok: false, reason: 'GSX menu file not found (set GSX_MENU_FILE)' };
     try {
-      this._writeLvar(GSX_MENU_OPEN_DEFINITION_ID, 1);
-      const timer = setTimeout(() => {
-        this._gsxTimers.delete(timer);
-        try {
-          if (this._handle) this._writeLvar(GSX_MENU_CHOICE_DEFINITION_ID, menuChoice);
-        } catch {
-          // Connection dropped between the two writes
-        }
-      }, 600);
-      this._gsxTimers.add(timer);
-      return true;
-    } catch {
-      return false;
+      return await requestGsxMenuEntry({
+        writeMenuOpen: (v) => this._writeLvar(GSX_MENU_OPEN_DEFINITION_ID, v),
+        writeMenuChoice: (v) => this._writeLvar(GSX_MENU_CHOICE_DEFINITION_ID, v),
+        readMenu: () => fs.promises.readFile(menuFile, 'utf8')
+      });
+    } catch (err) {
+      return { ok: false, reason: `GSX menu request failed: ${err?.message || err}` };
     }
   }
 

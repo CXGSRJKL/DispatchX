@@ -42,6 +42,11 @@ export const DEFECT_CATALOG = [
     effects: { fuelPenaltyPct: 0.02, restrictions: ['APU inop: ground power and air required at every station', 'No APU in-flight start capability'] }
   },
   {
+    code: '49-10-02', ata: '49', system: 'APU', title: 'APU fire detection / shutdown fault',
+    kind: 'NO_GO', category: null, weight: 2, fixMinutes: [45, 120], fixSuccess: 0.55, recurrence: 0.2,
+    effects: {}
+  },
+  {
     code: '21-51-01', ata: '21', system: 'Air conditioning', title: 'Air conditioning pack 1 inoperative',
     kind: 'MEL', category: 'C', weight: 8, fixMinutes: [50, 120], fixSuccess: 0.6, recurrence: 0.25,
     effects: { fuelPenaltyPct: 0.04, maxFlightLevel: 310, restrictions: ['Pack 1 inop: maximum FL310', 'Fuel penalty applied'] }
@@ -50,6 +55,11 @@ export const DEFECT_CATALOG = [
     code: '36-11-01', ata: '36', system: 'Pneumatics', title: 'Engine 2 bleed air system inoperative',
     kind: 'MEL', category: 'C', weight: 6, fixMinutes: [60, 150], fixSuccess: 0.55, recurrence: 0.3,
     effects: { fuelPenaltyPct: 0.03, maxFlightLevel: 310, restrictions: ['Bleed 2 inop: maximum FL310, anti-ice limitations apply'] }
+  },
+  {
+    code: '36-11-02', ata: '36', system: 'Pneumatics', title: 'Bleed air duct leak / overheat',
+    kind: 'NO_GO', category: null, weight: 2, fixMinutes: [60, 180], fixSuccess: 0.5, recurrence: 0.2,
+    effects: {}
   },
   {
     code: '34-44-01', ata: '34', system: 'Weather radar', title: 'Weather radar inoperative',
@@ -114,6 +124,11 @@ export const DEFECT_CATALOG = [
   {
     code: '26-16-01', ata: '26', system: 'Fire protection', title: 'Cargo smoke detector fault',
     kind: 'NO_GO', category: null, weight: 2, fixMinutes: [40, 100], fixSuccess: 0.7, recurrence: 0.15,
+    effects: {}
+  },
+  {
+    code: '52-11-01', ata: '52', system: 'Structure', title: 'Bird strike / radome or fan blade damage',
+    kind: 'NO_GO', category: null, weight: 2, fixMinutes: [60, 180], fixSuccess: 0.5, recurrence: 0.15,
     effects: {}
   }
 ];

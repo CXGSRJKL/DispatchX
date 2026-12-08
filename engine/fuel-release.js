@@ -84,11 +84,9 @@ export class FuelReleaseTracker {
     const signedBy = cleanText(input.signedBy);
     if (!signedBy) throw new Error('A signer name is required to release fuel.');
     const toleranceKg = Math.max(20, Math.round(Number(input.toleranceKg) || defaultFuelToleranceKg(finalFuelKg)));
-    const menuChoice = input.gsxMenuChoice === '' || input.gsxMenuChoice == null ? null : Math.round(Number(input.gsxMenuChoice));
+    // The GSX menu line is found by its text at request time; a typed menu number is ignored because
+    // the menu order changes with context and a wrong one requests another service (e.g. catering).
     const gsxAuto = Boolean(input.gsxAuto);
-    if (gsxAuto && (!Number.isInteger(menuChoice) || menuChoice < 0 || menuChoice > 20)) {
-      throw new Error('Automatic GSX request needs the menu entry number of "Refuelling" (0-20).');
-    }
 
     const keepFuel = this.fuelKg;
     this._reset();
@@ -113,7 +111,6 @@ export class FuelReleaseTracker {
     this.status = FUEL_RELEASE_STATUS.RELEASED;
     this.gsxRequest = {
       mode: gsxAuto ? 'auto' : 'manual',
-      menuChoice: gsxAuto ? menuChoice : null,
       status: 'none', // none | sent | acknowledged | unconfirmed | unavailable
       sentAtMs: null,
       stateAtSend: null
@@ -145,7 +142,7 @@ export class FuelReleaseTracker {
   /**
    * Feed one telemetry sample.
    * @param {{ts:number, fuelKg:number, gsxRefuelState:(number|null), onGround:boolean, enginesRunning:boolean, departed:boolean}} s
-   * @returns {{snapshot:object, actions:Array<{type:string, menuChoice?:number}>}}
+   * @returns {{snapshot:object, actions:Array<{type:string}>}}
    */
   ingest(s) {
     const actions = [];
@@ -242,8 +239,24 @@ export class FuelReleaseTracker {
     req.status = 'sent';
     req.sentAtMs = ts;
     req.stateAtSend = this.gsxState;
-    actions.push({ type: 'GSX_REQUEST_REFUEL', menuChoice: req.menuChoice });
-    this._note(`Asked GSX to start refuelling (menu entry ${req.menuChoice}).`);
+    actions.push({ type: 'GSX_REQUEST_REFUEL' });
+    this._note('Asking GSX for refuelling (the menu line is picked by its text).');
+  }
+
+  /**
+   * Report how the bridge's attempt to press "Refuelling" in the GSX menu went. A failure here means
+   * nothing was requested in GSX, so the pilot must do it by hand.
+   * @param {{ok:boolean, label?:string, reason?:string}} result
+   */
+  reportGsxRequest(result) {
+    const req = this.gsxRequest;
+    if (!req || req.status !== 'sent') return;
+    if (result?.ok) {
+      this._note(`Selected "${result.label}" in the GSX menu.`);
+      return;
+    }
+    req.status = 'unavailable';
+    this._note(`Could not request refuelling automatically (${result?.reason || 'unknown reason'}) — request refuelling manually from the GSX menu.`);
   }
 
   _trackGsxAck(ts) {
@@ -254,7 +267,7 @@ export class FuelReleaseTracker {
       this._note('GSX acknowledged the refuel request.');
     } else if (ts - req.sentAtMs > GSX_ACK_TIMEOUT_MS) {
       req.status = 'unconfirmed';
-      this._note('GSX did not react to the automatic request — request refuelling manually from the GSX menu.');
+      this._note('GSX did not start refuelling after the automatic request. Check the GSX menu — a different service may have been requested — and request refuelling manually if needed.');
     }
   }
 

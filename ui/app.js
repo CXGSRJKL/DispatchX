@@ -32,13 +32,14 @@ import { renderFlightsTab } from './flights-tab.js';
 import { renderFuelReleasePanel } from './fuel-release-panel.js';
 import { renderMaintenancePanel } from './maintenance-panel.js';
 import { renderIocPanel } from './ioc-panel.js';
-import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
-import { advanceMaintenance, findReplacementTail } from '../engine/maintenance-control.js';
+import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
+import { advanceMaintenance, findReplacementTail, runMaintenanceControl } from '../engine/maintenance-control.js';
 import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage } from '../engine/ioc.js';
 import { evaluateTankering } from '../engine/tankering.js';
 import { getFuelPrice, isFuelPriceDataStale, FUEL_PRICES } from '../data/fuel-prices.js';
 import { getDefectDefinition } from '../data/defects.js';
 import { normalizeIocEventFrequency } from '../engine/ioc-events.js';
+import { sumOpsDelayMin, resolveOpsDecision, opsEventApplyKey } from '../engine/ops-execution.js';
 import { renderProfilePanel } from './profile-panel.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
@@ -167,6 +168,7 @@ let ui = {
   dispatchDateOverride: null,
   overrideTailReg: null,
   tankerApplyReleaseId: null,
+  opsDelayMin: 0,
   bidPanelExpandedMobile: false,
   networkFilters: {
     search: '',
@@ -376,6 +378,7 @@ function setActiveLeg(leg) {
   ui.rerollSalt = 0;
   ui.pulledSimBrief = null;
   ui.tankerApplyReleaseId = null;
+  ui.opsDelayMin = 0;
 }
 
 setActiveLeg(findFirstPendingLeg());
@@ -466,10 +469,135 @@ function renderOpsInbox(root) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids })
         }).catch(() => {});
+      },
+      onDecision: (messageId, decisionId) => {
+        const message = (Array.isArray(state.opsMessages) ? state.opsMessages : []).find((m) => m.id === messageId);
+        const result = resolveOpsDecision(message, decisionId, {
+          dateStr: state.simDateStr,
+          flight: acars.tracker?.armedFlight || null
+        });
+        if (!result) return;
+        state.opsMessages = state.opsMessages.map((m) => (m.id === messageId ? result.updated : m));
+        state.opsMessages = pushMessages(state.opsMessages, [result.followUp]);
+        persistState();
+        updateOpsHeaderBadge();
+        draw();
       }
     });
   };
   draw();
+}
+
+/** Flight-duty context for the current pairing, used by crew/FDP scenario advice. */
+function activePairingContext() {
+  const pairing = roster?.pairings?.find((p) => p.legs?.some((leg) => leg.legId === ui.activeLeg?.legId));
+  const first = pairing?.legs?.[0];
+  return {
+    signOnMin: Number(first?.hubStartMin) || 480,
+    sectorCount: Number(pairing?.sectorCount) || 1,
+    ruleId: profile.ftl || 'CAD371'
+  };
+}
+
+/**
+ * Apply the operationally-actionable side of armed/fired ops events to career state: spawn tech
+ * defects, perform a pre-departure tail swap, and accumulate the delay record. Effects that are
+ * advice-only in phase 1 stay in the IOC message.
+ * @returns {boolean} true when fleet state or tail selection changed
+ */
+function applyOpsPayload(payload) {
+  const ioc = payload?.ioc;
+  if (!ioc || !state) return false;
+  const flight = ioc.flight || {};
+  if (flight.profileId && flight.profileId !== profile.id) return false;
+  const reg = flight.aircraftReg || ui.activeLeg?.aircraftReg;
+  const dateStr = flight.dateStr || state.simDateStr;
+  const legId = flight.legId || ui.activeLeg?.legId || '';
+  const applied = new Set(Array.isArray(state.appliedOpsEventIds) ? state.appliedOpsEventIds : []);
+  const candidates = [];
+  const pushEvent = (event) => {
+    if (event && event.id && event.scenarioId && !candidates.some((e) => e.id === event.id)) candidates.push(event);
+  };
+  for (const event of ioc.events || []) if (event.preDeparture && !event.fired) pushEvent(event);
+  for (const event of ioc.fired || []) pushEvent(event);
+  for (const event of payload?.events || []) pushEvent(event);
+
+  let changed = false;
+  let added = false;
+  for (const event of candidates) {
+    const applyKey = opsEventApplyKey(event, flight);
+    if (applied.has(applyKey)) continue;
+    const effects = event.rolledEffects || {};
+    const delay = sumOpsDelayMin(effects);
+    if (delay > 0) ui.opsDelayMin += delay;
+
+    if (effects.defectSpawn && reg) {
+      const aircraft = state.fleetState.find((ac) => ac.reg === reg);
+      if (aircraft) {
+        const spawned = spawnDefect(aircraft, {
+          ...effects.defectSpawn,
+          dateStr,
+          legId
+        });
+        if (spawned.defect) {
+          state.fleetState = state.fleetState.map((ac) => (ac.reg === reg ? spawned.aircraft : ac));
+          changed = true;
+          // Pre-departure defects flow through Maintenance Control immediately; in-flight ones are
+          // handled by the post-flight tech-log review when the PIREP is filed.
+          if (event.preDeparture && getEngineeringMode() === 'automatic') {
+            const controlled = runMaintenanceControl(spawned.aircraft, { dateStr });
+            state.fleetState = state.fleetState.map((ac) => (ac.reg === reg ? controlled.aircraft : ac));
+            postOpsMessages(controlled.messages);
+          }
+        }
+      }
+    }
+
+    if (effects.tailSwap && event.preDeparture && reg) {
+      const aircraft = state.fleetState.find((ac) => ac.reg === reg);
+      if (aircraft) {
+        const replacement = findReplacementTail(state.fleetState, reg, {
+          station: aircraft.currentStation,
+          dateStr,
+          variantPreference: aircraft.variant
+        });
+        if (replacement) {
+          ui.overrideTailReg = replacement.reg;
+          postOpsMessages([makeMessage({
+            source: 'MX',
+            severity: 'ADVISORY',
+            title: `OPS TAIL SWAP — ${reg} → ${replacement.reg}`,
+            body: `${event.scenarioId || 'OPERATIONAL EVENT'} REQUIRES A TAIL SWAP. ${reg} REPLACED BY ${replacement.reg} AT ${aircraft.currentStation}.`,
+            reg: replacement.reg,
+            dateStr,
+            kind: 'ops-tail-swap',
+            key: `ops-swap:${applyKey}`
+          })]);
+          changed = true;
+        } else {
+          postOpsMessages([makeMessage({
+            source: 'MX',
+            severity: 'CRITICAL',
+            title: `OPS TAIL SWAP — NO REPLACEMENT AT ${aircraft.currentStation}`,
+            body: `${event.scenarioId || 'OPERATIONAL EVENT'} REQUIRES A TAIL SWAP BUT NO DISPATCHABLE AIRCRAFT IS AT ${aircraft.currentStation}.`,
+            reg,
+            dateStr,
+            kind: 'ops-tail-swap-none',
+            key: `ops-swap-none:${applyKey}`
+          })]);
+        }
+      }
+    }
+
+    applied.add(applyKey);
+    added = true;
+  }
+
+  if (added) {
+    state.appliedOpsEventIds = [...applied].slice(-200);
+    persistState();
+  }
+  return changed;
 }
 
 function getDemandBadgeClass(tier) {
@@ -968,6 +1096,8 @@ function renderAcarsPanelContent(release) {
   });
 
   document.getElementById('btn-acars-arm')?.addEventListener('click', async () => {
+    const pairingCtx = activePairingContext();
+    const stdHour = Number(String(rel.stdLocal || '12:00').slice(0, 2));
     try {
       const resp = await fetch(`${getBridgeBaseUrl()}/api/acars/arm`, {
         method: 'POST',
@@ -991,7 +1121,12 @@ function renderAcarsPanelContent(release) {
           tankerSavingUsd: Number(rel.tankerSavingUsd) || 0,
           iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
           applyFuelLeak: Boolean(state.pilot.applyFuelLeak),
-          allowUnknownOps: Boolean(state.pilot.allowUnknownOps)
+          allowUnknownOps: Boolean(state.pilot.allowUnknownOps),
+          aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
+          altnIcao: rel.altnIcao,
+          depGate: rel.origGate,
+          dayNight: stdHour < 6 || stdHour >= 19 ? 'NIGHT' : 'DAY',
+          ftl: pairingCtx
         })
       });
       if (!resp.ok) throw new Error('Arm failed');
@@ -1018,6 +1153,8 @@ function renderAcarsPanelContent(release) {
   });
 
   document.getElementById('btn-acars-demo-start')?.addEventListener('click', async () => {
+    const pairingCtx = activePairingContext();
+    const stdHour = Number(String(rel.stdLocal || '12:00').slice(0, 2));
     try {
       const resp = await fetch(`${getBridgeBaseUrl()}/api/acars/demo/start`, {
         method: 'POST',
@@ -1040,7 +1177,12 @@ function renderAcarsPanelContent(release) {
             loadFactorPct: rel.demand.loadFactorPct,
             dateStr: rel.dateStr,
             tankerFuelKg: Number(rel.fuel.tankerFuelKg) || 0,
-            tankerSavingUsd: Number(rel.tankerSavingUsd) || 0
+            tankerSavingUsd: Number(rel.tankerSavingUsd) || 0,
+            altnIcao: rel.altnIcao,
+            depGate: rel.origGate,
+            aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
+            dayNight: stdHour < 6 || stdHour >= 19 ? 'NIGHT' : 'DAY',
+            ftl: pairingCtx
           },
           iocFrequency: normalizeIocEventFrequency(state.pilot.iocEvents),
           allowUnknownOps: Boolean(state.pilot.allowUnknownOps)
@@ -1833,7 +1975,7 @@ function renderLogbookTab() {
       <td class="mono">${e.landingRateFpm} fpm</td>
       <td class="mono">${e.paxCount} pax (${e.loadFactorPct}%)</td>
       <td><span class="badge ${e.onTime ? 'badge-success' : 'badge-warn'}">${e.onTime ? 'ON TIME' : 'DELAYED'}</span></td>
-      <td class="muted">${e.remarks || '—'}</td>
+      <td class="muted">${e.remarks || '—'}${e.opsDelayMin ? ` <span class="badge badge-warn mono">OPS +${e.opsDelayMin}m</span>` : ''}${e.diverted ? ` <span class="badge badge-danger mono">DIVERTED${e.divertReason ? ` · ${e.divertReason}` : ''}</span>` : ''}</td>
     </tr>
   `).join('');
 
@@ -2223,6 +2365,12 @@ document.getElementById('pirep-form')?.addEventListener('submit', (e) => {
     onTime: document.getElementById('pirep-ontime').value === 'true',
     tankerFuelKg: Number(modalReleaseCtx.fuel?.tankerFuelKg) || 0,
     tankerSavingUsd: Number(modalReleaseCtx.tankerSavingUsd) || 0,
+    opsDelayMin: (() => {
+      const armed = acars.tracker?.armedFlight;
+      return armed && armed.profileId === profile.id && armed.flightNumber === modalReleaseCtx.flightNumber
+        ? Math.max(Number(ui.opsDelayMin) || 0, Number(acars.tracker?.opsDelayMin) || 0)
+        : 0;
+    })(),
     iocEvents: [],
     remarks: document.getElementById('pirep-remarks').value
   }, profile);
@@ -2255,11 +2403,16 @@ function handleAcarsPayload(payload) {
   if (Array.isArray(payload.ioc?.messages) && payload.ioc.messages.length > 0) {
     postOpsMessages(payload.ioc.messages);
   }
+  const opsChanged = applyOpsPayload(payload);
   updateAcarsHeaderPill();
   if (ui.activeTab === 'dispatch') {
-    renderOpsInbox(document.getElementById('ops-inbox-panel'));
-    renderAcarsPanelContent();
-    renderFuelRelease();
+    if (opsChanged) {
+      renderDispatchTab();
+    } else {
+      renderOpsInbox(document.getElementById('ops-inbox-panel'));
+      renderAcarsPanelContent();
+      renderFuelRelease();
+    }
   }
 }
 

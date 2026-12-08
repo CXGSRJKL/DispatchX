@@ -29,8 +29,25 @@ function hashString(text) {
 }
 
 /** Stable message id derived from its content unless one is supplied. */
-export function messageId({ source, dateStr, reg, flight, kind, title, body }) {
-  return `MSG-${hashString([source, dateStr, reg, flight, kind, title, body].join('|'))}`;
+export function messageId({ source, dateStr, reg, flight, kind, title, body, meta = null }) {
+  const parts = [source, dateStr, reg, flight, kind, title, body];
+  if (meta) parts.push(JSON.stringify(meta));
+  return `MSG-${hashString(parts.join('|'))}`;
+}
+
+function safeMeta(value, depth = 0) {
+  if (depth > 4) return null;
+  if (value == null) return null;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') return cleanText(value, 400);
+  if (Array.isArray(value)) return value.slice(0, 24).map((v) => safeMeta(v, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value).slice(0, 32)) out[cleanText(key, 40)] = safeMeta(val, depth + 1);
+    return out;
+  }
+  return null;
 }
 
 /**
@@ -49,7 +66,8 @@ export function makeMessage({
   key = null,
   id = null,
   actions = [],
-  read = false
+  read = false,
+  meta = null
 } = {}) {
   const src = OPS_SOURCES.includes(source) ? source : 'IOC';
   const sev = OPS_SEVERITIES.includes(severity) ? severity : 'INFO';
@@ -73,7 +91,8 @@ export function makeMessage({
     kind: cleanText(kind, 40),
     key: key == null ? null : cleanText(key, 160),
     read: Boolean(read),
-    actions: safeActions
+    actions: safeActions,
+    meta: meta ? safeMeta(meta) : null
   };
   return { id: cleanText(id || messageId(base), 60), ...base };
 }

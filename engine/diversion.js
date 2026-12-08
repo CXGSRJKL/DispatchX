@@ -46,7 +46,8 @@ export function rankDiversionAirports({
   severity = 'moderate',
   diversionShare = 0.5,
   remainingMin = null,
-  reserveMinutes = 30
+  reserveMinutes = 30,
+  criteria = null
 } = {}) {
   const reasons = [];
   const continueEtaMin = validPoint(position) && validPoint(destination)
@@ -76,6 +77,7 @@ export function rankDiversionAirports({
   let excludedRunway = 0;
   let excludedUnknown = 0;
   let excludedBehind = 0;
+  let excludedCriteria = 0;
 
   for (const ap of merged.values()) {
     const icao = normIcao(ap.icao);
@@ -103,6 +105,21 @@ export function rankDiversionAirports({
     } else if (runwayM < minRunwayM) {
       excludedRunway += 1;
       continue;
+    }
+
+    // Named scenario criteria. Unknown fields are treated as unknown (not as a failure), so the
+    // empty airport-ops stub does not exclude everything.
+    if (ops && criteria) {
+      const key = String(criteria);
+      const fails = (key === 'open24h' && ops.open24h === false)
+        || (key === 'cat3_or_clear' && ops.cat3 === false && (runwayM == null || runwayM < 3000))
+        || (key === 'customs_police' && (ops.customs === false || ops.police === false))
+        || (key === 'hospitalAccess' && ops.hospitalAccess === false)
+        || (key === 'hospitalAccess_24h' && (ops.hospitalAccess === false || ops.open24h === false));
+      if (fails) {
+        excludedCriteria += 1;
+        continue;
+      }
     }
 
     const distNm = toCand.distanceNm;
@@ -138,6 +155,7 @@ export function rankDiversionAirports({
   if (excludedRunway) reasons.push(`${excludedRunway} AIRPORT(S) BELOW ${minRunwayM} M RUNWAY`);
   if (excludedUnknown) reasons.push(`${excludedUnknown} AIRPORT(S) WITHOUT OPS DATA`);
   if (excludedBehind) reasons.push(`${excludedBehind} AIRPORT(S) BEHIND THE AIRCRAFT`);
+  if (excludedCriteria) reasons.push(`${excludedCriteria} AIRPORT(S) DO NOT MEET ${String(criteria).toUpperCase()} CRITERIA`);
   if (best && !best.fuelOk) reasons.push(`NEAREST SUITABLE AIRPORT MAY BE FUEL-CRITICAL (${best.fuelNeededKg} KG NEEDED)`);
 
   let recommendation;

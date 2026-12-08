@@ -78,7 +78,7 @@ What DispatchX can and cannot do:
 
 - GSX Pro has no documented way to ask it for a specific fuel quantity. The quantity comes from your aircraft's fuel system; DispatchX does not set it. Fuel on board (from SimConnect) is the source of truth for "complete".
 - GSX's refuel service state is read from `L:FSDT_GSX_REFUELING_STATE` and shown for information. The value meanings (1 not available … 5 in progress, 6 completed) come from community documentation, not FSDT, so the raw number is displayed too.
-- The optional automatic request writes `L:FSDT_GSX_MENU_OPEN` / `L:FSDT_GSX_MENU_CHOICE`. These are undocumented and GSX's menu order changes with context, so you must enter the menu entry number of "Refuelling" yourself (0 = first line). Only requested on the ground with engines off. If GSX does not react within 20 s the card tells you to request it manually.
+- The optional automatic request writes `L:FSDT_GSX_MENU_OPEN` / `L:FSDT_GSX_MENU_CHOICE`. GSX's menu order changes with context (an earlier version that used a typed menu number could request *catering* instead), so DispatchX opens the menu, reads the menu text GSX publishes in its panel folder (`…\fsdreamteam-gsx-pro\html_ui\InGamePanels\FSDT_GSX_Panel\menu`, found automatically for Store and Steam installs, or set `GSX_MENU_FILE`) and presses the one line that says "Refuel…". If that line is missing or ambiguous it cancels the menu, requests nothing, and the card tells you to request refuelling yourself. Only requested on the ground with engines off. If GSX does not start refuelling within 20 s the card warns that another service may have been requested.
 - **These GSX parts have not been tested against a real MSFS 2024 + GSX Pro install.** The sign-off, tracking and bridge logic are covered by tests; a *Simulate GSX Refuel (practice)* button lets you try the whole flow without the sim.
 
 ### Maintenance: random defects, deferrals and releases
@@ -113,7 +113,7 @@ The **Ops Control · IOC Inbox** card at the top of Dispatch Release shows ACARS
 
 *Fleet & Settings → IOC events*: **Off | Realistic | Normal (default) | Frequent**. Events are scheduled **once when the flight is armed**, so the sequence is reproducible and survives SSE reconnects:
 
-- **MEDICAL** (minor / moderate / severe): IOC ranks diversion airports ahead of the aircraft using runway length, ARFF category and distance, excludes airports behind the aircraft and (by default) airports without ops data, and posts a **DIVERT** or **CONTINUE** recommendation with concrete candidates and ETAs. The pilot decides; nothing is forced in the simulator. An actual diversion is recorded in the PIREP/logbook with `divertReason` and per-event outcomes (`DIVERTED` / `CONTINUED` / `NONE`). A medical diversion is not on time.
+- **MED_INFLIGHT_EMERGENCY** (minor / moderate / severe): IOC ranks diversion airports ahead of the aircraft using runway length, ARFF category and distance, excludes airports behind the aircraft and (by default) airports without ops data, and posts a **DIVERT** or **CONTINUE** recommendation with concrete candidates and ETAs. The pilot decides; nothing is forced in the simulator. An actual diversion is recorded in the PIREP/logbook with `divertReason` and per-event outcomes (`DIVERTED` / `CONTINUED` / `NONE`). A medical diversion is not on time. The legacy `MEDICAL` event type is kept as a compatibility alias for older saved schedules/tests.
 - **FUEL_LEAK_INFLIGHT**: first a "FUEL CHECK" advisory; if fuel on board then falls faster than expected for three consecutive samples, a CRITICAL "SUSPECTED FUEL LEAK — CONSIDER DIVERSION" message with the nearest suitable airports.
 - **FUEL_LEAK_GROUND** is represented by defect `28-11-01` (no-go), so it flows through Maintenance Control rather than the in-flight monitor.
 
@@ -135,6 +135,30 @@ Extra fuel is rounded down to 50 kg and capped by the return sector's trip+conti
 
 *Fleet & Settings → Tankering*: **Auto (default)** adds the recommendation to the release automatically; **Advise only** shows an **Apply** button; **Off** ignores it. Tankered fuel is a separate **"Tankering (IOC)"** line, is **not** part of the captain's 2,500 kg extra-fuel clamp, and is still subject to MTOW/MLW/max-fuel protection. The fuel-release card compares fuel on board against `blockFuelKg`, which includes tankered fuel. `tankerFuelKg` / `tankerSavingUsd` are recorded in the PIREP/logbook and the career stat `tankerSavingsUsd`.
 
+### Real-world operational scenarios (IOC, phase 1)
+
+The researched 44-scenario catalogue (`data/ops-scenarios.js`, built from `docs/research/ops/*.json` by `tools/build-ops-catalogue.mjs`) now executes its **21 tier-1 scenarios**:
+
+- **Airport/ground:** wildlife strike, fuelling delay, gate conflict, ATFM slot, military flow, holding, curfew.
+- **Commercial/crew:** late inbound rotation, loadsheet correction, connecting-passenger hold, crew sickness, FDP exceedance.
+- **Medical/tech/weather:** in-flight medical, unruly passenger, bleed/pack MEL, APU inop, brake/tyre/gear, typhoon closure, thunderstorms, low visibility, crosswind/windshear.
+
+They are scheduled **once when the flight is armed** from the budgeted rates in `opsEventRates()` — never from the raw research `gameRate` — then filtered by season, region, aircraft type, hook and the per-flight budget. Correlations can add a knock-on consequence once (depth 1). Pre-departure scenarios are surfaced immediately in the Ops inbox; in-flight scenarios fire through the existing `IocFlightMonitor`. The armed list is held in `engine/ioc-monitor.js` (and mirrored in the tracker's `ioc.scheduled` snapshot), and the bridge seeds it deterministically from the flight identity, so a reconnect/re-arm does not reroll it.
+
+What phase 1 **does** apply:
+
+- rolled delay minutes (`departureDelayMin`, `taxiDelayMin`, `enrouteDelayMin`, `holdMin`, `slotDelayMin`) are shown in the message and recorded as `opsDelayMin` in the PIREP/logbook;
+- `defectSpawn` creates a real tech-log defect via `engine/maintenance.js` (one per ATA chapter, MEL/NO_GO honoured) and flows through Maintenance Control;
+- `tailSwap` uses the existing replacement-tail search before departure;
+- `divertAdvice` (when its probability triggers) posts a ranked diversion list from `engine/diversion.js`;
+- `crewState` shows the FDP limit/consequence using `engine/ftl.js`;
+- flags, loads, costs, fuel/level restrictions and alternate/route/runway/ground-stop advice are shown in the message.
+
+Pilot-decision buttons record the choice and post the catalogue's `ioc_advice`/`ioc_resolution`; decisions whose consequence is not simulated are labelled **"(advice only)"** and explicitly say no simulated consequence occurred. The message details show a provenance badge from the scenario's `rateBasis` (`SOURCED`, `DERIVED`, `ESTIMATE`, …).
+
+Phase 1 does **not** apply `flightLevelCap`, `fuelPenaltyPct`, `fuelPenaltyKg`, `requiredExtraFuelKg` to the loadsheet, nor `altnChange`, `groundStop`, `routeChange`, `runwayChange`, `cargoDeltaKg`, `paxLoadDeltaPct`, `costUsd` or `revenueUsd` — they are advice/display only (there is no routing/weather engine, and the pilot must accept a load change). `landingDistFactor` and `maxCrosswindKt` are displayed as advisories but not applied. Tier-2/3 scenarios and unknown event/effect keys are ignored safely. The rates are a research-based **game model** tuned for simulator cadence, not an operational risk model.
+
+
 ### Data files and limits
 
 | File | Contents | Limit |
@@ -142,6 +166,9 @@ Extra fuel is rounded down to 50 kg and capped by the return sector's trip+conti
 | `data/fuel-prices.js` (`FUEL_PRICES`) | `asOf`, USD/kg baseline and per-ICAO index (from `docs/research/fuel-prices.seed.json`) | A **dated index, not live prices**. The baseline is derived from the US Gulf Coast jet fuel spot price; per-airport indices are **estimates** because airline contract prices are confidential. A banner warns when the data is older than 90 days. |
 | `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway and surface for 35 airports (OurAirports) | ARFF category and 24 h flag are **not published** and stay unknown. VDTI (Phnom Penh) has no runway data and is only offered when "allow unknown ops" is on. |
 | `data/ioc-events.js` (`IOC_EVENTS`) | event labels, per-flight game rates, severity mix, phases, typical delays (research) plus simulator tuning (trigger window, diversion timing, leak kg/min) | Real-world rates for fuel leaks, tail swaps, MEL and AOG are **estimates**; this is a game model, not an operational risk model. |
+| `data/ops-scenarios.js` (`OPS_SCENARIOS`) | 44 researched disruption scenarios, 21 tier-1, effects, decisions, messages, correlations and budget helpers | Tier 1 only executes. Rates are research-derived but budgeted for simulator cadence; tier-2/3 are data only. |
+| `data/generated/ops-scenarios.seed.js` | Repaired seed generated from `docs/research/ops/*.json` | **Do not edit by hand.** Regenerate with the build tool; it also records every repair. |
+| `tools/build-ops-catalogue.mjs` | Research repair + validation + seed generator | Fails loudly on dangling correlation ids or broken input. |
 | `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |
 
 The three research modules import generated files in `data/generated/`. To refresh them from an updated seed:
@@ -150,7 +177,10 @@ The three research modules import generated files in `data/generated/`. To refre
 node tools/seed-to-module.mjs docs/research/fuel-prices.seed.json data/generated/fuel-prices.seed.js FUEL_PRICES_SEED
 node tools/seed-to-module.mjs docs/research/airport-ops.seed.json data/generated/airport-ops.seed.js AIRPORT_OPS_SEED
 node tools/seed-to-module.mjs docs/research/ioc-events.catalog.json data/generated/ioc-events.seed.js IOC_EVENTS_SEED
+node tools/build-ops-catalogue.mjs
 ```
+
+`node tools/build-ops-catalogue.mjs` reads `docs/research/ops/*.json`, applies the repair tables, validates every cross-reference and writes `data/generated/ops-scenarios.seed.js`. The committed seed is reproduced byte for byte by that command.
 
 The runtime **never** fetches prices or catalogues over the network. SimConnect fuel-write and failure triggering on third-party airliners has not been tested against the simulator, so the in-sim fuel-leak effect is experimental.
 
@@ -185,4 +215,4 @@ npm test
 
 Covers the engine (demand, loadsheet, roster/FTL, career), the ACARS tracker and bridge, profile API and protection, career-store modes, static allowlist/CORS, and OpenFlights parsing/generation using offline fixtures. The live OpenFlights download is not exercised by the tests.
 
-New in the IOC/automation build: `tests/maintenance-control.test.mjs` (automatic fix/defer/release/AOG, expiry, replacement tail, messages), `tests/tankering.test.mjs` (break-even, caps, rounding, unchanged release, fuel data), `tests/ioc.test.mjs` (inbox, diversion ranking, fuel deviation, leak simulator, bridge `/api/ioc/*`, career defaults) and `tests/ioc-monitor.test.mjs` (deterministic scheduling, fire-once, staged leak). All tests use injected RNG/clock and offline fixtures; the bridge tests use loopback HTTP only.
+New in the IOC/automation build: `tests/maintenance-control.test.mjs` (automatic fix/defer/release/AOG, expiry, replacement tail, messages), `tests/tankering.test.mjs` (break-even, caps, rounding, unchanged release, fuel data), `tests/ioc.test.mjs` (inbox, diversion ranking, fuel deviation, leak simulator, bridge `/api/ioc/*`, career defaults), `tests/ioc-monitor.test.mjs` (deterministic scheduling, fire-once, staged leak) and `tests/ops-events.test.mjs` (tier-1 ops scheduling/budget/typhoon gating/exclusions, defect spawn, divert advice, medical compatibility, decision labelling, escaped inbox rendering, bridge re-arm). All tests use injected RNG/clock and offline fixtures; the bridge tests use loopback HTTP only.

@@ -1,0 +1,176 @@
+{
+  "asOf": "2026-12-06",
+  "sources": [
+    {
+      "id": "US_BTS_DELAY_CAUSES",
+      "url": "https://www.bts.gov/topics/airlines-and-airports/understanding-reporting-causes-flight-delays-and-cancellations",
+      "publisher": "US Bureau of Transportation Statistics (DOT)",
+      "date": "2025-12-31",
+      "licence": "Public Domain (US Government)",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "SKYREFUND_BTS_2025",
+      "url": "https://www.travelagentcentral.com/transportation/report-us-travelers-lost-15-million-hours-flight-delays-2025",
+      "publisher": "Travel Agent Central / SkyRefund (BTS Q1-Q3 2025 analysis)",
+      "date": "2026-01-30",
+      "licence": "Copyrighted news summary",
+      "access": "free",
+      "reliability": "medium-high"
+    },
+    {
+      "id": "DEEPARRIVAL_BTS_2026",
+      "url": "https://deeparrival.com/news/us-flight-punctuality-may-2026-bts/",
+      "publisher": "Deep Arrival (BTS May 2026 summary)",
+      "date": "2026-07-18",
+      "licence": "Copyrighted web article",
+      "access": "free",
+      "reliability": "medium-high"
+    },
+    {
+      "id": "DELAYGUARD_BTS_2025",
+      "url": "https://www.delayguard.ai/airlines",
+      "publisher": "DelayGuard (BTS 2023-2025 dataset)",
+      "date": "2026-05-02",
+      "licence": "Public summary of BTS data",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "EUROCONTROL_CODA_2024",
+      "url": "https://www.eurocontrol.int/publication/all-causes-delays-air-transport-europe-annual-2024",
+      "publisher": "EUROCONTROL CODA",
+      "date": "2025-07-25",
+      "licence": "EUROCONTROL Open Data",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "AIRADVISOR_RECOVERY_2026",
+      "url": "https://airadvisor.com/en/statistics/airline-delay-recovery-time",
+      "publisher": "AirAdvisor (citing EUROCONTROL CODA 2024-2025)",
+      "date": "2026-09-24",
+      "licence": "Copyrighted web article",
+      "access": "free",
+      "reliability": "medium-high"
+    },
+    {
+      "id": "AIRADVISOR_DIVERSION_2026",
+      "url": "https://airadvisor.com/en/statistics/flight-diversions",
+      "publisher": "AirAdvisor (citing BTS 2025, EUROCONTROL 2024, IATA 2025)",
+      "date": "2026-09-24",
+      "licence": "Copyrighted web article",
+      "access": "free",
+      "reliability": "medium-high"
+    },
+    {
+      "id": "CAAC_STAT_2025",
+      "url": "https://www.caac.gov.cn/English/News/202604/t20260422_230642.html",
+      "publisher": "Civil Aviation Administration of China (CAAC)",
+      "date": "2026-04-22",
+      "licence": "Government publication",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "CIRIUM_OTP_2025",
+      "url": "https://aerospaceglobalnews.com/news/worlds-most-on-time-airlines-airports-2025/",
+      "publisher": "Aerospace Global News / Cirium 2025 OTP Review",
+      "date": "2026-01-02",
+      "licence": "Copyrighted news summary (full Cirium raw feed is paid)",
+      "access": "free_summary",
+      "reliability": "high"
+    },
+    {
+      "id": "IATA_UNRULY_2025",
+      "url": "https://www.iata.org/en/iata-repository/pressroom/fact-sheets/fact-sheet-unruly-passengers/",
+      "publisher": "IATA",
+      "date": "2026-02-01",
+      "licence": "Copyrighted fact sheet",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "FAA_NWSD_2025",
+      "url": "https://casrai.org/guides/faa-wildlife-strike-database",
+      "publisher": "CASRAI / FAA National Wildlife Strike Database",
+      "date": "2026-12-04",
+      "licence": "Public Domain (FAA NWSD)",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "NEJM_MEDICAL_2013",
+      "url": "https://library.au.int/outcomes-medical-emergencies-commercial-airline-flights-4",
+      "publisher": "New England Journal of Medicine (Peterson et al. 2013)",
+      "date": "2013-05-30",
+      "licence": "Academic publication (abstract free)",
+      "access": "free_abstract",
+      "reliability": "high"
+    },
+    {
+      "id": "FAA_ETOPS_IFSD",
+      "url": "https://www.faa.gov/sites/faa.gov/files/appendix_k.pdf",
+      "publisher": "US FAA (14 CFR Part 121 Appendix P / ETOPS)",
+      "date": "2007-01-16",
+      "licence": "Public Domain (US Government)",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "HKIA_TYPHOON_2026",
+      "url": "https://www.hongkongairport.com/en/media-centre/press-release/2026/pr_1878",
+      "publisher": "Airport Authority Hong Kong",
+      "date": "2026-07-25",
+      "licence": "Government/Authority press release",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "EASA_GNSS_2026",
+      "url": "https://www.easa.europa.eu/en/newsroom-and-events/press-releases/easa-and-eurocontrol-publish-joint-action-plan-ensure-safe-operations-during-gnss-interference",
+      "publisher": "EASA & EUROCONTROL",
+      "date": "2026-03-25",
+      "licence": "Agency press release / SIB",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "CROWDSTRIKE_2024",
+      "url": "https://www.oxfordeconomics.com/resource/crowdstrike-update-grounds-thousands-of-flights/",
+      "publisher": "Oxford Economics / ReedSmith",
+      "date": "2024-07-23",
+      "licence": "Copyrighted research briefing",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "ADRC_VOLCANO_2026",
+      "url": "https://www.adrc.asia/view_disaster_en.php?NationCode=360&Lang=en&Key=2855",
+      "publisher": "Asian Disaster Reduction Center (ADRC)",
+      "date": "2026-09-04",
+      "licence": "Public disaster bulletin",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "OURAIRPORTS_DATA",
+      "url": "https://ourairports.com/data/",
+      "publisher": "OurAirports (David Megginson)",
+      "date": "2026-12-05",
+      "licence": "Public Domain",
+      "access": "free",
+      "reliability": "high"
+    },
+    {
+      "id": "EU261_UK261_GUIDE",
+      "url": "https://www.airportonline.org/article/eu261-uk261-rights-us-travelers",
+      "publisher": "Airport Online",
+      "date": "2026-11-08",
+      "licence": "Copyrighted web article",
+      "access": "free",
+      "reliability": "medium-high"
+    }
+  ]
+}

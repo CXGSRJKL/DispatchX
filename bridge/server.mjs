@@ -16,7 +16,10 @@ import { fileURLToPath } from 'node:url';
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
 import { FuelReleaseTracker, FUEL_RELEASE_STATUS } from '../engine/fuel-release.js';
 import { IocFlightMonitor } from '../engine/ioc-monitor.js';
+import { scheduleOpsEvents } from '../engine/ops-events.js';
+import { scheduleFlightEvents } from '../engine/ioc-events.js';
 import { AIRPORT_OPS } from '../data/airport-ops.js';
+import { regionsForRoute } from '../data/ops-scenarios.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
@@ -264,7 +267,15 @@ export function createAcarsServer({
       departed: tracker.oooi.outMs != null || sample.onGround === false
     });
     for (const action of actions) {
-      if (action.type === 'GSX_REQUEST_REFUEL') scClient?.requestGsxMenuChoice(action.menuChoice);
+      if (action.type === 'GSX_REQUEST_REFUEL') {
+        const attempt = scClient ? scClient.requestGsxRefuel() : Promise.resolve({ ok: false, reason: 'simulator not connected' });
+        attempt
+          .catch((err) => ({ ok: false, reason: String(err?.message || err) }))
+          .then((result) => {
+            fuelRelease.reportGsxRequest(result);
+            broadcastEvent('state', buildPayload());
+          });
+      }
     }
     return actions.length > 0 || fuelRelease.status !== before;
   }
@@ -310,28 +321,66 @@ export function createAcarsServer({
       ioc.disarm();
       return;
     }
-    const rng = mulberry32(seedFrom(`${flight.flightNumber}|${flight.legId}|${flight.dateStr}|${flight.aircraftReg}`));
+    const frequency = context.iocFrequency || 'normal';
+    const blockMin = Number(flight.scheduledBlockMin) || 110;
+    const flightHours = Math.max(0.25, blockMin / 60);
+    const seedBase = `${flight.flightNumber}|${flight.legId}|${flight.dateStr}|${flight.aircraftReg}`;
+    const opsCtx = {
+      regions: regionsForRoute(flight.origIcao, flight.destIcao),
+      month: Number(String(flight.dateStr || '').slice(5, 7)) || null,
+      aircraftType: context.aircraftType || 'A21N',
+      dayNight: context.dayNight || 'DAY',
+      sectorMin: blockMin
+    };
+    const opsEvents = Array.isArray(context.iocSchedule)
+      ? []
+      : scheduleOpsEvents({
+          rng: mulberry32(seedFrom(`${seedBase}|ops`)),
+          frequency,
+          flightHours,
+          ctx: opsCtx
+        });
+    // The legacy scheduler still owns FUEL_LEAK_INFLIGHT; MEDICAL is replaced by the catalogue's
+    // MED_INFLIGHT_EMERGENCY scenario and is filtered out to avoid a double medical event.
+    const legacyEvents = Array.isArray(context.iocSchedule)
+      ? []
+      : scheduleFlightEvents({
+          rng: mulberry32(seedFrom(`${seedBase}|legacy`)),
+          frequency,
+          flightHours,
+          aircraftFleet: context.aircraftType || 'A21N'
+        }).filter((e) => e.type !== 'MEDICAL');
+    const scheduled = Array.isArray(context.iocSchedule)
+      ? context.iocSchedule
+      : [...opsEvents, ...legacyEvents].sort((a, b) => (a.triggerProgressPct - b.triggerProgressPct) || a.id.localeCompare(b.id));
+
     ioc.arm({
-      events: Array.isArray(context.iocSchedule) ? context.iocSchedule : null,
-      frequency: context.iocFrequency || 'normal',
-      flightHours: Math.max(0.25, (Number(flight.scheduledBlockMin) || 110) / 60),
+      events: scheduled,
+      frequency,
+      flightHours,
       flight: {
         ...flight,
-        blockMin: Number(flight.scheduledBlockMin) || 110,
-        burnKgPerHr: Number(context.burnKgPerHr) || undefined
+        blockMin,
+        burnKgPerHr: Number(context.burnKgPerHr) || undefined,
+        altnIcao: context.altnIcao || '',
+        depGate: context.depGate || '',
+        aircraftType: context.aircraftType || 'A21N',
+        ftl: context.ftl || null
       },
       airports: tracker.airportDb,
       airportOps: AIRPORT_OPS,
       settings: {
-        iocEvents: context.iocFrequency || 'normal',
+        iocEvents: frequency,
         applyFuelLeak: Boolean(context.applyFuelLeak),
         // With the empty airport-ops stub, refusing every candidate would make diversion advice
         // useless. Allow unknowns only while the dataset is absent; the seed restores strict minima.
         allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
       },
-      rng
+      rng: mulberry32(seedFrom(`${seedBase}|monitor`))
     });
     tracker.setIocSchedule(ioc.getSnapshot().events);
+    for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
+    tracker.setOpsDelayMin(ioc.getSnapshot().opsDelayMin);
   }
 
   function handleTelemetrySample(sample, forceBroadcast = false) {
@@ -351,6 +400,7 @@ export function createAcarsServer({
       progressPct: state.telemetry?.progressPct ?? 0
     });
     for (const event of iocResult.fired) tracker.noteIocEvent(event);
+    tracker.setOpsDelayMin(iocResult.state.opsDelayMin);
 
     let leakAppliedKg = 0;
     if (iocResult.applyFuelLeakKg > 0 && iocResult.applyFuelLeakEnabled && !demoActive && scClient) {
@@ -506,7 +556,12 @@ export function createAcarsServer({
       }
       try {
         const body = await readJsonBody(req);
-        const result = ioc.fireTestEvent({ type: body.type || 'MEDICAL', severity: body.severity || 'severe' });
+        const result = ioc.fireTestEvent({
+          type: body.type || 'MEDICAL',
+          severity: body.severity || 'severe',
+          effects: body.effects || null,
+          sample: body.sample || null
+        });
         if (!result) {
           sendJson(res, 400, { error: `Unknown IOC event type "${body.type}".` });
           return;

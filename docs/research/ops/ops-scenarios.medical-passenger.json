@@ -1,0 +1,444 @@
+{
+  "asOf": "2026-12-06",
+  "category": "MEDICAL",
+  "scenarios": [
+    {
+      "id": "MED_INFLIGHT_EMERGENCY",
+      "category": "MEDICAL",
+      "title": "In-Flight Passenger Medical Emergency",
+      "description": "Passenger experiences syncope, respiratory distress, or cardiac/neurological symptoms; crew consult ground medical support (MedLink/StatMD).",
+      "hooks": [
+        "CLIMB",
+        "CRUISE",
+        "DESCENT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.00166,
+        "basis": "1 in 604 flights (Peterson et al., NEJM 2013; 7.3% diversion rate)",
+        "source": "https://library.au.int/outcomes-medical-emergencies-commercial-airline-flights-4",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.00166,
+        "normal": 0.0166,
+        "frequent": 0.0498,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.65,
+        "moderate": 0.25,
+        "severe": 0.1
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            0,
+            5
+          ]
+        },
+        "moderate": {
+          "enrouteDelayMin": [
+            0,
+            15
+          ],
+          "divertAdvice": {
+            "probability": 0.1,
+            "reasonCode": "MED_MOD",
+            "candidateCriteria": "hospitalAccess"
+          }
+        },
+        "severe": {
+          "enrouteDelayMin": [
+            60,
+            180
+          ],
+          "divertAdvice": {
+            "probability": 0.5,
+            "reasonCode": "MED_SEV",
+            "candidateCriteria": "hospitalAccess_24h"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "DIVERT_MED",
+          "label": "Divert for medical care",
+          "consequences": "Land at nearest suitable airport with EMS."
+        },
+        {
+          "id": "CONTINUE_EMS",
+          "label": "Continue with EMS on arrival",
+          "consequences": "Request priority landing and ambulance at gate."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC MED: CABIN REPORTS PAX MEDICAL EVENT. MEDLINK ON LINE.",
+        "ioc_advice": "OCC MED: MEDLINK RECOMMENDS DIVERSION TO {ALTN}. EMS ARRANGED.",
+        "ioc_resolution": "OCC MED: PAX OFFLOADED TO AMBULANCE AT {ALTN}."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://library.au.int/outcomes-medical-emergencies-commercial-airline-flights-4"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "Well-sourced, classic IOC diversion decision."
+    },
+    {
+      "id": "MED_UNRULY_PASSENGER",
+      "category": "MEDICAL",
+      "title": "Unruly / Disruptive Passenger",
+      "description": "Intoxicated or aggressive passenger refuses crew instructions, requiring restraint, police on arrival, or diversion.",
+      "hooks": [
+        "GROUND_OUT",
+        "CLIMB",
+        "CRUISE",
+        "DESCENT"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.00282,
+        "basis": "IATA 2025 Fact Sheet: 1 incident per 355 flights (improved from 1 in 307 in 2024)",
+        "source": "https://www.iata.org/en/iata-repository/pressroom/fact-sheets/fact-sheet-unruly-passengers/",
+        "confidence": "high",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.00282,
+        "normal": 0.0141,
+        "frequent": 0.0423,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.75,
+        "moderate": 0.2,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            10,
+            30
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            30,
+            60
+          ],
+          "unmappedEffects": {
+            "policeOnArrival": "Law enforcement requested at gate"
+          }
+        },
+        "severe": {
+          "enrouteDelayMin": [
+            60,
+            180
+          ],
+          "divertAdvice": {
+            "probability": 0.4,
+            "reasonCode": "UNRULY_PAX",
+            "candidateCriteria": "customs_police"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC SEC: CABIN REPORTS DISRUPTIVE PAX IN SEAT {SEAT}.",
+        "ioc_advice": "OCC SEC: AIRPORT POLICE CONFIRMED FOR GATE {GATE} ON ARRIVAL.",
+        "ioc_resolution": "OCC SEC: PAX OFFLOADED BY AUTHORITIES."
+      },
+      "simVerification": null,
+      "sources": [
+        "https://www.iata.org/en/iata-repository/pressroom/fact-sheets/fact-sheet-unruly-passengers/"
+      ],
+      "dataStatus": "SOURCED",
+      "implementationTier": 1,
+      "implementationTierReason": "Confirmed high-frequency IATA statistic (1 in 355 flights)."
+    },
+    {
+      "id": "MED_ALLERGY_ANAPHYLAXIS",
+      "category": "MEDICAL",
+      "title": "Severe Allergic Reaction / Anaphylaxis",
+      "description": "Passenger suffers acute allergic reaction requiring epinephrine auto-injector and urgent medical evaluation.",
+      "hooks": [
+        "CLIMB",
+        "CRUISE"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.00015,
+        "basis": "ESTIMATE: Subset of NEJM respiratory/allergy in-flight events",
+        "source": null,
+        "confidence": "medium",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.00015,
+        "normal": 0.00075,
+        "frequent": 0.00225,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.4,
+        "moderate": 0.4,
+        "severe": 0.2
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "enrouteDelayMin": [
+            0,
+            5
+          ]
+        },
+        "moderate": {
+          "divertAdvice": {
+            "probability": 0.25,
+            "reasonCode": "MED_ALLERGY",
+            "candidateCriteria": "hospitalAccess"
+          }
+        },
+        "severe": {
+          "divertAdvice": {
+            "probability": 0.7,
+            "reasonCode": "MED_ANAPHYLAXIS",
+            "candidateCriteria": "hospitalAccess"
+          }
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC MED: PAX ANAPHYLAXIS REPORTED; EPIPEN ADMINISTERED.",
+        "ioc_advice": "OCC MED: MONITOR AIRWAY; PREPARE FOR DIVERSION IF SYMPTOMS RECUR.",
+        "ioc_resolution": "OCC MED: PAX STABILIZED; EMS MET AIRCRAFT."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Distinct cabin emergency with clear severity escalation."
+    },
+    {
+      "id": "MED_REFUSAL_DEPLANE",
+      "category": "MEDICAL",
+      "title": "Passenger Refusing to Deplane / Offload",
+      "description": "Passenger refuses to disembark or requires involuntary offload before pushback, delaying gate departure.",
+      "hooks": [
+        "GROUND_OUT",
+        "TURNAROUND"
+      ],
+      "applicability": {
+        "aircraftTypes": [
+          "ALL"
+        ],
+        "regions": [
+          "ALL"
+        ],
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "dayNight": "ANY",
+        "weatherRequired": null,
+        "minSectorMin": null
+      },
+      "realWorldRate": {
+        "per": "flight",
+        "value": 0.0005,
+        "basis": "ESTIMATE: ~1 in 2,000 departures",
+        "source": null,
+        "confidence": "low",
+        "asOf": "2026-12-06"
+      },
+      "gameRate": {
+        "realistic": 0.0005,
+        "normal": 0.0025,
+        "frequent": 0.0075,
+        "scalingNote": "Scaled for engaging simulator cadence"
+      },
+      "severity": {
+        "minor": 0.7,
+        "moderate": 0.25,
+        "severe": 0.05
+      },
+      "effectsBySeverity": {
+        "minor": {
+          "departureDelayMin": [
+            15,
+            30
+          ]
+        },
+        "moderate": {
+          "departureDelayMin": [
+            30,
+            60
+          ],
+          "cargoDeltaKg": -25
+        },
+        "severe": {
+          "departureDelayMin": [
+            60,
+            120
+          ],
+          "cargoDeltaKg": -50
+        }
+      },
+      "pilotDecisions": [
+        {
+          "id": "ACKNOWLEDGE",
+          "label": "Acknowledge",
+          "consequences": "Proceed per OCC guidance."
+        }
+      ],
+      "correlations": {
+        "causes": [],
+        "causedBy": [],
+        "excludes": []
+      },
+      "recurrence": {
+        "repeatChance": 0.0,
+        "windowFlights": 0,
+        "note": "None"
+      },
+      "messageTemplates": {
+        "ioc_initial": "OCC OPS: PAX REFUSING TO DEPLANE AT GATE {GATE}.",
+        "ioc_advice": "OCC OPS: SECURITY ESCORTING PAX AND PULLING CHECKED BAG.",
+        "ioc_resolution": "OCC OPS: PAX AND BAG OFFLOADED; REVISED LOADSHEET SENT."
+      },
+      "simVerification": null,
+      "sources": [],
+      "dataStatus": "ESTIMATE",
+      "implementationTier": 2,
+      "implementationTierReason": "Realistic ground-out delay with baggage-pull weight change."
+    }
+  ]
+}

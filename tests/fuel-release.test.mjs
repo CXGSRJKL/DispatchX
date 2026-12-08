@@ -25,8 +25,6 @@ test('Fuel release: sign-off validates input and defaults tolerance', () => {
   const t = new FuelReleaseTracker();
   assert.throws(() => t.sign({ ...SIGN, finalFuelKg: 20 }), /between 100 and 200,000/);
   assert.throws(() => t.sign({ ...SIGN, signedBy: '  ' }), /signer name/);
-  assert.throws(() => t.sign({ ...SIGN, gsxAuto: true }), /menu entry number/);
-  assert.throws(() => t.sign({ ...SIGN, gsxAuto: true, gsxMenuChoice: 99 }), /menu entry number/);
   const snap = t.sign({ ...SIGN, signedBy: 'A.\u0007 WONG' }, { nowMs: 1000 });
   assert.equal(snap.status, S.RELEASED);
   assert.equal(snap.signedBy, 'A.  WONG', 'control characters are stripped');
@@ -105,12 +103,13 @@ test('Fuel release: aircraft already at target completes without refuelling, and
 test('Fuel release: automatic GSX request is sent once, only on the ground with engines off, and its outcome is tracked', () => {
   const t = new FuelReleaseTracker();
   t.sign({ ...SIGN, gsxAuto: true, gsxMenuChoice: 3 }, { nowMs: 0 });
+  assert.equal('menuChoice' in t.getSnapshot().gsx.request, false, 'a typed menu number is no longer kept');
 
   // Engines running: never ask
   assert.deepEqual(t.ingest({ ts: 1000, fuelKg: 2000, gsxRefuelState: 2, onGround: true, enginesRunning: true, departed: false }).actions, []);
 
   const first = t.ingest({ ts: 2000, fuelKg: 2000, gsxRefuelState: 2, ...ground });
-  assert.deepEqual(first.actions, [{ type: 'GSX_REQUEST_REFUEL', menuChoice: 3 }]);
+  assert.deepEqual(first.actions, [{ type: 'GSX_REQUEST_REFUEL' }]);
   assert.equal(t.ingest({ ts: 3000, fuelKg: 2000, gsxRefuelState: 2, ...ground }).actions.length, 0, 'sent only once');
 
   const ack = t.ingest({ ts: 4000, fuelKg: 2000, gsxRefuelState: 4, ...ground });
@@ -122,7 +121,24 @@ test('Fuel release: automatic GSX request is sent once, only on the ground with 
   u.ingest({ ts: 1000, fuelKg: 2000, gsxRefuelState: 2, ...ground });
   const timeout = u.ingest({ ts: 30000, fuelKg: 2000, gsxRefuelState: 2, ...ground });
   assert.equal(timeout.snapshot.gsx.request.status, 'unconfirmed');
+  assert.match(timeout.snapshot.messages.at(-1), /different service may have been requested/);
   assert.match(timeout.snapshot.messages.at(-1), /request refuelling manually/);
+
+  // The bridge could not find the Refuelling line: nothing was requested, pilot is told to do it by hand
+  const f = new FuelReleaseTracker();
+  f.sign({ ...SIGN, gsxAuto: true }, { nowMs: 0 });
+  f.ingest({ ts: 1000, fuelKg: 2000, gsxRefuelState: 2, ...ground });
+  f.reportGsxRequest({ ok: false, reason: 'no refuelling line in the GSX menu right now' });
+  assert.equal(f.getSnapshot().gsx.request.status, 'unavailable');
+  assert.match(f.getSnapshot().messages.at(-1), /no refuelling line.*request refuelling manually/);
+
+  // A successful menu press keeps waiting for GSX's own acknowledgement
+  const ok = new FuelReleaseTracker();
+  ok.sign({ ...SIGN, gsxAuto: true }, { nowMs: 0 });
+  ok.ingest({ ts: 1000, fuelKg: 2000, gsxRefuelState: 2, ...ground });
+  ok.reportGsxRequest({ ok: true, choice: 2, label: 'Request Refueling' });
+  assert.equal(ok.getSnapshot().gsx.request.status, 'sent');
+  assert.match(ok.getSnapshot().messages.at(-1), /Selected "Request Refueling"/);
 
   // GSX not installed (state 0/null): no request, falls back to manual
   const n = new FuelReleaseTracker();
