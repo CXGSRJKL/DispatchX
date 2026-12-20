@@ -109,6 +109,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       airlabsApiKey: '',
       aiDecisions: false,
       trafficAwareOps: true,
+      weatherAwareOps: true,
       jevApiKey: '',
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,

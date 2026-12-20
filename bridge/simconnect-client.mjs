@@ -31,6 +31,9 @@ const TRAFFIC_MAX_OBJECTS = 2000;
 // never misalign the main telemetry block.
 const FDM_DEFINITION_ID = 8;
 const FDM_REQUEST_ID = 8;
+// Ambient weather at the aircraft (read-only), streamed at 1 Hz in its own definition.
+const WEATHER_DEFINITION_ID = 9;
+const WEATHER_REQUEST_ID = 9;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
@@ -52,6 +55,7 @@ export class SimConnectClient {
     this._trafficSeq = 0;
     this._trafficReady = false;
     this._fdm = null;
+    this._weather = null;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
 
@@ -103,6 +107,7 @@ export class SimConnectClient {
     this._gsxState = null;
     this._tankGallons = null;
     this._failTrafficRequests();
+    this._weather = null;
     this._emitStatus('DISCONNECTED');
   }
 
@@ -219,6 +224,45 @@ export class SimConnectClient {
     } catch {
       this._fdm = null;
     }
+  }
+
+  _registerWeather(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT WIND VELOCITY', 'knots', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT WIND DIRECTION', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT VISIBILITY', 'meters', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT TEMPERATURE', 'celsius', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'SEA LEVEL PRESSURE', 'millibars', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT PRECIP STATE', 'mask', SimConnectDataType.INT32);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT IN CLOUD', 'Bool', SimConnectDataType.INT32);
+      handle.requestDataOnSimObject(WEATHER_REQUEST_ID, WEATHER_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
+    } catch {
+      this._weather = null;
+    }
+  }
+
+  _handleWeatherData(recvData) {
+    try {
+      const buf = recvData.data;
+      this._weather = {
+        atMs: Date.now(),
+        windKt: buf.readFloat64(),
+        windDirDeg: buf.readFloat64(),
+        visM: buf.readFloat64(),
+        tempC: buf.readFloat64(),
+        pressureHpa: buf.readFloat64(),
+        precipMask: buf.readInt32(),
+        inCloud: buf.readInt32() !== 0
+      };
+    } catch {
+      // Malformed packet: the last good reading simply ages out.
+    }
+  }
+
+  /** Latest ambient weather at the aircraft ({atMs, windKt, ...}) or null when unavailable. */
+  getWeather() {
+    return this._handle && this._weather ? { ...this._weather } : null;
   }
 
   _handleFdmData(recvData) {
@@ -460,6 +504,7 @@ export class SimConnectClient {
     this._registerFuelTanks(handle, sc);
     this._registerTraffic(handle, sc);
     this._registerFdm(handle, sc);
+    this._registerWeather(handle, sc);
     handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
@@ -477,6 +522,10 @@ export class SimConnectClient {
       }
       if (recvData.requestID === FUEL_TANK_REQUEST_ID) {
         this._handleFuelTankData(recvData);
+        return;
+      }
+      if (recvData.requestID === WEATHER_REQUEST_ID) {
+        this._handleWeatherData(recvData);
         return;
       }
       if (recvData.requestID === FDM_REQUEST_ID) {

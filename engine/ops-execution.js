@@ -216,7 +216,8 @@ export function buildOpsEventMessage(event, ctx = {}) {
   const effectsText = opsEffectsText(effects, ctx);
   const divert = diversionText(effects.divertAdvice, { ...ctx, severity });
   const trafficLine = event.traffic?.text ? `${event.traffic.text}.` : '';
-  const body = [initial, effectsText, divert, trafficLine].filter(Boolean).join(' ');
+  const weatherLine = event.weather?.text ? `${event.weather.text}.` : '';
+  const body = [initial, effectsText, divert, trafficLine, weatherLine].filter(Boolean).join(' ');
   const decisions = decorateOpsDecisions(scenario.id, event.pilotDecisions || scenario.pilotDecisions || []);
 
   return makeMessage({

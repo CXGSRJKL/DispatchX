@@ -1373,6 +1373,7 @@ function renderAcarsPanelContent(release) {
           allowUnknownOps: Boolean(state.pilot.allowUnknownOps),
           aiDecisions: Boolean(state.pilot.aiDecisions),
           trafficAwareOps: state.pilot.trafficAwareOps !== false,
+          weatherAwareOps: state.pilot.weatherAwareOps !== false,
           openDefects: activeOpenDefects(rel.aircraft.reg),
           remainingDutyMin: pairingRemainingDutyMin(pairingCtx),
           aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
@@ -2430,6 +2431,11 @@ function renderFleetTab() {
           </label>
 
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="set-weather-aware-ops" type="checkbox" ${state.pilot.weatherAwareOps !== false ? 'checked' : ''} />
+            <span>Weather-aware events (fog, crosswind, storm and typhoon odds follow the simulator's own weather; no data = unchanged)</span>
+          </label>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
             <input id="set-allow-unknown-ops" type="checkbox" ${state.pilot.allowUnknownOps ? 'checked' : ''} />
             <span>Allow diversion candidates without runway/ARFF data (research data incomplete)</span>
           </label>
@@ -2541,6 +2547,7 @@ function renderFleetTab() {
     state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
     state.pilot.aiDecisions = Boolean(document.getElementById('set-ai-decisions')?.checked);
     state.pilot.trafficAwareOps = document.getElementById('set-traffic-aware-ops')?.checked ?? true;
+    state.pilot.weatherAwareOps = document.getElementById('set-weather-aware-ops')?.checked ?? true;
     state.pilot.jevApiKey = (document.getElementById('set-jev-key')?.value || '').trim();
     state.pilot.autoFileAcarsPirep = document.getElementById('set-auto-pirep').checked;
     state.pilot.defectFrequency = normalizeFrequency(document.getElementById('set-defect-freq').value);

@@ -207,6 +207,18 @@ When **Traffic-aware congestion events** is on (Settings, default on), the bridg
 - If there is no traffic in the sim, or in demo mode, the schedule is identical to having the setting off.
 - The thresholds are tuned by hand and haven't been tested in the live sim yet.
 
+### Weather-aware events
+
+The bridge reads the simulator's own ambient weather at your aircraft (wind, visibility, precipitation, temperature, pressure; read-only, 1 Hz) and the four tier-1 weather scenarios follow it: low visibility (`WX_LOW_VIS_CAT23`), crosswind/windshear, thunderstorm and typhoon closure. Each is graded FAIR / MARGINAL / POOR / SEVERE and its rate is multiplied by 0.4 / 1 / 1.8 / 3, so a foggy origin makes fog events likelier and a clear one makes them rarer.
+
+- Events on the ground or at departure are decided at arm time from the origin conditions, saved per flight in `weather-arm.json` (gitignored) so a re-arm or restart rebuilds the same schedule.
+- Events due on arrival wait until they fire and are then kept or dropped from the live conditions at the aircraft, which by then are the destination's.
+- The kept events name the conditions in the IOC message (`SIM WX VHHH: WIND 250/42KT, VIS 2500M, RAIN, 26C, QNH 985`).
+- Same Poisson thinning as traffic, so the budget holds; with no weather data or the setting off, the schedule is exactly the weather-unaware one.
+- Setting: `pilot.weatherAwareOps` (on by default; Settings checkbox).
+
+The simulator exposes mean wind but not gusts or lightning, so storm and typhoon are heuristics from rain, wind and cloud. Unverified in the sim: the `AMBIENT *` SimVars in MSFS 2024 (if they fail, the feature silently falls back to base rates).
+
 ### Flight-data monitoring (FDM)
 
 Every ACARS-tracked flight is reviewed the way an airline's flight-data programme would review it. Each event is graded **CAUTION** (1 point) or **WARNING** (3 points):

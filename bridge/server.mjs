@@ -43,6 +43,15 @@ import {
   trafficLevel,
   trafficText
 } from '../engine/traffic-density.js';
+import {
+  WEATHER_BOOST,
+  WEATHER_FRESH_MS,
+  WEATHER_SCENARIOS,
+  normalizeObservation,
+  weatherKeepProbability,
+  weatherLevel,
+  weatherText
+} from '../engine/weather-conditions.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
@@ -183,7 +192,9 @@ export function createAcarsServer({
   jevModel = process.env.JEV_MODEL || JEV_DEFAULT_MODEL,
   trafficSource = null,
   trafficArmPath = path.join(path.dirname(careerFilePath), 'traffic-arm.json'),
-  trafficPollMs = 30000
+  trafficPollMs = 30000,
+  weatherSource = null,
+  weatherArmPath = path.join(path.dirname(careerFilePath), 'weather-arm.json')
 } = {}) {
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
@@ -231,6 +242,60 @@ export function createAcarsServer({
       baseUrl: jevBaseUrl,
       fetchImpl: jevFetch || fetch
     });
+  }
+
+  // ---------- Weather-aware events ----------
+  // Read-only view of the simulator's ambient weather at the aircraft. The origin picture is saved per
+  // flight so a re-arm or bridge restart rebuilds the identical schedule; arrival events are decided late.
+  const weatherArm = { loaded: false, entries: {} };
+  let weatherAware = false;
+
+  function readWeather() {
+    try {
+      const raw = weatherSource ? weatherSource() : (scClient?.getWeather ? scClient.getWeather() : null);
+      if (!raw) return null;
+      const obs = normalizeObservation(raw);
+      if (!obs) return null;
+      return { atMs: Number(raw.atMs) || Date.now(), obs };
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadWeatherArm() {
+    if (weatherArm.loaded) return;
+    weatherArm.loaded = true;
+    try {
+      const parsed = JSON.parse(await fs.readFile(weatherArmPath, 'utf8'));
+      if (parsed && typeof parsed.entries === 'object' && parsed.entries) weatherArm.entries = parsed.entries;
+    } catch {
+      // No saved pictures yet.
+    }
+  }
+  async function saveWeatherArm() {
+    try {
+      const keys = Object.keys(weatherArm.entries);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete weatherArm.entries[key];
+      await fs.mkdir(path.dirname(weatherArmPath), { recursive: true });
+      const tmpPath = `${weatherArmPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: weatherArm.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, weatherArmPath);
+    } catch {
+      // Best effort; the in-memory picture still serves this session.
+    }
+  }
+
+  /** Monitor callback for a boosted arrival-hook weather event: live conditions -> keep probability. */
+  function arrivalWeatherGate(event) {
+    if (!weatherAware || demoActive) return null;
+    const live = readWeather();
+    if (!live || Date.now() - live.atMs > WEATHER_FRESH_MS) return null;
+    const flight = tracker.armedFlight;
+    const kind = WEATHER_SCENARIOS[event.scenarioId];
+    return {
+      keepProbability: weatherKeepProbability(event.scenarioId, live.obs, Number(event.weatherGate?.boost) || WEATHER_BOOST),
+      weather: { kind, level: weatherLevel(kind, live.obs), text: weatherText(flight?.destIcao || flight?.dest, live.obs) }
+    };
   }
 
   // ---------- Traffic-aware congestion ----------
@@ -634,6 +699,33 @@ export function createAcarsServer({
     } else if (trafficAware) {
       ensureTrafficPolling();
     }
+    // Weather-aware events: origin picture at arm time (saved per flight); arrival events decided late.
+    weatherAware = Boolean(context.weatherAwareOps) && !context.demo;
+    let weatherSummary = { enabled: weatherAware, origin: null, reason: weatherAware ? null : 'off' };
+    let originWeather = null;
+    let originWeatherText = '';
+    if (weatherAware) {
+      if (!Array.isArray(context.iocSchedule)) {
+        await loadWeatherArm();
+        const weatherKey = `${seedBase}|${frequency}`;
+        let saved = weatherArm.entries[weatherKey] || null;
+        if (!saved) {
+          const live = readWeather();
+          if (live) {
+            saved = { obs: live.obs, savedAt: new Date().toISOString() };
+            weatherArm.entries[weatherKey] = saved;
+            await saveWeatherArm();
+          } else {
+            weatherSummary.reason = 'simulator-unavailable';
+          }
+        }
+        if (saved) {
+          originWeather = saved.obs;
+          originWeatherText = weatherText(flight.origIcao || flight.orig, originWeather);
+          weatherSummary = { enabled: true, origin: originWeather, reason: 'ready' };
+        }
+      }
+    }
     const opsRateMultipliers = trafficMultipliers
       ? combineMultipliers(jevWeights.rateMultipliers, trafficMultipliers)
       : jevWeights.rateMultipliers;
@@ -648,8 +740,39 @@ export function createAcarsServer({
           rateMultipliers: opsRateMultipliers,
           severityWeights: jevWeights.severityWeights,
           aiMeta,
-          rateBoost: trafficSummary.arrivalBoost ? { ATC_HOLDING_CONGESTION: ARRIVAL_BOOST } : null
+          rateBoost: {
+            ...(trafficSummary.arrivalBoost ? { ATC_HOLDING_CONGESTION: ARRIVAL_BOOST } : {}),
+            ...(weatherAware && originWeather ? Object.fromEntries(Object.keys(WEATHER_SCENARIOS).map((id) => [id, WEATHER_BOOST])) : {})
+          }
         });
+    if (weatherAware && originWeather && !Array.isArray(context.iocSchedule)) {
+      // Poisson thinning back to base x multiplier. Arrival-hook events wait for live conditions; every
+      // other hook is decided now from the origin picture (unknown picture -> base rate).
+      const dropped = new Set();
+      for (const event of opsEvents) {
+        if (!WEATHER_SCENARIOS[event.scenarioId]) continue;
+        const keepRoll = mulberry32(seedFrom(`${seedBase}|weather|${event.id}`))();
+        if (event.hook === 'ARRIVAL') {
+          event.weatherGate = { boost: WEATHER_BOOST, keepRoll };
+        } else if (keepRoll < weatherKeepProbability(event.scenarioId, originWeather, WEATHER_BOOST)) {
+          const kind = WEATHER_SCENARIOS[event.scenarioId];
+          event.weather = { kind, level: weatherLevel(kind, originWeather), text: originWeatherText };
+        } else {
+          dropped.add(event.id);
+        }
+      }
+      if (dropped.size > 0) {
+        // A consequence has no cause once its weather event is thinned away; drop the orphans too.
+        const idToScenario = new Map(opsEvents.map((e) => [e.id, e.scenarioId]));
+        const droppedScenarios = new Set([...dropped].map((id) => idToScenario.get(id)));
+        for (let i = opsEvents.length - 1; i >= 0; i -= 1) {
+          const e = opsEvents[i];
+          if (dropped.has(e.id) || (e.causeOf && droppedScenarios.has(e.causeOf) && !opsEvents.some((o) => o.scenarioId === e.causeOf && !dropped.has(o.id)))) {
+            opsEvents.splice(i, 1);
+          }
+        }
+      }
+    }
     if (trafficSummary.arrivalBoost) {
       for (const event of opsEvents) {
         const kind = TRAFFIC_SCENARIOS[event.scenarioId];
@@ -700,7 +823,9 @@ export function createAcarsServer({
       rng: mulberry32(seedFrom(`${seedBase}|monitor`)),
       jev: jevSummary,
       traffic: trafficSummary,
-      trafficGate: arrivalTrafficGate
+      trafficGate: arrivalTrafficGate,
+      weather: weatherSummary,
+      weatherGate: arrivalWeatherGate
     });
     tracker.setIocSchedule(ioc.getSnapshot().events);
     for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
