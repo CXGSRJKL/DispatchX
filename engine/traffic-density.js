@@ -54,8 +54,11 @@ export function haversineKm(a, b) {
   return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+// null and '' coerce to 0 under Number(), which would put a missing coordinate at 0,0.
+const present = (v) => v != null && v !== '' && Number.isFinite(num(v));
+
 function validPoint(p) {
-  return Boolean(p) && Number.isFinite(num(p.lat)) && Number.isFinite(num(p.lon));
+  return Boolean(p) && present(p.lat) && present(p.lon);
 }
 
 /**
@@ -96,6 +99,7 @@ function pressure(kind, summary) {
 export function trafficLevel(kind, summary) {
   if (!summary || !(summary.seen > 0) || !THRESHOLDS[kind]) return null;
   const value = pressure(kind, summary);
+  if (!Number.isFinite(value)) return null;
   const [quiet, normal, busy] = THRESHOLDS[kind];
   if (value < quiet) return 'QUIET';
   if (value < normal) return 'NORMAL';
@@ -126,10 +130,15 @@ export function arrivalKeepProbability(destSummary, boost = ARRIVAL_BOOST) {
 
 /** Multiply two multiplier tables (e.g. Jev x traffic), clamped to the Jev bounds 0.25-3. */
 export function combineMultipliers(a, b) {
-  const out = { ...(a || {}) };
+  const clamp = (v) => Number(Math.min(3, Math.max(0.25, v)).toFixed(6));
+  const out = {};
+  for (const [id, value] of Object.entries(a || {})) {
+    if (Number.isFinite(Number(value))) out[id] = clamp(Number(value));
+  }
   for (const [id, value] of Object.entries(b || {})) {
-    const base = Number.isFinite(Number(out[id])) ? Number(out[id]) : 1;
-    out[id] = Number(Math.min(3, Math.max(0.25, base * Number(value))).toFixed(6));
+    const factor = Number(value);
+    if (value == null || !Number.isFinite(factor)) continue;
+    out[id] = clamp((id in out ? out[id] : 1) * factor);
   }
   return out;
 }

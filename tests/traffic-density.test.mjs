@@ -67,6 +67,20 @@ test('Traffic and Jev multipliers combine within the 0.25-3 bounds', () => {
   assert.equal(combineMultipliers({ A: 0.3 }, { A: 0.4 }).A, 0.25);
 });
 
+test('Aircraft with null or empty coordinates are skipped, not placed at 0,0', () => {
+  const summary = summarizeAirportTraffic([{ lat: null, lon: 113.9, onGround: true }, { lat: '', lon: '' }, { lat: 22.3, lon: 113.9, onGround: true, gsKt: 0 }], VHHH);
+  assert.equal(summary.seen, 1);
+  assert.equal(summarizeAirportTraffic([{ lat: null, lon: null }], VHHH).seen, 0);
+  assert.equal(trafficLevel('gate', { seen: 1 }), null);
+  assert.equal(trafficLevel('gate', { seen: 1, parked: NaN, moving: 0, inbound: 0 }), null);
+});
+
+test('combineMultipliers clamps every key and ignores non-numeric factors', () => {
+  assert.deepEqual(combineMultipliers({ A: 10, B: 0.01 }, {}), { A: 3, B: 0.25 });
+  assert.deepEqual(combineMultipliers({ A: 1 }, { A: NaN, B: undefined, C: null }), { A: 1 });
+  assert.deepEqual(combineMultipliers({ A: 2 }, { A: undefined }), { A: 2 });
+});
+
 const ctx = { regions: regionsForRoute('VHHH', 'RCTP'), month: 7, aircraftType: 'A21N', dayNight: 'DAY', sectorMin: 110 };
 
 function meanEvents(options, freq = 'normal', n = 2000) {
