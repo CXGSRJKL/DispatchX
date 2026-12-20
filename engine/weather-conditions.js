@@ -36,7 +36,8 @@ export const WEATHER_BOOST = 3;
 export const WEATHER_FRESH_MS = 60000;
 
 const num = (v) => (typeof v === 'number' ? v : Number(v));
-const finite = (v) => Number.isFinite(num(v));
+// null and '' coerce to 0 under Number(), which would read a missing SimVar as a real zero.
+const finite = (v) => v != null && v !== '' && Number.isFinite(num(v));
 
 // SimConnect AMBIENT PRECIP STATE is a mask: 2 none, 4 rain, 8 snow.
 function precipFromMask(mask) {
@@ -138,7 +139,8 @@ export function weatherText(icao, obs) {
   if (!obs) return '';
   const where = icao ? ` ${String(icao).toUpperCase()}` : '';
   const wind = `${obs.windDirDeg != null ? String(obs.windDirDeg).padStart(3, '0') : 'VRB'}/${Math.round(obs.windKt)}KT`;
-  const vis = obs.visM >= 10000 ? 'VIS 10KM+' : `VIS ${Math.round(obs.visM / 50) * 50}M`;
+  const visRounded = Math.round(obs.visM / 50) * 50;
+  const vis = visRounded >= 10000 ? 'VIS 10KM+' : `VIS ${visRounded}M`;
   const parts = [`WIND ${wind}`, vis];
   if (obs.precip !== 'NONE') parts.push(obs.precip);
   if (obs.tempC != null) parts.push(`${Math.round(obs.tempC)}C`);

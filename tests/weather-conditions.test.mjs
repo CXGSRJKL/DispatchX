@@ -29,6 +29,27 @@ test('Observation normalises the simulator reading and rejects empty ones', () =
   assert.equal(normalizeObservation({ ...CLEAR, windDirDeg: -90 }).windDirDeg, 270);
 });
 
+test('Null or empty readings are missing data, not zeros', () => {
+  assert.equal(normalizeObservation({ windKt: null, visM: null, tempC: null, windDirDeg: null }), null);
+  const obs = normalizeObservation({ windKt: 5, visM: null, tempC: null, windDirDeg: '' });
+  assert.equal(obs.visM, 99999);
+  assert.equal(obs.tempC, null);
+  assert.equal(obs.windDirDeg, null);
+  assert.equal(weatherLevel('visibility', obs), 'FAIR');
+});
+
+test('Visibility text rounds before choosing 10KM+', () => {
+  assert.match(weatherText('X', normalizeObservation({ windKt: 5, visM: 9999 })), /VIS 10KM\+/);
+  assert.match(weatherText('X', normalizeObservation({ windKt: 5, visM: 9900 })), /VIS 9900M/);
+});
+
+test('Storm and cyclone grades use cloud, rain and wind', () => {
+  assert.equal(weatherLevel('storm', normalizeObservation({ windKt: 5, precip: 'RAIN', inCloud: true })), 'POOR');
+  assert.equal(weatherLevel('storm', normalizeObservation({ windKt: 30, precipMask: 8 })), 'FAIR');
+  assert.equal(weatherLevel('cyclone', normalizeObservation({ windKt: 45, precipMask: 2 })), 'POOR');
+  assert.equal(weatherLevel('cyclone', normalizeObservation({ windKt: 20, precipMask: 4 })), 'MARGINAL');
+});
+
 test('Weather levels grade fog, wind, storm and cyclone from the reading', () => {
   const clear = normalizeObservation(CLEAR);
   const fog = normalizeObservation(FOG);
