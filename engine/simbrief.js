@@ -51,8 +51,11 @@ export function buildSimBriefUrl(release, settings = {}) {
   params.set('find_sidstar', 'R');
   params.set('maps', 'detail');
 
-  if (release.fuel.extraFuelKg > 0) {
-    params.set('addedfuel', (release.fuel.extraFuelKg / 1000).toFixed(2));
+  // SimBrief documents no tankering input, so tankering travels in Extra fuel to keep block fuel right.
+  const tankerFuelKg = Number(release.fuel.tankerFuelKg) || 0;
+  const addedFuelKg = (Number(release.fuel.extraFuelKg) || 0) + tankerFuelKg;
+  if (addedFuelKg > 0) {
+    params.set('addedfuel', (addedFuelKg / 1000).toFixed(2));
     params.set('addedfuel_units', 'wgt');
   }
 
@@ -68,6 +71,7 @@ export function buildSimBriefUrl(release, settings = {}) {
     `CFG ${release.variant.code} (${release.demand.paxJ}J/${release.demand.paxY}Y LF ${release.demand.loadFactorPct}%)`,
     `DEMAND ${release.demand.demandTier} (EST Y ${release.currencyCode}${release.demand.estEconomyFare})`,
     `FREIGHT ${release.weights.freightKg}KG (${release.demand.cargoCommodity})`,
+    ...(tankerFuelKg > 0 ? [`EXTRA FUEL INCLUDES TANKERING ${tankerFuelKg}KG`] : []),
     ...(release.maintenance?.deferred?.length ? [`MEL ${release.maintenance.deferred.map((d) => d.title.toUpperCase()).join('; ')}`] : [])
   ].join(' | ');
   params.set('manualrmk', remarks);
