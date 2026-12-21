@@ -34,11 +34,15 @@ const FDM_REQUEST_ID = 8;
 // Ambient weather at the aircraft (read-only), streamed at 1 Hz in its own definition.
 const WEATHER_DEFINITION_ID = 9;
 const WEATHER_REQUEST_ID = 9;
+// GSX boarding state has its own definition so it cannot disturb the refuelling read.
+const GSX_BOARDING_DEFINITION_ID = 10;
+const GSX_BOARDING_REQUEST_ID = 10;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
   menuOpen: 'L:FSDT_GSX_MENU_OPEN',
-  menuChoice: 'L:FSDT_GSX_MENU_CHOICE'
+  menuChoice: 'L:FSDT_GSX_MENU_CHOICE',
+  boardingState: 'L:FSDT_GSX_BOARDING_STATE'
 };
 const LBS_TO_KG = 0.45359237;
 
@@ -120,6 +124,13 @@ export class SimConnectClient {
       handle.requestDataOnSimObject(
         GSX_STATE_REQUEST_ID,
         GSX_STATE_DEFINITION_ID,
+        SimConnectConstants.OBJECT_ID_USER,
+        SimConnectPeriod.SECOND
+      );
+      handle.addToDataDefinition(GSX_BOARDING_DEFINITION_ID, GSX_LVARS.boardingState, 'number', SimConnectDataType.FLOAT64);
+      handle.requestDataOnSimObject(
+        GSX_BOARDING_REQUEST_ID,
+        GSX_BOARDING_DEFINITION_ID,
         SimConnectConstants.OBJECT_ID_USER,
         SimConnectPeriod.SECOND
       );
@@ -516,6 +527,14 @@ export class SimConnectClient {
     });
 
     handle.on('simObjectData', (recvData) => {
+      if (recvData.requestID === GSX_BOARDING_REQUEST_ID) {
+        try {
+          this.onGsx({ boardingState: Math.round(recvData.data.readFloat64()) });
+        } catch {
+          // Ignore malformed GSX packets
+        }
+        return;
+      }
       if (recvData.requestID === GSX_STATE_REQUEST_ID) {
         this._handleGsxData(recvData);
         return;

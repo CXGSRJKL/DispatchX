@@ -1256,6 +1256,7 @@ async function postToBridge(apiPath, body) {
 function renderFuelRelease(release) {
   const rel = release || currentDispatchRelease;
   if (!rel) return;
+  renderCargoDoors(document.getElementById('cargo-doors-panel'));
   renderFuelReleasePanel(document.getElementById('fuel-release-panel'), {
     release: rel,
     fuelRelease: acars.fuelRelease,
@@ -1270,6 +1271,29 @@ function renderFuelRelease(release) {
       persistState();
     }
   });
+}
+
+function renderCargoDoors(root) {
+  if (!root) return;
+  const auto = state.pilot.autoCloseCargoDoors !== false;
+  const message = acars.doors?.message || '';
+  const key = `${auto}|${acars.bridgeOnline}|${message}`;
+  if (root.dataset.key === key) return;
+  root.dataset.key = key;
+  root.innerHTML = `
+    <label style="display:flex;gap:8px;align-items:center;">
+      <input id="doors-auto" type="checkbox" ${auto ? 'checked' : ''} />
+      Close Fenix cargo doors when GSX boarding completes
+    </label>
+    <button id="doors-close" type="button" class="btn btn-sm" style="margin-top:8px;" ${acars.bridgeOnline ? '' : 'disabled'}>Close Cargo Doors Now</button>
+    <div class="muted" style="font-size:12px;margin-top:6px;">${esc(message)}</div>`;
+  const send = (body) => postToBridge('/api/gsx/doors', body).catch((err) => showToast(err.message));
+  root.querySelector('#doors-auto').addEventListener('change', (e) => {
+    state.pilot.autoCloseCargoDoors = e.target.checked;
+    persistState();
+    send({ auto: e.target.checked });
+  });
+  root.querySelector('#doors-close').addEventListener('click', () => send({ close: true }));
 }
 
 function renderAcarsPanelContent(release) {
@@ -1729,6 +1753,7 @@ function renderDispatchTab() {
     <div id="maintenance-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="acars-live-panel" class="card" style="margin-bottom:16px;"></div>
     <div id="fuel-release-panel" class="card" style="margin-bottom:16px;"></div>
+    <div id="cargo-doors-panel" class="card" style="margin-bottom:16px;"></div>
 
     <div class="grid-2">
       <div class="card">
@@ -2727,6 +2752,13 @@ function handleAcarsPayload(payload) {
   if (payload.simStatus) acars.simStatus = payload.simStatus;
   if (payload.tracker) acars.tracker = payload.tracker;
   if (payload.fuelRelease) acars.fuelRelease = payload.fuelRelease;
+  if (payload.doors) {
+    acars.doors = payload.doors;
+    // The bridge forgets the tickbox when it restarts, so send the saved choice back.
+    const wantAuto = state.pilot.autoCloseCargoDoors !== false;
+    if (payload.doors.auto !== wantAuto) postToBridge('/api/gsx/doors', { auto: wantAuto }).catch(() => {});
+    renderCargoDoors(document.getElementById('cargo-doors-panel'));
+  }
   if (Array.isArray(payload.ioc?.messages) && payload.ioc.messages.length > 0) {
     postOpsMessages(payload.ioc.messages);
   }

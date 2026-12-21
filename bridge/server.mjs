@@ -56,6 +56,7 @@ import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-sched
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
 import { createDemoFlightRunner } from './demo-flight.mjs';
+import { createCargoDoorController } from './fenix-doors.mjs';
 import { createProfileStore } from './profile-store.mjs';
 import { createOpenFlightsStore } from './openflights-store.mjs';
 import {
@@ -443,8 +444,15 @@ export function createAcarsServer({
   };
   let lastBroadcastMs = 0;
 
+  let parkedEnginesOff = false;
+  const cargoDoors = createCargoDoorController({
+    isSafe: () => simStatus.status === 'CONNECTED' && parkedEnginesOff,
+    onChange: () => broadcastEvent('state', buildPayload())
+  });
+
   function buildPayload(extra = {}) {
     return {
+      doors: cargoDoors.getSnapshot(),
       bridgeOnline: true,
       demoActive,
       simStatus,
@@ -886,10 +894,15 @@ export function createAcarsServer({
           broadcastEvent('status', buildPayload());
         },
         onTelemetry: (sample) => {
+          parkedEnginesOff = sample.onGround === true && !sample.enginesRunning;
           if (demoActive) return; // Don't mix real sim ticks while demo runs
           handleTelemetrySample(sample);
         },
-        onGsx: ({ refuelState }) => {
+        onGsx: ({ refuelState, boardingState }) => {
+          if (boardingState !== undefined) {
+            cargoDoors.onBoardingState(boardingState);
+            return;
+          }
           gsxRefuelState = refuelState;
           broadcastEvent('state', buildPayload());
         }
@@ -982,6 +995,19 @@ export function createAcarsServer({
       const payload = buildPayload();
       broadcastEvent('state', payload);
       sendJson(res, 200, payload);
+      return;
+    }
+
+    // Fenix cargo doors: close now, or switch the close-after-GSX-boarding behaviour.
+    if (pathname === '/api/gsx/doors' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (typeof body.auto === 'boolean') cargoDoors.setAuto(body.auto);
+        if (body.close) await cargoDoors.closeNow();
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
       return;
     }
 
@@ -1524,6 +1550,7 @@ export function createAcarsServer({
       clearInterval(keepaliveTimer);
       if (trafficPollTimer) clearInterval(trafficPollTimer);
       stopFuelSim();
+      cargoDoors.stop();
       if (demoRunner) {
         demoRunner.stop();
         demoRunner = null;
