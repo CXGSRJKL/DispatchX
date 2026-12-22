@@ -436,3 +436,12 @@ test('ACARS Bridge HTTP/SSE server streams demo OOOI PIREP, proxies SimBrief, an
     await fs.rm(careerFile, { force: true });
   }
 });
+
+test('SimBrief OFP time is read as ISO text or Unix seconds, and never throws', async () => {
+  const { normalizeSimBriefPayload } = await import('../bridge/server.mjs');
+  const at = (time_generated) => normalizeSimBriefPayload({ params: { time_generated } }).ofpTime;
+  assert.equal(at('2026-12-22T09:45:03Z'), '2026-12-22T09:45:03.000Z');
+  assert.equal(at('1797932703'), new Date(1797932703000).toISOString());
+  assert.equal(at({}), null);
+  assert.equal(at(undefined), null);
+});

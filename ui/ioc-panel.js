@@ -8,11 +8,10 @@
  * an outcome.
  */
 
-import { SEVERITY_BADGE } from '../engine/ioc.js';
+import { SEVERITY_BADGE, formatTelex } from '../engine/ioc.js';
 import { renderFdmEvents } from './fdm-view.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtDate = (s) => (s ? String(s) : '—');
 
 function decisionsHtml(m, meta) {
   const decisions = Array.isArray(meta.decisions) ? meta.decisions : [];
@@ -57,7 +56,6 @@ function messageHtml(m, ctx) {
     ? `<button type="button" class="btn btn-sm btn-primary" data-ioc-ack="${esc(m.id)}">Acknowledge</button>`
     : '';
   const meta = m.meta && typeof m.meta === 'object' ? m.meta : {};
-  const metaLine = [m.flight, m.reg, m.dateStr ? fmtDate(m.dateStr) : ''].filter(Boolean).join(' · ');
   const provenance = meta.rateBasis
     ? `<span class="badge badge-neutral mono" title="Data provenance for the scenario rate">${esc(meta.rateBasis)}</span>`
     : '';
@@ -67,9 +65,6 @@ function messageHtml(m, ctx) {
   const aiText = meta.aiAssisted ? aiDetailText(meta.ai || meta.outcome) : '';
   const aiDetails = aiText
     ? `<div class="mono muted" style="font-size:11px;margin-top:4px;">AI INPUT · ${esc(aiText)}</div>`
-    : '';
-  const effects = meta.effectsText
-    ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">${esc(meta.effectsText)}</div>`
     : '';
   const hide = m.hidden
     ? `<button type="button" class="btn btn-sm" data-ioc-unhide="${esc(m.id)}">Unhide</button>`
@@ -84,10 +79,9 @@ function messageHtml(m, ctx) {
           ${aiBadge}
           <strong>${esc(m.title)}</strong>
         </div>
-        <span style="display:flex;align-items:center;gap:8px;"><span class="mono muted" style="font-size:11px;">${esc(metaLine)}</span>${hide}</span>
+        ${hide}
       </div>
-      <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(m.body)}</pre>
-      ${effects}
+      <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(formatTelex(m))}</pre>
       ${aiDetails}
       ${meta.fdm ? renderFdmEvents(meta.fdm) : ''}
       ${decisionsHtml(m, meta)}

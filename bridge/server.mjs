@@ -139,7 +139,14 @@ async function readJsonBody(req) {
   return JSON.parse(raw);
 }
 
-function normalizeSimBriefPayload(data) {
+/** SimBrief sends the OFP time as an ISO string or Unix seconds; anything unreadable is left out. */
+function ofpTimeIso(value) {
+  const unix = Number(value);
+  const date = new Date(unix > 0 ? unix * 1000 : String(value || ''));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+export function normalizeSimBriefPayload(data) {
   const gen = data.general || {};
   const orig = data.origin || {};
   const dest = data.destination || {};
@@ -168,7 +175,7 @@ function normalizeSimBriefPayload(data) {
     origMetar: orig.metar || '',
     destMetar: dest.metar || '',
     pdfUrl: pdfLink,
-    ofpTime: data.params?.time_generated ? new Date(Number(data.params.time_generated) * 1000).toISOString() : null
+    ofpTime: ofpTimeIso(data.params?.time_generated)
   };
 }
 
