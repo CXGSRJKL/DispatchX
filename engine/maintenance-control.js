@@ -15,6 +15,8 @@ import {
   deferDefect,
   signMaintenanceRelease,
   evaluateAircraft,
+  completeInspection,
+  inspectionPending,
   MEL_CATEGORY_DAYS,
   MX_STATUS
 } from './maintenance.js';
@@ -93,7 +95,7 @@ function restrictionsFor(defect) {
  * Run automatic engineering across the aircraft's OPEN defects.
  * @returns {{aircraft: object, messages: object[]}}
  */
-export function runMaintenanceControl(aircraft, { rng = Math.random, dateStr, policy = {} } = {}) {
+export function runMaintenanceControl(aircraft, { rng = Math.random, dateStr, policy = {}, nowMs = Date.now() } = {}) {
   let ac = withMaintenance(aircraft);
   const p = normalizePolicy(policy);
   const messages = [];
@@ -103,6 +105,26 @@ export function runMaintenanceControl(aircraft, { rng = Math.random, dateStr, po
   for (const id of openIds) {
     let defect = ac.defects.find((d) => d.id === id);
     if (!defect || defect.status !== 'OPEN') continue;
+
+    // Conditional inspections report once their time is up; until then there is nothing to say.
+    if (getDefectDefinition(defect.code)?.inspection) {
+      if (inspectionPending(defect, nowMs)) continue;
+      const result = completeInspection(ac, id, { rng, dateStr });
+      ac = result.aircraft;
+      messages.push(mxMessage({
+        dateStr,
+        reg: ac.reg,
+        severity: result.findings ? 'WARNING' : 'INFO',
+        title: `INSPECTION REPORT — ${ac.reg}`,
+        body: result.findings
+          ? `${defect.title}: DAMAGE FOUND AND REPAIRED, TESTED SERVICEABLE (${result.delayMin} MIN TECHNICAL DELAY).`
+          : `${defect.title}: NO FINDINGS. AIRCRAFT SERVICEABLE.`,
+        kind: 'inspection',
+        defectId: id
+      }));
+      continue;
+    }
+
     const repeat = Boolean(defect.repeat);
     const isMel = defect.kind === 'MEL';
     const limit = isMel ? p.melAttempts : p.noGoAttempts;
@@ -204,7 +226,7 @@ export function runMaintenanceControl(aircraft, { rng = Math.random, dateStr, po
   }
 
   // Phase 3: anything no-go that survived the attempts grounds the tail until parts arrive.
-  const survivingNoGo = ac.defects.filter((d) => d.status === 'OPEN' && d.kind === 'NO_GO');
+  const survivingNoGo = ac.defects.filter((d) => d.status === 'OPEN' && d.kind === 'NO_GO' && !inspectionPending(d, nowMs));
   for (const defect of survivingNoGo) {
     const days = pickAogDays(p, rng);
     const aogUntilDate = addDays(dateStr, days);
@@ -251,7 +273,7 @@ export function advanceMaintenance(fleetState, dateStr, { rng = Math.random, pol
 
     // Parts arrived: rectify the no-go defect(s) and put the tail back on watch.
     if (ac.aogUntilDate && String(dateStr) >= String(ac.aogUntilDate)) {
-      const grounded = ac.defects.filter((d) => d.status === 'OPEN' && d.kind === 'NO_GO');
+      const grounded = ac.defects.filter((d) => d.status === 'OPEN' && d.kind === 'NO_GO' && !inspectionPending(d));
       for (const defect of grounded) {
         ac = watchEntry(ac, defect, dateStr);
         messages.push(mxMessage({

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createFdmMonitor, fdmInspections, fdmSummaryText, buildFdmReport } from '../engine/flight-data-events.js';
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
 import { createDefaultCareerState, recordCompletedFlight } from '../engine/career.js';
+import { runMaintenanceControl } from '../engine/maintenance-control.js';
 import { loadProfile } from './helpers.mjs';
 import { renderFdmEvents } from '../ui/fdm-view.js';
 
@@ -144,11 +145,11 @@ test('Data quality: a pause or time warp near the event makes it INDETERMINATE (
 });
 
 test('Tail strike risk at rotation uses the type limit; a one-sample pitch spike is flagged as bad data', () => {
-  const real = run(flight([...takeoff({ rotatePitch: 10.2 }), ...approach(), ...touchdown()], { base: FULL }));
+  const real = run(flight([...takeoff({ rotatePitch: 10.8 }), ...approach(), ...touchdown()], { base: FULL }));
   const [strike] = byCode(real, 'TAIL_STRIKE_RISK');
   assert.equal(strike.level, 'WARNING'); // A21N limit 9.7 deg
   assert.equal(strike.status, 'VALID');
-  assert.equal(byCode(run(flight([...takeoff({ rotatePitch: 10.2 }), ...approach(), ...touchdown()], { base: FULL }), 'A20N'), 'TAIL_STRIKE_RISK')[0].level, 'CAUTION');
+  assert.equal(byCode(run(flight([...takeoff({ rotatePitch: 10.8 }), ...approach(), ...touchdown()], { base: FULL }), 'A20N'), 'TAIL_STRIKE_RISK')[0].level, 'CAUTION');
 
   const spiky = flight([
     ...takeoff({ rotatePitch: 7 }).slice(0, 2),
@@ -298,4 +299,33 @@ test('FDM view escapes text and draws a sparkline', () => {
   assert.ok(html.includes('&lt;script&gt;'));
   assert.match(html, /<svg [^>]*role="img"/);
   assert.match(renderFdmEvents({ events: [] }), /Clean flight/);
+});
+
+test('Pitch after lift-off is not a tail strike; a real one says whether it was takeoff or landing', () => {
+  const steep = takeoff({ rotatePitch: 7 });
+  steep[2][1].pitchDeg = 13;
+  assert.deepEqual(byCode(run(flight([...steep, ...approach(), ...touchdown()], { base: FULL })), 'TAIL_STRIKE_RISK'), []);
+  const [off] = byCode(run(flight([...takeoff({ rotatePitch: 10.8 }), ...approach(), ...touchdown()], { base: FULL })), 'TAIL_STRIKE_RISK');
+  assert.deepEqual(off.reasons, ['ON TAKEOFF']);
+  const [on] = byCode(run(flight([...takeoff(), ...approach(), ...touchdown({ pitch: 10 })], { base: FULL })), 'TAIL_STRIKE_RISK');
+  assert.deepEqual(on.reasons, ['ON LANDING']);
+});
+
+test('Career: the inspection reports later, and no findings adds no delay', () => {
+  const profile = loadProfile('cathay-a321neo');
+  const state = createDefaultCareerState('2026-07-15', profile);
+  state.pilot.engineeringMode = 'automatic';
+  const reg = state.fleetState[0].reg;
+  const report = run(flight([...takeoff(), ...approach(), ...touchdown({ vsFpm: -720 })], { base: FULL }));
+  const nowMs = Date.now();
+  const after = recordCompletedFlight(state, pirepWith(report, { aircraftReg: reg }), profile, { rng: () => 0.99, nowMs });
+  const parked = after.fleetState.find((ac) => ac.reg === reg);
+  assert.ok(parked.defects.some((d) => d.reportDueMs > nowMs), 'inspection still pending at on-blocks');
+  assert.ok(!after.opsMessages.some((m) => m.source === 'MX'), 'no report yet');
+  assert.match(after.opsMessages.find((m) => m.source === 'FDM').body, /REPORT EXPECTED IN ABOUT 35 MIN/);
+
+  const later = runMaintenanceControl(parked, { rng: () => 0.99, dateStr: '2026-07-15', nowMs: nowMs + 36 * 60000 });
+  assert.deepEqual(later.aircraft.defects, []);
+  assert.equal(later.aircraft.techDelayMin, 0);
+  assert.match(later.messages[0].body, /NO FINDINGS/);
 });

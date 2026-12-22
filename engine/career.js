@@ -4,7 +4,7 @@
  */
 
 import { getActiveFleet, buildDefaultRanks } from './profile.js';
-import { rollPostFlightDefects, spawnDefect, withMaintenance, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
+import { rollPostFlightDefects, spawnDefect, withMaintenance, scheduleInspection, DEFAULT_DEFECT_FREQUENCY } from './maintenance.js';
 import { fdmInspections } from './flight-data-events.js';
 import { runMaintenanceControl } from './maintenance-control.js';
 import { makeMessage, pushMessages } from './ioc.js';
@@ -37,7 +37,7 @@ function fdmLogEntry(report) {
   };
 }
 
-function fdmMessage(pirep, fdm, inspections) {
+function fdmMessage(pirep, fdm, inspections, reportInMin = 0) {
   const lines = fdm.events
     .filter((e) => e.level !== 'INFO' || e.status !== 'VALID')
     .map((e) => `${e.label.toUpperCase()}: ${e.status === 'VALID' ? e.level : e.status}${Number.isFinite(Number(e.value)) ? ` (${Math.abs(Number(e.value))} ${e.unit.toUpperCase()})` : ''}${e.reasons?.length ? ` — ${e.reasons.join(', ')}` : ''}`);
@@ -47,6 +47,7 @@ function fdmMessage(pirep, fdm, inspections) {
     ...lines,
     goArounds ? `GO-AROUND FLOWN ${goArounds}X — NOTED, NOT PENALISED.` : '',
     inspections.length ? `MAINTENANCE NOTIFIED: ${inspections.map((i) => i.code).join(', ')} BEFORE NEXT FLIGHT.` : '',
+    reportInMin ? `INSPECTION REPORT EXPECTED IN ABOUT ${reportInMin} MIN.` : '',
     fdm.grade === 'REPORTABLE' ? 'PLEASE SUBMIT A SAFETY REPORT FOR THE WARNING EVENT(S).' : ''
   ].filter(Boolean).join(' ');
   return makeMessage({
@@ -162,7 +163,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
  * Record a completed flight PIREP and update pilot rank, hours, visited stations, and tail state.
  * `profile` is optional; when given, the hub is not counted as a visited stamp.
  */
-export function recordCompletedFlight(state, pirep, profile = null, { rng = Math.random } = {}) {
+export function recordCompletedFlight(state, pirep, profile = null, { rng = Math.random, nowMs = Date.now() } = {}) {
   const actualBlockMin = Math.max(20, Number(pirep.actualBlockMin) || 90);
   const landingRateFpm = Number(pirep.landingRateFpm) || -145;
   const paxCount = Number(pirep.paxCount) || 0;
@@ -185,6 +186,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
   const firstTimeLogged = !pirep.legId || !state.completedLegIds.includes(pirep.legId);
   let defectsRaised = [];
   const maintenanceMessages = [];
+  let reportInMin = 0;
   // Flight-data review: demo flights are graded for practice but never raise inspections or count.
   const fdm = firstTimeLogged && pirep.source !== 'MSFS_ACARS_DEMO' ? fdmLogEntry(pirep.fdm) : null;
   const inspections = fdm ? fdmInspections(fdm) : [];
@@ -202,6 +204,11 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
         if (spawned.defect) {
           flown = spawned.aircraft;
           defectsRaised.push(spawned.defect);
+          if (autoEngineering) {
+            const scheduled = scheduleInspection(flown, spawned.defect.id, { rng, nowMs });
+            flown = scheduled.aircraft;
+            reportInMin = Math.max(reportInMin, scheduled.minutes);
+          }
         }
       }
       const result = rollPostFlightDefects(flown, {
@@ -214,7 +221,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
       flown = result.aircraft;
       defectsRaised = [...defectsRaised, ...result.raised];
       if (autoEngineering) {
-        const controlled = runMaintenanceControl(flown, { rng, dateStr: pirep.dateStr });
+        const controlled = runMaintenanceControl(flown, { rng, dateStr: pirep.dateStr, nowMs });
         flown = controlled.aircraft;
         maintenanceMessages.push(...controlled.messages);
       }
@@ -288,7 +295,7 @@ export function recordCompletedFlight(state, pirep, profile = null, { rng = Math
     completedLegIds: Array.from(completedSet),
     logbook: [entry, ...state.logbook],
     opsMessages: maintenanceMessages.length > 0 || fdm
-      ? pushMessages(state.opsMessages, [...(fdm ? [fdmMessage(pirep, fdm, inspections)] : []), ...maintenanceMessages])
+      ? pushMessages(state.opsMessages, [...(fdm ? [fdmMessage(pirep, fdm, inspections, reportInMin)] : []), ...maintenanceMessages])
       : (Array.isArray(state.opsMessages) ? state.opsMessages : []),
     fleetState: updatedFleet
   };

@@ -188,6 +188,39 @@ function findDefect(ac, defectId) {
   return defect;
 }
 
+/** True while a conditional inspection is still being carried out and has not reported. */
+export function inspectionPending(defect, nowMs = Date.now()) {
+  return Number(defect?.reportDueMs) > nowMs;
+}
+
+/** Schedule when the inspection defect on an aircraft will report. */
+export function scheduleInspection(aircraft, defectId, { rng = Math.random, nowMs = Date.now() } = {}) {
+  const ac = withMaintenance(aircraft);
+  const def = getDefectDefinition(findDefect(ac, defectId).code);
+  const [minMin, maxMin] = def.fixMinutes;
+  const minutes = Math.round((minMin + rng() * (maxMin - minMin)) / 5) * 5;
+  const defects = ac.defects.map((d) => (d.id === defectId ? { ...d, reportDueMs: nowMs + minutes * 60000 } : d));
+  return { aircraft: { ...ac, defects }, minutes };
+}
+
+/**
+ * Close a conditional inspection. Usually nothing is found, and the time already waited is the only
+ * cost. Findings are repaired, which adds a technical delay.
+ */
+export function completeInspection(aircraft, defectId, { rng = Math.random, dateStr } = {}) {
+  const ac = withMaintenance(aircraft);
+  const defect = findDefect(ac, defectId);
+  const def = getDefectDefinition(defect.code);
+  const findings = rng() < def.findingsChance;
+  const [minMin, maxMin] = def.repairMinutes;
+  const delayMin = findings ? Math.round((minMin + rng() * (maxMin - minMin)) / 5) * 5 : 0;
+  const next = { ...ac, techDelayMin: ac.techDelayMin + delayMin, defects: ac.defects.filter((d) => d.id !== defectId) };
+  next.techLog = logEntry(next, dateStr, findings
+    ? `${defect.title}: damage found and repaired (${delayMin} min).`
+    : `${defect.title}: inspected, no findings.`);
+  return { aircraft: next, findings, delayMin };
+}
+
 /** An engineer tries to rectify a defect. Takes time (a technical delay) and may not succeed. */
 export function attemptFix(aircraft, defectId, { rng = Math.random, dateStr } = {}) {
   const ac = withMaintenance(aircraft);
@@ -249,7 +282,8 @@ export function evaluateAircraft(aircraft, dateStr) {
   const aogActive = Boolean(ac.aogUntilDate) && String(ac.aogUntilDate) > String(dateStr);
   if (aogActive) blockers.push({ defectId: null, reason: `awaiting parts until ${ac.aogUntilDate}` });
   for (const d of defects) {
-    if (d.kind === 'NO_GO') blockers.push({ defectId: d.id, reason: `${d.title}: no-go item, aircraft must be rectified.` });
+    if (inspectionPending(d)) blockers.push({ defectId: d.id, reason: `${d.title}: awaiting the inspection report.` });
+    else if (d.kind === 'NO_GO') blockers.push({ defectId: d.id, reason: `${d.title}: no-go item, aircraft must be rectified.` });
     else if (d.expired) blockers.push({ defectId: d.id, reason: `${d.title}: MEL repair interval expired.` });
   }
 
