@@ -80,7 +80,8 @@ export function getCareer(store, profile, defaultDateStr = '2026-12-06') {
     pilot: { engineeringMode: 'automatic', ...career.pilot },
     careerStats: { tankerSavingsUsd: 0, ...career.careerStats },
     opsMessages: Array.isArray(career.opsMessages) ? career.opsMessages : [],
-    appliedOpsEventIds: Array.isArray(career.appliedOpsEventIds) ? career.appliedOpsEventIds : []
+    appliedOpsEventIds: Array.isArray(career.appliedOpsEventIds) ? career.appliedOpsEventIds : [],
+    aiDecisionLog: Array.isArray(career.aiDecisionLog) ? career.aiDecisionLog.slice(-300) : []
   };
 }
 

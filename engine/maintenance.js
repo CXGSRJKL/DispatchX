@@ -110,8 +110,18 @@ function makeDefect(ac, def, { dateStr, legId, repeat = false, recurrences = 0 }
  * Honours the requested MEL/NO_GO kind and category, and never duplicates an open defect on the
  * same ATA chapter. The catalogue definition supplies fix time, success chance and effects.
  */
-export function spawnDefect(aircraft, { ataChapter, kind = 'MEL', melCategory = null, dateStr, legId = '' } = {}) {
+export function spawnDefect(aircraft, { ataChapter, kind = 'MEL', melCategory = null, dateStr, legId = '', code = null } = {}) {
   const ac = withMaintenance(aircraft);
+  if (code) {
+    // An exact catalogue entry (e.g. a flight-data inspection); never duplicates the same open code.
+    const exact = getDefectDefinition(code);
+    if (!exact) return { aircraft: ac, defect: null, reason: 'no-definition' };
+    if (ac.defects.some((d) => d.code === code)) return { aircraft: ac, defect: null, reason: 'duplicate-code' };
+    const defect = makeDefect(ac, exact, { dateStr, legId });
+    const next = { ...ac, defects: [...ac.defects, defect], defectCounter: ac.defectCounter + 1 };
+    next.techLog = logEntry(next, dateStr, `FLIGHT DATA: ${defect.title} (ATA ${defect.ata})`);
+    return { aircraft: next, defect, reason: 'spawned' };
+  }
   const ata = String(ataChapter || '').trim();
   if (!ata) return { aircraft: ac, defect: null, reason: 'missing-ata' };
   if (ac.defects.some((d) => String(d.ata) === ata)) {
@@ -159,7 +169,8 @@ export function rollPostFlightDefects(aircraft, { rng = Math.random, dateStr, le
   const chance = DEFECT_FREQUENCIES[normalizeFrequency(frequency)];
   if (chance > 0 && rng() < chance) {
     const taken = new Set(ac.defects.map((d) => d.code));
-    const candidates = DEFECT_CATALOG.filter((d) => !taken.has(d.code) && !(d.jetOnly && isTurboprop(fleetCode || ac.fleet)));
+    // Weight-0 entries (flight-data inspections) are raised only by their trigger, never at random.
+    const candidates = DEFECT_CATALOG.filter((d) => d.weight > 0 && !taken.has(d.code) && !(d.jetOnly && isTurboprop(fleetCode || ac.fleet)));
     if (candidates.length > 0) {
       const defect = makeDefect(ac, pickWeighted(candidates, rng), { dateStr, legId });
       ac = { ...ac, defects: [...ac.defects, defect], defectCounter: ac.defectCounter + 1 };

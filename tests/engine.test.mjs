@@ -227,6 +227,12 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
   assert.equal(customUrl.searchParams.get('type'), '524528_1630222030662');
   assert.equal(customUrl.searchParams.get('acdata'), null);
 
+  // Tankering fuel must reach SimBrief, or its block fuel is short of the release.
+  const tankered = { ...rel, fuel: { ...rel.fuel, tankerFuelKg: 4200 } };
+  const tankerUrl = new URL(buildSimBriefUrl(tankered));
+  assert.equal(tankerUrl.searchParams.get('addedfuel'), '4.70');
+  assert.match(tankerUrl.searchParams.get('manualrmk'), /TANKERING 4200KG/);
+
   const briefText = formatMcduBriefing(rel);
   assert.ok(briefText.includes('CPA598') && briefText.includes('VHHH/HKG') && briefText.includes('RJBB/KIX'));
 });

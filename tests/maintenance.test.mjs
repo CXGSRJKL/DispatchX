@@ -38,7 +38,8 @@ test('Defect catalogue is internally consistent', () => {
     assert.ok(['MEL', 'NO_GO'].includes(d.kind));
     if (d.kind === 'MEL') assert.ok(MEL_CATEGORY_DAYS[d.category], `${d.code} needs a MEL category`);
     else assert.equal(d.category, null);
-    assert.ok(d.weight > 0 && d.fixSuccess > 0 && d.fixSuccess < 1 && d.recurrence >= 0 && d.recurrence < 1);
+    // Weight 0 is allowed only for trigger-raised flight-data inspections (ATA 05), never rolled at random.
+    assert.ok((d.weight > 0 || (d.weight === 0 && d.ata === '05')) && d.fixSuccess > 0 && d.fixSuccess < 1 && d.recurrence >= 0 && d.recurrence < 1);
     assert.ok(d.fixMinutes[0] > 0 && d.fixMinutes[1] >= d.fixMinutes[0]);
   }
   assert.ok(DEFECT_CATALOG.some((d) => d.kind === 'NO_GO'));

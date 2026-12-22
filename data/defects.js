@@ -130,6 +130,23 @@ export const DEFECT_CATALOG = [
     code: '52-11-01', ata: '52', system: 'Structure', title: 'Bird strike / radome or fan blade damage',
     kind: 'NO_GO', category: null, weight: 2, fixMinutes: [60, 180], fixSuccess: 0.5, recurrence: 0.15,
     effects: {}
+  },
+  // Flight-data inspections: weight 0, so they are never rolled at random. Raised only when the
+  // flight-data monitor records a valid WARNING (engine/flight-data-events.js).
+  {
+    code: '05-51-01', ata: '05', system: 'Conditional inspection', title: 'Hard landing inspection required',
+    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [90, 240], fixSuccess: 0.85, recurrence: 0,
+    effects: {}
+  },
+  {
+    code: '05-51-02', ata: '05', system: 'Conditional inspection', title: 'Tail strike inspection required',
+    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [60, 180], fixSuccess: 0.85, recurrence: 0,
+    effects: {}
+  },
+  {
+    code: '05-51-03', ata: '05', system: 'Conditional inspection', title: 'Overspeed inspection required',
+    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [45, 120], fixSuccess: 0.9, recurrence: 0,
+    effects: {}
   }
 ];
 

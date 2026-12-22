@@ -19,11 +19,44 @@ import { IocFlightMonitor } from '../engine/ioc-monitor.js';
 import { scheduleOpsEvents } from '../engine/ops-events.js';
 import { scheduleFlightEvents } from '../engine/ioc-events.js';
 import { AIRPORT_OPS } from '../data/airport-ops.js';
-import { regionsForRoute } from '../data/ops-scenarios.js';
+import { OPS_NON_EVENT_IDS, OPS_SCENARIOS, regionsForRoute, scenarioApplies } from '../data/ops-scenarios.js';
+import { getDecisionOutcomes } from '../data/ops-decision-outcomes.js';
+import {
+  JEV_DEFAULT_MODEL,
+  applyAdjustments,
+  buildJevState,
+  buildOutcomeQuestion,
+  buildQuestions,
+  parseAnswers,
+  plausibilityLogEntry
+} from '../engine/decision-provider.js';
+import { createJevClient } from './jev-client.mjs';
+import {
+  ARRIVAL_BOOST,
+  TRAFFIC_RADIUS_M,
+  TRAFFIC_SCENARIOS,
+  arrivalKeepProbability,
+  combineMultipliers,
+  departureTrafficMultipliers,
+  haversineKm,
+  summarizeAirportTraffic,
+  trafficLevel,
+  trafficText
+} from '../engine/traffic-density.js';
+import {
+  WEATHER_BOOST,
+  WEATHER_FRESH_MS,
+  WEATHER_SCENARIOS,
+  normalizeObservation,
+  weatherKeepProbability,
+  weatherLevel,
+  weatherText
+} from '../engine/weather-conditions.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
 import { SimConnectClient } from './simconnect-client.mjs';
 import { createDemoFlightRunner } from './demo-flight.mjs';
+import { createCargoDoorController } from './fenix-doors.mjs';
 import { createProfileStore } from './profile-store.mjs';
 import { createOpenFlightsStore } from './openflights-store.mjs';
 import {
@@ -71,7 +104,7 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', res.corsOrigin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key, X-Jev-Key');
 }
 
 // Files the static server may serve (everything else, e.g. career saves, caches and .git, is private).
@@ -153,10 +186,196 @@ export function createAcarsServer({
   allowedOrigins = (process.env.DISPATCHX_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
   enableSimConnect = true,
   simbriefFetcher = null,
-  scheduleFetcher = fetch
+  scheduleFetcher = fetch,
+  jevFetch = null,
+  jevAnswerPath = path.join(path.dirname(careerFilePath), 'jev-answers.json'),
+  jevBaseUrl = process.env.JEV_BASE_URL || undefined,
+  jevModel = process.env.JEV_MODEL || JEV_DEFAULT_MODEL,
+  trafficSource = null,
+  trafficArmPath = path.join(path.dirname(careerFilePath), 'traffic-arm.json'),
+  trafficPollMs = 30000,
+  weatherSource = null,
+  weatherArmPath = path.join(path.dirname(careerFilePath), 'weather-arm.json')
 } = {}) {
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
+
+  // Jev answers are persisted so a re-arm, SSE reconnect or bridge restart never asks (and never
+  // rerolls) the same flight twice. Only probabilities, question keys and the returned model are kept.
+  const jevAnswers = { loaded: false, entries: {} };
+  async function loadJevAnswers() {
+    if (jevAnswers.loaded) return;
+    jevAnswers.loaded = true;
+    try {
+      const raw = await fs.readFile(jevAnswerPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object') {
+        jevAnswers.entries = parsed.entries;
+      }
+    } catch {
+      // Missing/corrupt cache is not an error: the next arm simply asks the vendor once.
+    }
+  }
+  async function saveJevAnswers() {
+    try {
+      await fs.mkdir(path.dirname(jevAnswerPath), { recursive: true });
+      const tmpPath = `${jevAnswerPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: jevAnswers.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, jevAnswerPath);
+    } catch {
+      // Caching is best-effort; the arm still uses its in-memory answers.
+    }
+  }
+
+  function jevKeyFromHeaders(headers = {}) {
+    return String(
+      process.env.TYPESAFE_API_KEY
+      || process.env.JEV_API_KEY
+      || headers?.['x-jev-key']
+      || ''
+    ).trim();
+  }
+
+  function jevClientFor(apiKey) {
+    return createJevClient({
+      apiKey,
+      model: jevModel,
+      baseUrl: jevBaseUrl,
+      fetchImpl: jevFetch || fetch
+    });
+  }
+
+  // ---------- Weather-aware events ----------
+  // Read-only view of the simulator's ambient weather at the aircraft. The origin picture is saved per
+  // flight so a re-arm or bridge restart rebuilds the identical schedule; arrival events are decided late.
+  const weatherArm = { loaded: false, entries: {} };
+  let weatherAware = false;
+
+  function readWeather() {
+    try {
+      const raw = weatherSource ? weatherSource() : (scClient?.getWeather ? scClient.getWeather() : null);
+      if (!raw) return null;
+      const obs = normalizeObservation(raw);
+      if (!obs) return null;
+      return { atMs: Number(raw.atMs) || Date.now(), obs };
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadWeatherArm() {
+    if (weatherArm.loaded) return;
+    weatherArm.loaded = true;
+    try {
+      const parsed = JSON.parse(await fs.readFile(weatherArmPath, 'utf8'));
+      if (parsed && typeof parsed.entries === 'object' && parsed.entries) weatherArm.entries = parsed.entries;
+    } catch {
+      // No saved pictures yet.
+    }
+  }
+  async function saveWeatherArm() {
+    try {
+      const keys = Object.keys(weatherArm.entries);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete weatherArm.entries[key];
+      await fs.mkdir(path.dirname(weatherArmPath), { recursive: true });
+      const tmpPath = `${weatherArmPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: weatherArm.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, weatherArmPath);
+    } catch {
+      // Best effort; the in-memory picture still serves this session.
+    }
+  }
+
+  /** Monitor callback for a boosted arrival-hook weather event: live conditions -> keep probability. */
+  function arrivalWeatherGate(event) {
+    if (!weatherAware || demoActive) return null;
+    const live = readWeather();
+    if (!live || Date.now() - live.atMs > WEATHER_FRESH_MS) return null;
+    const flight = tracker.armedFlight;
+    const kind = WEATHER_SCENARIOS[event.scenarioId];
+    return {
+      keepProbability: weatherKeepProbability(event.scenarioId, live.obs, Number(event.weatherGate?.boost) || WEATHER_BOOST),
+      weather: { kind, level: weatherLevel(kind, live.obs), text: weatherText(flight?.destIcao || flight?.dest, live.obs) }
+    };
+  }
+
+  // ---------- Traffic-aware congestion ----------
+  // Read-only view of the simulator's other aircraft. The arm-time origin picture is saved per flight
+  // (like the Jev answers) so a re-arm or bridge restart rebuilds the identical schedule.
+  const trafficArm = { loaded: false, entries: {} };
+  let trafficAware = false;
+  let latestTraffic = null; // { atMs, aircraft }
+  let lastUserPoint = null;
+  let trafficPollTimer = null;
+  const TRAFFIC_FRESH_MS = 120000;
+  const TRAFFIC_DEST_RANGE_KM = 140;
+
+  async function loadTrafficArm() {
+    if (trafficArm.loaded) return;
+    trafficArm.loaded = true;
+    try {
+      const parsed = JSON.parse(await fs.readFile(trafficArmPath, 'utf8'));
+      if (parsed && typeof parsed.entries === 'object' && parsed.entries) trafficArm.entries = parsed.entries;
+    } catch {
+      // No saved pictures yet.
+    }
+  }
+  async function saveTrafficArm() {
+    try {
+      const keys = Object.keys(trafficArm.entries);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete trafficArm.entries[key];
+      await fs.mkdir(path.dirname(trafficArmPath), { recursive: true });
+      const tmpPath = `${trafficArmPath}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmpPath, JSON.stringify({ version: 1, entries: trafficArm.entries }, null, 2), 'utf8');
+      await fs.rename(tmpPath, trafficArmPath);
+    } catch {
+      // Best effort; the in-memory picture still serves this session.
+    }
+  }
+
+  async function readTraffic() {
+    try {
+      const source = trafficSource || (() => (scClient ? scClient.sampleTraffic({ radiusM: TRAFFIC_RADIUS_M }) : null));
+      const aircraft = await source();
+      if (!Array.isArray(aircraft)) return null;
+      latestTraffic = { atMs: Date.now(), aircraft };
+      return latestTraffic;
+    } catch {
+      return null;
+    }
+  }
+
+  function ensureTrafficPolling() {
+    if (trafficPollTimer || !(trafficPollMs > 0)) return;
+    trafficPollTimer = setInterval(() => {
+      if (trafficAware && ioc.armed && !demoActive) readTraffic();
+    }, trafficPollMs);
+    trafficPollTimer.unref?.();
+  }
+
+  function airportPoint(code) {
+    const ap = tracker.airportDb?.[code];
+    return ap && Number.isFinite(Number(ap.lat)) && Number.isFinite(Number(ap.lon))
+      ? { lat: Number(ap.lat), lon: Number(ap.lon) }
+      : null;
+  }
+
+  /** Monitor callback for a boosted arrival event: destination traffic -> keep probability. */
+  function arrivalTrafficGate(event) {
+    if (!trafficAware || demoActive) return null;
+    const flight = tracker.armedFlight;
+    const dest = flight ? airportPoint(flight.dest) : null;
+    if (!dest || !latestTraffic || Date.now() - latestTraffic.atMs > TRAFFIC_FRESH_MS) return null;
+    // Beyond this range the 200 km SimConnect bubble cannot see the destination's inbound stream.
+    if (!lastUserPoint || haversineKm(lastUserPoint, dest) > TRAFFIC_DEST_RANGE_KM) return null;
+    const summary = summarizeAirportTraffic(latestTraffic.aircraft, dest);
+    const level = trafficLevel('arrival', summary);
+    if (!level) return null;
+    return {
+      keepProbability: arrivalKeepProbability(summary, Number(event.trafficGate?.boost) || ARRIVAL_BOOST),
+      traffic: { kind: 'arrival', level, text: trafficText(flight.destIcao || flight.dest, 'arrival', summary) }
+    };
+  }
 
   /** Attach the airport table of the flight's profile so the tracker/demo can compute distances. */
   async function withAirports(ctx) {
@@ -225,8 +444,15 @@ export function createAcarsServer({
   };
   let lastBroadcastMs = 0;
 
+  let parkedEnginesOff = false;
+  const cargoDoors = createCargoDoorController({
+    isSafe: () => simStatus.status === 'CONNECTED' && parkedEnginesOff,
+    onChange: () => broadcastEvent('state', buildPayload())
+  });
+
   function buildPayload(extra = {}) {
     return {
+      doors: cargoDoors.getSnapshot(),
       bridgeOnline: true,
       demoActive,
       simStatus,
@@ -315,7 +541,7 @@ export function createAcarsServer({
   }
 
   /** Arm IOC for the tracker's current flight. The schedule is fixed once, so it survives reconnects. */
-  function armIoc(context = {}) {
+  async function armIoc(context = {}, headers = null) {
     const flight = tracker.armedFlight;
     if (!flight) {
       ioc.disarm();
@@ -332,14 +558,239 @@ export function createAcarsServer({
       dayNight: context.dayNight || 'DAY',
       sectorMin: blockMin
     };
+
+    const aiEnabled = Boolean(context.aiDecisions);
+    const apiKey = aiEnabled ? jevKeyFromHeaders(headers) : '';
+    const jevSummary = {
+      enabled: aiEnabled,
+      armKey: seedBase,
+      assisted: false,
+      reused: false,
+      calls: 0,
+      model: null,
+      reason: aiEnabled ? null : 'off',
+      fallbackReason: null,
+      usedOn: 0,
+      answers: null,
+      log: []
+    };
+    let jevWeights = { rateMultipliers: null, severityWeights: null };
+    let aiMeta = null;
+
+    if (aiEnabled && !apiKey) {
+      jevSummary.reason = 'no-key';
+      jevSummary.fallbackReason = 'no-key';
+    } else if (aiEnabled) {
+      const scenarios = OPS_SCENARIOS.filter((s) => (
+        s.implementationTier === 1
+        && !OPS_NON_EVENT_IDS.includes(s.id)
+        && scenarioApplies(s, opsCtx)
+        && (Number(s.gameRate?.[frequency]) || 0) > 0
+      ));
+      const questions = buildQuestions({ scenarios, ctx: { ...opsCtx, frequency } });
+      if (Object.keys(questions).length === 0) {
+        jevSummary.reason = 'no-applicable-scenarios';
+      } else {
+        const cacheKey = `${seedBase}|${frequency}|${jevModel}`;
+        await loadJevAnswers();
+        let answers = null;
+        let answerModel = null;
+        const cached = jevAnswers.entries[cacheKey];
+        if (cached && cached.answers) {
+          // A re-arm or bridge restart reuses the saved answers: same weights, same seeded schedule.
+          answers = cached.answers;
+          answerModel = cached.model || jevModel;
+          jevSummary.reused = true;
+        } else {
+          const client = jevClientFor(apiKey);
+          const result = await client.decide({
+            state: buildJevState({ ...flight, aircraftType: context.aircraftType || 'A21N', blockMin }, {
+              ...opsCtx,
+              delayMin: 0,
+              remainingDutyMin: Number.isFinite(Number(context.remainingDutyMin)) ? Number(context.remainingDutyMin) : null,
+              firedScenarios: [],
+              openDefects: Array.isArray(context.openDefects) ? context.openDefects : []
+            }),
+            questions
+          });
+          jevSummary.calls = result.calls || 0;
+          if (result.ok) {
+            const parsed = parseAnswers(result.answers, questions);
+            const validAnswers = parsed ? Object.values(parsed).filter(Boolean).length : 0;
+            if (validAnswers > 0) {
+              answers = parsed;
+              answerModel = result.model || jevModel;
+              jevAnswers.entries[cacheKey] = { answers, model: answerModel, savedAt: new Date().toISOString() };
+              await saveJevAnswers();
+            } else {
+              jevSummary.fallbackReason = 'invalid-answers';
+              jevSummary.reason = 'invalid-answers';
+            }
+          } else {
+            jevSummary.fallbackReason = result.reason || 'failed';
+            jevSummary.reason = result.reason || 'failed';
+          }
+        }
+        jevSummary.answers = answers;
+        jevSummary.model = answerModel;
+        if (answers) {
+          const adjusted = applyAdjustments({ scenarios, answers });
+          if (adjusted.assisted) {
+            jevWeights = {
+              rateMultipliers: adjusted.rateMultipliers,
+              severityWeights: adjusted.severityWeights
+            };
+            jevSummary.assisted = true;
+            jevSummary.reason = 'ready';
+            aiMeta = {};
+            for (const scenario of scenarios) {
+              const multiplier = adjusted.rateMultipliers[scenario.id];
+              const weights = adjusted.severityWeights[scenario.id];
+              const changedOdds = Number.isFinite(multiplier) && Math.abs(multiplier - 1) > 1e-6;
+              if (!changedOdds && !weights) continue;
+              aiMeta[scenario.id] = {
+                model: answerModel,
+                p: adjusted.plausibility[scenario.id] ?? null,
+                rateMultiplier: Number.isFinite(multiplier) ? multiplier : 1,
+                severityProbabilities: weights || null
+              };
+            }
+            jevSummary.log = jevSummary.reused ? [] : scenarios
+              .filter((scenario) => adjusted.plausibility[scenario.id] != null)
+              .map((scenario) => plausibilityLogEntry({
+                scenarioId: scenario.id,
+                question: questions[`plausibility:${scenario.id}`]?.instructions || '',
+                p: adjusted.plausibility[scenario.id],
+                result: 'armed',
+                armKey: seedBase,
+                ts: new Date().toISOString()
+              }));
+          }
+        }
+      }
+    }
+
+    // Traffic-aware congestion: origin picture at arm time (saved per flight), arrival decided late.
+    trafficAware = Boolean(context.trafficAwareOps) && !context.demo;
+    let trafficSummary = { enabled: trafficAware, origin: null, level: null, multipliers: null, arrivalBoost: false, reason: trafficAware ? null : 'off' };
+    let trafficMultipliers = null;
+    let originText = '';
+    if (trafficAware && !Array.isArray(context.iocSchedule)) {
+      ensureTrafficPolling();
+      await loadTrafficArm();
+      const trafficKey = `${seedBase}|${frequency}`;
+      let picture = trafficArm.entries[trafficKey] || null;
+      if (!picture) {
+        const origin = airportPoint(flight.orig);
+        const sample = origin ? await readTraffic() : null;
+        const summary = sample ? summarizeAirportTraffic(sample.aircraft, origin) : null;
+        if (summary && summary.seen > 0) {
+          picture = { origin: summary, savedAt: new Date().toISOString() };
+          trafficArm.entries[trafficKey] = picture;
+          await saveTrafficArm();
+        } else {
+          trafficSummary.reason = !origin ? 'no-origin-coordinates' : (sample ? 'no-traffic-seen' : 'simulator-unavailable');
+        }
+      }
+      if (picture) {
+        trafficMultipliers = departureTrafficMultipliers(picture.origin);
+        originText = trafficText(flight.origIcao || flight.orig, 'gate', picture.origin);
+        trafficSummary = {
+          enabled: true,
+          origin: picture.origin,
+          level: { gate: trafficLevel('gate', picture.origin), movement: trafficLevel('movement', picture.origin) },
+          multipliers: trafficMultipliers,
+          arrivalBoost: true,
+          reason: 'ready'
+        };
+      }
+    } else if (trafficAware) {
+      ensureTrafficPolling();
+    }
+    // Weather-aware events: origin picture at arm time (saved per flight); arrival events decided late.
+    weatherAware = Boolean(context.weatherAwareOps) && !context.demo;
+    let weatherSummary = { enabled: weatherAware, origin: null, reason: weatherAware ? null : 'off' };
+    let originWeather = null;
+    let originWeatherText = '';
+    if (weatherAware) {
+      if (!Array.isArray(context.iocSchedule)) {
+        await loadWeatherArm();
+        const weatherKey = `${seedBase}|${frequency}`;
+        let saved = weatherArm.entries[weatherKey] || null;
+        if (!saved) {
+          const live = readWeather();
+          if (live) {
+            saved = { obs: live.obs, savedAt: new Date().toISOString() };
+            weatherArm.entries[weatherKey] = saved;
+            await saveWeatherArm();
+          } else {
+            weatherSummary.reason = 'simulator-unavailable';
+          }
+        }
+        if (saved) {
+          originWeather = saved.obs;
+          originWeatherText = weatherText(flight.origIcao || flight.orig, originWeather);
+          weatherSummary = { enabled: true, origin: originWeather, reason: 'ready' };
+        }
+      }
+    }
+    const opsRateMultipliers = trafficMultipliers
+      ? combineMultipliers(jevWeights.rateMultipliers, trafficMultipliers)
+      : jevWeights.rateMultipliers;
+
     const opsEvents = Array.isArray(context.iocSchedule)
       ? []
       : scheduleOpsEvents({
           rng: mulberry32(seedFrom(`${seedBase}|ops`)),
           frequency,
           flightHours,
-          ctx: opsCtx
+          ctx: opsCtx,
+          rateMultipliers: opsRateMultipliers,
+          severityWeights: jevWeights.severityWeights,
+          aiMeta,
+          rateBoost: {
+            ...(trafficSummary.arrivalBoost ? { ATC_HOLDING_CONGESTION: ARRIVAL_BOOST } : {}),
+            ...(weatherAware && originWeather ? Object.fromEntries(Object.keys(WEATHER_SCENARIOS).map((id) => [id, WEATHER_BOOST])) : {})
+          }
         });
+    if (weatherAware && originWeather && !Array.isArray(context.iocSchedule)) {
+      // Poisson thinning back to base x multiplier. Arrival-hook events wait for live conditions; every
+      // other hook is decided now from the origin picture (unknown picture -> base rate).
+      const dropped = new Set();
+      for (const event of opsEvents) {
+        if (!WEATHER_SCENARIOS[event.scenarioId]) continue;
+        const keepRoll = mulberry32(seedFrom(`${seedBase}|weather|${event.id}`))();
+        if (event.hook === 'ARRIVAL') {
+          event.weatherGate = { boost: WEATHER_BOOST, keepRoll };
+        } else if (keepRoll < weatherKeepProbability(event.scenarioId, originWeather, WEATHER_BOOST)) {
+          const kind = WEATHER_SCENARIOS[event.scenarioId];
+          event.weather = { kind, level: weatherLevel(kind, originWeather), text: originWeatherText };
+        } else {
+          dropped.add(event.id);
+        }
+      }
+      if (dropped.size > 0) {
+        // A consequence has no cause once its weather event is thinned away; drop the orphans too.
+        const idToScenario = new Map(opsEvents.map((e) => [e.id, e.scenarioId]));
+        const droppedScenarios = new Set([...dropped].map((id) => idToScenario.get(id)));
+        for (let i = opsEvents.length - 1; i >= 0; i -= 1) {
+          const e = opsEvents[i];
+          if (dropped.has(e.id) || (e.causeOf && droppedScenarios.has(e.causeOf) && !opsEvents.some((o) => o.scenarioId === e.causeOf && !dropped.has(o.id)))) {
+            opsEvents.splice(i, 1);
+          }
+        }
+      }
+    }
+    if (trafficSummary.arrivalBoost) {
+      for (const event of opsEvents) {
+        const kind = TRAFFIC_SCENARIOS[event.scenarioId];
+        if (kind === 'arrival') {
+          event.trafficGate = { boost: ARRIVAL_BOOST, keepRoll: mulberry32(seedFrom(`${seedBase}|traffic|${event.id}`))() };
+        } else if (kind && originText) {
+          event.traffic = { kind, level: trafficSummary.level?.[kind] || null, text: originText };
+        }
+      }
+    }
     // The legacy scheduler still owns FUEL_LEAK_INFLIGHT; MEDICAL is replaced by the catalogue's
     // MED_INFLIGHT_EMERGENCY scenario and is filtered out to avoid a double medical event.
     const legacyEvents = Array.isArray(context.iocSchedule)
@@ -353,6 +804,7 @@ export function createAcarsServer({
     const scheduled = Array.isArray(context.iocSchedule)
       ? context.iocSchedule
       : [...opsEvents, ...legacyEvents].sort((a, b) => (a.triggerProgressPct - b.triggerProgressPct) || a.id.localeCompare(b.id));
+    jevSummary.usedOn = scheduled.filter((e) => e.aiAssisted).length;
 
     ioc.arm({
       events: scheduled,
@@ -376,7 +828,12 @@ export function createAcarsServer({
         // useless. Allow unknowns only while the dataset is absent; the seed restores strict minima.
         allowUnknownOps: Boolean(context.allowUnknownOps) || Object.keys(AIRPORT_OPS).length === 0
       },
-      rng: mulberry32(seedFrom(`${seedBase}|monitor`))
+      rng: mulberry32(seedFrom(`${seedBase}|monitor`)),
+      jev: jevSummary,
+      traffic: trafficSummary,
+      trafficGate: arrivalTrafficGate,
+      weather: weatherSummary,
+      weatherGate: arrivalWeatherGate
     });
     tracker.setIocSchedule(ioc.getSnapshot().events);
     for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
@@ -384,6 +841,9 @@ export function createAcarsServer({
   }
 
   function handleTelemetrySample(sample, forceBroadcast = false) {
+    if (Number.isFinite(Number(sample?.lat)) && Number.isFinite(Number(sample?.lon))) {
+      lastUserPoint = { lat: Number(sample.lat), lon: Number(sample.lon) };
+    }
     const prevPhase = tracker.phase;
     const { state, justCompletedPirep } = tracker.ingestTelemetry(sample);
     const phaseChanged = state.phase !== prevPhase;
@@ -434,10 +894,15 @@ export function createAcarsServer({
           broadcastEvent('status', buildPayload());
         },
         onTelemetry: (sample) => {
+          parkedEnginesOff = sample.onGround === true && !sample.enginesRunning;
           if (demoActive) return; // Don't mix real sim ticks while demo runs
           handleTelemetrySample(sample);
         },
-        onGsx: ({ refuelState }) => {
+        onGsx: ({ refuelState, boardingState }) => {
+          if (boardingState !== undefined) {
+            cargoDoors.onBoardingState(boardingState);
+            return;
+          }
           gsxRefuelState = refuelState;
           broadcastEvent('state', buildPayload());
         }
@@ -509,7 +974,7 @@ export function createAcarsServer({
             ...extraDiversionCandidates()
           ]
         });
-        armIoc(body);
+        await armIoc(body, req.headers);
         const payload = buildPayload();
         broadcastEvent('state', payload);
         sendJson(res, 200, payload);
@@ -530,6 +995,19 @@ export function createAcarsServer({
       const payload = buildPayload();
       broadcastEvent('state', payload);
       sendJson(res, 200, payload);
+      return;
+    }
+
+    // Fenix cargo doors: close now, or switch the close-after-GSX-boarding behaviour.
+    if (pathname === '/api/gsx/doors' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (typeof body.auto === 'boolean') cargoDoors.setAuto(body.auto);
+        if (body.close) await cargoDoors.closeNow();
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
       return;
     }
 
@@ -574,6 +1052,92 @@ export function createAcarsServer({
         });
         broadcastEvent('state', buildPayload());
         sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // ---------- JEV (optional AI decision layer) ----------
+    if (pathname === '/api/jev/test' && req.method === 'POST') {
+      try {
+        const apiKey = jevKeyFromHeaders(req.headers);
+        if (!apiKey) {
+          sendJson(res, 200, { ok: false, reason: 'no-key' });
+          return;
+        }
+        const result = await jevClientFor(apiKey).testJevKey();
+        sendJson(res, 200, {
+          ok: Boolean(result.ok),
+          reason: result.reason || null,
+          modelCount: Array.isArray(result.models) ? result.models.length : 0
+        });
+      } catch (err) {
+        sendJson(res, 200, { ok: false, reason: 'unreachable', error: err.message });
+      }
+      return;
+    }
+
+    // One `choice` question at pilot-decision click time; the browser samples with its seeded rng.
+    if (pathname === '/api/ioc/decision' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const entry = getDecisionOutcomes(body.scenarioId, body.decisionId);
+        if (!entry) {
+          sendJson(res, 200, { ok: false, reason: 'no-outcome-table' });
+          return;
+        }
+        if (!body.aiDecisions) {
+          sendJson(res, 200, { ok: false, reason: 'off' });
+          return;
+        }
+        const apiKey = jevKeyFromHeaders(req.headers);
+        if (!apiKey) {
+          sendJson(res, 200, { ok: false, reason: 'no-key' });
+          return;
+        }
+        const question = buildOutcomeQuestion({
+          scenarioId: body.scenarioId,
+          decisionId: body.decisionId,
+          decisionLabel: body.decisionLabel || body.decisionId
+        });
+        if (!question) {
+          sendJson(res, 200, { ok: false, reason: 'no-outcome-table' });
+          return;
+        }
+        const client = jevClientFor(apiKey);
+        const result = await client.decide({
+          state: buildJevState(body.flight || {}, {
+            month: body.month,
+            dayNight: body.dayNight,
+            sectorMin: body.sectorMin,
+            aircraftType: body.aircraftType,
+            delayMin: body.delayMin,
+            remainingDutyMin: body.remainingDutyMin,
+            firedScenarios: body.firedScenarios,
+            openDefects: body.openDefects,
+            scenario: { id: body.scenarioId, title: body.scenarioTitle, severity: body.severity },
+            severity: body.severity
+          }),
+          questions: { outcome: question }
+        });
+        if (!result.ok) {
+          sendJson(res, 200, { ok: false, reason: result.reason || 'unreachable' });
+          return;
+        }
+        const answers = parseAnswers(result.answers, { outcome: question });
+        const answer = answers?.outcome;
+        if (!answer) {
+          sendJson(res, 200, { ok: false, reason: 'invalid-answer' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          model: result.model,
+          choice: answer.choice,
+          probabilities: answer.probabilities,
+          calls: result.calls
+        });
       } catch (err) {
         sendJson(res, 400, { error: err.message });
       }
@@ -661,12 +1225,15 @@ export function createAcarsServer({
         } else if (!tracker.armedFlight) {
           tracker.arm({ ...(await defaultDemoContext()), diversionCandidates: extraDiversionCandidates() });
         }
-        armIoc({
+        await armIoc({
           ...(body.flightContext || {}),
+          aiDecisions: Boolean(body.aiDecisions),
+          demo: true,
+          openDefects: Array.isArray(body.flightContext?.openDefects) ? body.flightContext.openDefects : [],
           iocFrequency: body.iocFrequency || body.flightContext?.iocFrequency || 'normal',
           applyFuelLeak: false,
           allowUnknownOps: body.allowUnknownOps
-        });
+        }, req.headers);
         demoActive = true;
         const tickMs = Number(body.tickMs) > 0 ? Number(body.tickMs) : 600;
         demoRunner = createDemoFlightRunner({
@@ -971,6 +1538,7 @@ export function createAcarsServer({
     openflights,
     async start() {
       await profiles.ensureManifest();
+      await loadJevAnswers();
       await new Promise((resolve) => server.listen(port, host, resolve));
       if (scClient) scClient.start();
       const addr = server.address();
@@ -980,7 +1548,9 @@ export function createAcarsServer({
     ioc,
     async close() {
       clearInterval(keepaliveTimer);
+      if (trafficPollTimer) clearInterval(trafficPollTimer);
       stopFuelSim();
+      cargoDoors.stop();
       if (demoRunner) {
         demoRunner.stop();
         demoRunner = null;

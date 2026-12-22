@@ -159,7 +159,19 @@ Pilot-decision buttons record the choice and post the catalogue's `ioc_advice`/`
 Phase 1 does **not** apply `flightLevelCap`, `fuelPenaltyPct`, `fuelPenaltyKg`, `requiredExtraFuelKg` to the loadsheet, nor `altnChange`, `groundStop`, `routeChange`, `runwayChange`, `cargoDeltaKg`, `paxLoadDeltaPct`, `costUsd` or `revenueUsd` — they are advice/display only (there is no routing/weather engine, and the pilot must accept a load change). `landingDistFactor` and `maxCrosswindKt` are displayed as advisories but not applied. Tier-2/3 scenarios and unknown event/effect keys are ignored safely. The rates are a research-based **game model** tuned for simulator cadence, not an operational risk model.
 
 
-### Data files and limits
+### Optional Jev AI decision layer
+
+*Fleet & Settings → Jev AI decision layer* is **Off by default**. When enabled with a TypeSafe API key, DispatchX asks **Jev (TypeSafe AI "System One")** for bounded probabilities at two moments only:
+
+1. **Once when a flight is armed**, batched into at most two requests: a yes/no *plausibility* question per applicable tier-1 scenario (scales that scenario's rate between 0.25x and 3x) and a minor/moderate/severe *severity* question (the catalogue weights and Jev probabilities are blended 50/50 and renormalised).
+2. **Once when a pilot clicks one of the four table-backed decisions** (`TECH_BLEED_PACK_MEL`, `TECH_APU_INOP`, `COMM_PAX_MISCONNECT_HOLD`, `CREW_FDP_EXCEEDED`): one choice question whose options are that decision's outcomes. The outcome is sampled with the flight's seeded RNG, saved on the IOC message, and applied only through existing paths (delay record, Maintenance Control tail swap, maintenance attempt-fix).
+
+The engine keeps every legality/safety/budget decision. If Jev is off, unreachable, slow (> 4 s), over budget or returns anything invalid, the app falls back to exactly the previous behaviour and shows `fallback: <reason>`. Answers are cached in `jev-answers.json` next to the career save, so a re-arm, SSE reconnect or **bridge restart** reuses them and never rerolls the flight. The API key is read from `TYPESAFE_API_KEY` / `JEV_API_KEY` or the `X-Jev-Key` request header (sent by the browser from Settings); it is never logged, returned in a snapshot/SSE event, or included in any error message.
+
+**What is sent:** only an explicit whitelist built by `buildJevState()` — airline/profile id, flight number, origin/destination ICAO, month, day/night, sector minutes, aircraft type, tail registration, open defect titles and ATA chapters, delay so far, remaining duty minutes and scenarios already fired this flight. **No pilot name, e-mail, SimBrief username, API keys, career money, logbook or save-file content is sent.**
+
+**Third party:** requests go directly to TypeSafe AI at `api.typesafe.ai` (`POST /v1/systemone`; `GET /v1/models` for the settings key check). TypeSafe's published API reference does **not** state its data-retention or training-on-data terms, so treat every flight context sent as leaving your machine. The probabilities are the vendor's claim of calibration, not verified here — hence the small calibration table in Settings, which buckets the returned plausibility `p` and shows how often the event actually fired. To turn the feature off, clear the checkbox in **Fleet & Settings** (the app then makes no Jev requests); removing the API key has the same effect. `JEV_BASE_URL` and `JEV_MODEL` are optional environment overrides, defaulting to the direct vendor endpoint and the floating `jev-latest` alias.
+
 
 | File | Contents | Limit |
 |---|---|---|
@@ -167,6 +179,7 @@ Phase 1 does **not** apply `flightLevelCap`, `fuelPenaltyPct`, `fuelPenaltyKg`, 
 | `data/airport-ops.js` (`AIRPORT_OPS`) | longest runway and surface for 35 airports (OurAirports) | ARFF category and 24 h flag are **not published** and stay unknown. VDTI (Phnom Penh) has no runway data and is only offered when "allow unknown ops" is on. |
 | `data/ioc-events.js` (`IOC_EVENTS`) | event labels, per-flight game rates, severity mix, phases, typical delays (research) plus simulator tuning (trigger window, diversion timing, leak kg/min) | Real-world rates for fuel leaks, tail swaps, MEL and AOG are **estimates**; this is a game model, not an operational risk model. |
 | `data/ops-scenarios.js` (`OPS_SCENARIOS`) | 44 researched disruption scenarios, 21 tier-1, effects, decisions, messages, correlations and budget helpers | Tier 1 only executes. Rates are research-derived but budgeted for simulator cadence; tier-2/3 are data only. |
+| `data/ops-decision-outcomes.js` | Outcome tables for four pilot decisions (`TECH_BLEED_PACK_MEL`, `TECH_APU_INOP`, `COMM_PAX_MISCONNECT_HOLD`, `CREW_FDP_EXCEEDED`) with fallback weights and safe effects | Simulation-grade consequences; delays/tail swap/defect resolution only, costs are display only. |
 | `data/generated/ops-scenarios.seed.js` | Repaired seed generated from `docs/research/ops/*.json` | **Do not edit by hand.** Regenerate with the build tool; it also records every repair. |
 | `tools/build-ops-catalogue.mjs` | Research repair + validation + seed generator | Fails loudly on dangling correlation ids or broken input. |
 | `data/defects.js` | simulated MEL / no-go catalogue | Simulation-grade, not a real MEL. |
@@ -183,6 +196,53 @@ node tools/build-ops-catalogue.mjs
 `node tools/build-ops-catalogue.mjs` reads `docs/research/ops/*.json`, applies the repair tables, validates every cross-reference and writes `data/generated/ops-scenarios.seed.js`. The committed seed is reproduced byte for byte by that command.
 
 The runtime **never** fetches prices or catalogues over the network. SimConnect fuel-write and failure triggering on third-party airliners has not been tested against the simulator, so the in-sim fuel-leak effect is experimental.
+
+### Traffic-aware congestion
+
+When **Traffic-aware congestion events** is on (Settings, default on), the bridge reads the other aircraft the simulator knows about through SimConnect. That includes default AI traffic, FSLTL, BeyondATC and SayIntentions.AI. The bridge only reads them: it never creates, moves or removes aircraft. SimConnect only sees aircraft within 200 km of you.
+
+- **At arm:** the bridge counts parked, taxiing and inbound aircraft at the origin and rates it QUIET, NORMAL, BUSY or VERY BUSY. Gate conflicts follow the parked count, and ATFM slot delays follow taxiing plus inbound. The multipliers are ×0.4, ×1, ×1.6 and ×2.2, combined with any Jev multiplier and clamped to 0.25–3. The per-flight event budget still applies, so busy traffic changes which events you get, not how many. The origin picture is saved per flight in `traffic-arm.json`, so re-arming gives the same schedule.
+- **On arrival:** holding is armed at 2.2× its budgeted rate. When it comes due within 140 km of the destination, it is kept with probability (destination multiplier ÷ 2.2), so its expected rate is the base rate × the destination multiplier. If the destination can't be seen, it keeps the base rate.
+- Affected IOC messages include a line such as `TRAFFIC VHHH BUSY: 31 PARKED, 7 TAXIING, 6 INBOUND`.
+- If there is no traffic in the sim, or in demo mode, the schedule is identical to having the setting off.
+- The thresholds are tuned by hand and haven't been tested in the live sim yet.
+
+### Weather-aware events
+
+The bridge reads the simulator's own ambient weather at your aircraft (wind, visibility, precipitation, temperature, pressure; read-only, 1 Hz) and the four tier-1 weather scenarios follow it: low visibility (`WX_LOW_VIS_CAT23`), crosswind/windshear, thunderstorm and typhoon closure. Each is graded FAIR / MARGINAL / POOR / SEVERE and its rate is multiplied by 0.4 / 1 / 1.8 / 3, so a foggy origin makes fog events likelier and a clear one makes them rarer.
+
+- Events on the ground or at departure are decided at arm time from the origin conditions, saved per flight in `weather-arm.json` (gitignored) so a re-arm or restart rebuilds the same schedule.
+- Events due on arrival wait until they fire and are then kept or dropped from the live conditions at the aircraft, which by then are the destination's.
+- The kept events name the conditions in the IOC message (`SIM WX VHHH: WIND 250/42KT, VIS 2500M, RAIN, 26C, QNH 985`).
+- Same Poisson thinning as traffic, so the budget holds; with no weather data or the setting off, the schedule is exactly the weather-unaware one.
+- Setting: `pilot.weatherAwareOps` (on by default; Settings checkbox).
+
+The simulator exposes mean wind but not gusts or lightning, so storm and typhoon are heuristics from rain, wind and cloud. Unverified in the sim: the `AMBIENT *` SimVars in MSFS 2024 (if they fail, the feature silently falls back to base rates).
+
+### Flight-data monitoring (FDM)
+
+Every ACARS-tracked flight is reviewed the way an airline's flight-data programme would review it. Each event is graded **CAUTION** (1 point) or **WARNING** (3 points):
+
+| Event | Caution | Warning |
+|---|---|---|
+| Hard landing (first contact; a bounce keeps the firmest) | ≥ 450 fpm or ≥ 1.8 g | ≥ 600 fpm or ≥ 2.6 g → hard-landing inspection |
+| Bounced landing | any | — |
+| Tail-strike risk (pitch at rotation or touchdown) | type limit − 2° | type limit (A321neo 9.7°) → tail-strike inspection |
+| Unstable at 1,000 ft (gear, landing flaps, sink > 1,000 fpm) | yes | — |
+| Still unstable at 500 ft | — | yes |
+| High sink rate below 1,000 ft (2 s) | ≥ 1,200 fpm | ≥ 1,500 fpm |
+| Overspeed | any | ≥ 3 s → overspeed inspection |
+| Stall warning (1 s) | — | yes |
+| Bank angle (2 s) | ≥ 33° | ≥ 45° |
+| Taxi speed (> 30 kt in a turn, > 35 kt straight) | yes | — |
+
+- **Go-arounds aren't penalised.** A go-around from an unstable approach marks those approach events RESOLVED (0 points) and is logged as a go-around.
+- **Data quality comes first.** Events near a sim pause, a sim rate other than 1×, a slew or position jump, a telemetry gap of more than 3 s, or a one-sample pitch or bank spike are marked INDETERMINATE: they're shown, but score nothing and raise no inspection.
+- **Consequences:** a VALID WARNING hard landing, tail strike or overspeed raises a NO-GO conditional inspection (ATA 05) on the tail. Maintenance Control then handles it like any other defect. The PIREP remarks, the logbook and an **FDM** message in the IOC inbox (with a small trace of each event) show the review. The career keeps a safety record: flights reviewed, clean flights, points per 10 flights, warnings and cautions.
+- **Demo flights** are graded for practice but don't raise inspections or count toward the record.
+- **Sources:** g, pitch, bank, flap lever, gear lever, overspeed and stall warning come from a separate SimConnect stream. Peak g between samples is kept, so a touchdown spike isn't missed. If any of these are missing, that check simply switches off.
+
+The limits are DispatchX simulation defaults based on public references, not any airline's FDM programme. They haven't been checked against the live sim yet.
 
 ### Career modes
 

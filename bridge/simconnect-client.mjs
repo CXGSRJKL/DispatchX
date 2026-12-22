@@ -22,11 +22,27 @@ const FUEL_TANK_DEFINITION_ID = 5;
 const FUEL_TANK_REQUEST_ID = 5;
 const FUEL_TANK_WRITE_DEFINITION_ID = 6;
 const FUEL_TANK_COUNT = 8;
+// Surrounding traffic (AI, FSLTL, BeyondATC, SayIntentions.AI...) read on demand by object type.
+const TRAFFIC_DEFINITION_ID = 7;
+const TRAFFIC_REQUEST_BASE = 1000;
+const TRAFFIC_SIMOBJECT_AIRCRAFT = 2;
+const TRAFFIC_MAX_OBJECTS = 2000;
+// Flight-data monitoring parameters live in their own definition: an unrecognised SimVar there can
+// never misalign the main telemetry block.
+const FDM_DEFINITION_ID = 8;
+const FDM_REQUEST_ID = 8;
+// Ambient weather at the aircraft (read-only), streamed at 1 Hz in its own definition.
+const WEATHER_DEFINITION_ID = 9;
+const WEATHER_REQUEST_ID = 9;
+// GSX boarding state has its own definition so it cannot disturb the refuelling read.
+const GSX_BOARDING_DEFINITION_ID = 10;
+const GSX_BOARDING_REQUEST_ID = 10;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
   menuOpen: 'L:FSDT_GSX_MENU_OPEN',
-  menuChoice: 'L:FSDT_GSX_MENU_CHOICE'
+  menuChoice: 'L:FSDT_GSX_MENU_CHOICE',
+  boardingState: 'L:FSDT_GSX_BOARDING_STATE'
 };
 const LBS_TO_KG = 0.45359237;
 
@@ -39,6 +55,11 @@ export class SimConnectClient {
     this._gsxState = null;
     this._tankGallons = null;
     this._sc = null;
+    this._trafficRequests = new Map();
+    this._trafficSeq = 0;
+    this._trafficReady = false;
+    this._fdm = null;
+    this._weather = null;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
 
@@ -89,6 +110,8 @@ export class SimConnectClient {
     this._clearGsxTimers();
     this._gsxState = null;
     this._tankGallons = null;
+    this._failTrafficRequests();
+    this._weather = null;
     this._emitStatus('DISCONNECTED');
   }
 
@@ -101,6 +124,13 @@ export class SimConnectClient {
       handle.requestDataOnSimObject(
         GSX_STATE_REQUEST_ID,
         GSX_STATE_DEFINITION_ID,
+        SimConnectConstants.OBJECT_ID_USER,
+        SimConnectPeriod.SECOND
+      );
+      handle.addToDataDefinition(GSX_BOARDING_DEFINITION_ID, GSX_LVARS.boardingState, 'number', SimConnectDataType.FLOAT64);
+      handle.requestDataOnSimObject(
+        GSX_BOARDING_REQUEST_ID,
+        GSX_BOARDING_DEFINITION_ID,
         SimConnectConstants.OBJECT_ID_USER,
         SimConnectPeriod.SECOND
       );
@@ -173,6 +203,175 @@ export class SimConnectClient {
     } catch {
       return false;
     }
+  }
+
+  _registerTraffic(handle, sc) {
+    const { SimConnectDataType } = sc;
+    try {
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE LATITUDE', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE LONGITUDE', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'PLANE ALTITUDE', 'feet', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'GROUND VELOCITY', 'knots', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'SIM ON GROUND', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(TRAFFIC_DEFINITION_ID, 'IS USER SIM', 'Bool', SimConnectDataType.INT32);
+      this._trafficReady = true;
+    } catch {
+      this._trafficReady = false;
+    }
+  }
+
+  _registerFdm(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'G FORCE', 'GForce', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'PLANE PITCH DEGREES', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'PLANE BANK DEGREES', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'FLAPS HANDLE INDEX', 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'FLAPS NUM HANDLE POSITIONS', 'number', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'GEAR HANDLE POSITION', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'OVERSPEED WARNING', 'Bool', SimConnectDataType.INT32);
+      handle.addToDataDefinition(FDM_DEFINITION_ID, 'STALL WARNING', 'Bool', SimConnectDataType.INT32);
+      handle.requestDataOnSimObject(FDM_REQUEST_ID, FDM_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.VISUAL_FRAME);
+    } catch {
+      this._fdm = null;
+    }
+  }
+
+  _registerWeather(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT WIND VELOCITY', 'knots', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT WIND DIRECTION', 'degrees', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT VISIBILITY', 'meters', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT TEMPERATURE', 'celsius', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'SEA LEVEL PRESSURE', 'millibars', SimConnectDataType.FLOAT64);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT PRECIP STATE', 'mask', SimConnectDataType.INT32);
+      handle.addToDataDefinition(WEATHER_DEFINITION_ID, 'AMBIENT IN CLOUD', 'Bool', SimConnectDataType.INT32);
+      handle.requestDataOnSimObject(WEATHER_REQUEST_ID, WEATHER_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
+    } catch {
+      this._weather = null;
+    }
+  }
+
+  _handleWeatherData(recvData) {
+    try {
+      const buf = recvData.data;
+      this._weather = {
+        atMs: Date.now(),
+        windKt: buf.readFloat64(),
+        windDirDeg: buf.readFloat64(),
+        visM: buf.readFloat64(),
+        tempC: buf.readFloat64(),
+        pressureHpa: buf.readFloat64(),
+        precipMask: buf.readInt32(),
+        inCloud: buf.readInt32() !== 0
+      };
+    } catch {
+      // Malformed packet: the last good reading simply ages out.
+    }
+  }
+
+  /** Latest ambient weather at the aircraft ({atMs, windKt, ...}) or null when unavailable. */
+  getWeather() {
+    return this._handle && this._weather ? { ...this._weather } : null;
+  }
+
+  _handleFdmData(recvData) {
+    try {
+      const buf = recvData.data;
+      const gForce = buf.readFloat64();
+      const pitch = buf.readFloat64();
+      const bank = buf.readFloat64();
+      const flapsIndex = buf.readFloat64();
+      const flapsPositions = buf.readFloat64();
+      const gearDown = buf.readInt32() !== 0;
+      const overspeed = buf.readInt32() !== 0;
+      const stallWarning = buf.readInt32() !== 0;
+      const prevPeak = this._fdm?.gPeak;
+      this._fdm = {
+        // Peak g since the last telemetry emit, so a touchdown spike between 5 Hz samples is kept.
+        gPeak: Number.isFinite(prevPeak) ? Math.max(prevPeak, gForce) : gForce,
+        // MSFS reports pitch as negative nose-up; FDM uses positive nose-up.
+        pitchDeg: -pitch,
+        bankDeg: bank,
+        flapsIndex,
+        flapsPositions,
+        gearDown,
+        overspeed,
+        stallWarning
+      };
+    } catch {
+      // Malformed packet: FDM fields are simply absent from the next sample.
+    }
+  }
+
+  _takeFdmFields() {
+    if (!this._fdm) return {};
+    const { gPeak, ...rest } = this._fdm;
+    this._fdm = { ...this._fdm, gPeak: undefined };
+    return { ...rest, gForce: Number.isFinite(gPeak) ? gPeak : undefined };
+  }
+
+  _handleTrafficData(recvData) {
+    const pending = this._trafficRequests.get(recvData.requestID);
+    if (!pending) return;
+    try {
+      const outOf = Number(recvData.outOf) || 0;
+      if (outOf > 0) {
+        const buf = recvData.data;
+        const lat = buf.readFloat64();
+        const lon = buf.readFloat64();
+        const altFt = buf.readFloat64();
+        const gsKt = buf.readFloat64();
+        const onGround = buf.readInt32() !== 0;
+        const isUser = buf.readInt32() !== 0;
+        if (!isUser && pending.aircraft.length < TRAFFIC_MAX_OBJECTS) {
+          pending.aircraft.push({ lat, lon, altFt, gsKt, onGround });
+        }
+      }
+      if (outOf === 0 || Number(recvData.entryNumber) >= outOf) this._finishTraffic(recvData.requestID, pending.aircraft);
+    } catch {
+      // A malformed entry is skipped; the timeout still resolves the request.
+    }
+  }
+
+  _finishTraffic(requestId, aircraft) {
+    const pending = this._trafficRequests.get(requestId);
+    if (!pending) return;
+    this._trafficRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(aircraft);
+  }
+
+  _failTrafficRequests() {
+    for (const [requestId] of this._trafficRequests) this._finishTraffic(requestId, null);
+  }
+
+  /**
+   * Read every other aircraft within `radiusM` (SimConnect caps this at 200 km). Read-only: nothing is
+   * created, moved or removed. Resolves null when the simulator is not connected or the request fails,
+   * and with whatever arrived when the timeout hits. Never rejects.
+   * @returns {Promise<Array<{lat:number, lon:number, altFt:number, gsKt:number, onGround:boolean}>|null>}
+   */
+  sampleTraffic({ radiusM = 200000, timeoutMs = 2000 } = {}) {
+    if (!this._handle || !this._trafficReady) return Promise.resolve(null);
+    this._trafficSeq = (this._trafficSeq + 1) % 1000;
+    const requestId = TRAFFIC_REQUEST_BASE + this._trafficSeq;
+    return new Promise((resolve) => {
+      const pending = { aircraft: [], resolve, timer: null };
+      pending.timer = setTimeout(() => this._finishTraffic(requestId, pending.aircraft), Math.max(250, timeoutMs));
+      this._trafficRequests.set(requestId, pending);
+      try {
+        this._handle.requestDataOnSimObjectType(
+          requestId,
+          TRAFFIC_DEFINITION_ID,
+          Math.min(200000, Math.max(0, Number(radiusM) || 0)),
+          TRAFFIC_SIMOBJECT_AIRCRAFT
+        );
+      } catch {
+        this._finishTraffic(requestId, null);
+      }
+    });
   }
 
   _handleGsxData(recvData) {
@@ -314,6 +513,10 @@ export class SimConnectClient {
 
     this._registerGsx(handle, sc);
     this._registerFuelTanks(handle, sc);
+    this._registerTraffic(handle, sc);
+    this._registerFdm(handle, sc);
+    this._registerWeather(handle, sc);
+    handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
 
@@ -324,12 +527,28 @@ export class SimConnectClient {
     });
 
     handle.on('simObjectData', (recvData) => {
+      if (recvData.requestID === GSX_BOARDING_REQUEST_ID) {
+        try {
+          this.onGsx({ boardingState: Math.round(recvData.data.readFloat64()) });
+        } catch {
+          // Ignore malformed GSX packets
+        }
+        return;
+      }
       if (recvData.requestID === GSX_STATE_REQUEST_ID) {
         this._handleGsxData(recvData);
         return;
       }
       if (recvData.requestID === FUEL_TANK_REQUEST_ID) {
         this._handleFuelTankData(recvData);
+        return;
+      }
+      if (recvData.requestID === WEATHER_REQUEST_ID) {
+        this._handleWeatherData(recvData);
+        return;
+      }
+      if (recvData.requestID === FDM_REQUEST_ID) {
+        this._handleFdmData(recvData);
         return;
       }
       if (recvData.requestID !== REQUEST_ID) return;
@@ -375,7 +594,8 @@ export class SimConnectClient {
           fuelWeightKg: fuelLbs * LBS_TO_KG,
           simRate,
           aircraftTitle,
-          paused: this._paused
+          paused: this._paused,
+          ...this._takeFdmFields()
         });
       } catch {
         // Ignore malformed frame packets
@@ -389,6 +609,9 @@ export class SimConnectClient {
       this._clearGsxTimers();
       this._gsxState = null;
       this._tankGallons = null;
+      this._trafficReady = false;
+      this._fdm = null;
+      this._failTrafficRequests();
       this._simName = '';
       if (this._running) {
         this._emitStatus('WAITING_FOR_SIM', reason);
