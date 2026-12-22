@@ -158,6 +158,32 @@ export function acknowledgeMessage(opsMessages, id) {
   return markRead(opsMessages, id);
 }
 
+const TELEX_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/**
+ * Lay a stored message out as an ACARS telex: address block, one sentence or effect per line, END.
+ * Works on the message as saved, so old messages get the same layout.
+ */
+export function formatTelex(message = {}) {
+  const [y, m, d] = String(message.dateStr || '').split('-');
+  const date = TELEX_MONTHS[Number(m) - 1] ? `${d}${TELEX_MONTHS[Number(m) - 1]}${y.slice(2)}` : '';
+  const to = [message.flight, message.reg].filter(Boolean).join(' / ');
+  const body = String(message.body || '');
+  const effects = String(message.meta?.effectsText || '');
+  // The body usually contains the effects already; take them out so they are listed once
+  const at = effects ? body.indexOf(effects) : -1;
+  const text = at < 0 ? [body] : [body.slice(0, at), body.slice(at + effects.length)];
+  const sentences = (part) => part.replace(/^[\s.]+/, '').split(/(?<=[.!?])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean).join('\n');
+  const blocks = [
+    [message.source ? `FM ${String(message.source).replace(/_/g, ' ')}` : '', to ? `TO ${to}` : '', date ? `DT ${date}` : ''].filter(Boolean).join('\n'),
+    sentences(text[0]),
+    effects.split(' · ').filter(Boolean).join('\n'),
+    sentences(text[1] || ''),
+    message.severity === 'CRITICAL' ? 'ACK REQUIRED\nEND' : 'END'
+  ];
+  return blocks.filter(Boolean).join('\n\n');
+}
+
 /**
  * Hide or restore messages by id. Nothing is deleted, so a hidden message is not posted again.
  * A CRITICAL message cannot be hidden until it has been acknowledged.

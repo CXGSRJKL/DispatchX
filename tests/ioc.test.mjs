@@ -270,3 +270,19 @@ test('setHidden hides and restores without deleting, and keeps unacknowledged CR
   assert.notEqual(hidden[1].hidden, true);
   assert.equal(setHidden(hidden, 'a', false)[0].hidden, false);
 });
+
+test('formatTelex lays a message out as ACARS telex and lists each effect once', async () => {
+  const { formatTelex } = await import('../engine/ioc.js');
+  const effectsText = 'DEPARTURE DELAY 10 MIN · LOAD ADJUSTMENT: PAX -2 PCT (ADVICE)';
+  const text = formatTelex({
+    source: 'IOC', flight: 'CX464', reg: 'B-HPT', dateStr: '2026-12-22',
+    body: `OCC LOAD: LMC ISSUED FOR CX464. REVISED ZFW/MAC SENT. ${effectsText}`,
+    meta: { effectsText }
+  });
+  assert.equal(text, [
+    'FM IOC\nTO CX464 / B-HPT\nDT 22DEC26',
+    'OCC LOAD: LMC ISSUED FOR CX464.\nREVISED ZFW/MAC SENT.',
+    'DEPARTURE DELAY 10 MIN\nLOAD ADJUSTMENT: PAX -2 PCT (ADVICE)',
+    'END'
+  ].join('\n\n'));
+});
