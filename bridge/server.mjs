@@ -104,7 +104,7 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', res.corsOrigin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key, X-Jev-Key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AirLabs-Key, X-Jev-Key, X-AeroDataBox-Key, X-AeroDataBox-Market, X-AeroDataBox-Days');
 }
 
 // Files the static server may serve (everything else, e.g. career saves, caches and .git, is private).
@@ -1468,7 +1468,11 @@ export function createAcarsServer({
       const bypassCache = refreshParam === '1' || refreshParam === 'true';
       const airlabsApiKey = String(req.headers['x-airlabs-key'] || process.env.AIRLABS_API_KEY || '').trim();
       const keyTag = airlabsApiKey ? `${airlabsApiKey.length}:${airlabsApiKey.slice(-4)}` : 'nokey';
-      const cacheKey = `${profile.id}|${profile.rotations.length}|${startDateStr}|${days}|${scope}|${keyTag}`;
+      const aerodataboxKey = String(req.headers['x-aerodatabox-key'] || process.env.AERODATABOX_API_KEY || '').trim();
+      const aerodataboxMarket = req.headers['x-aerodatabox-market'] === 'rapidapi' ? 'rapidapi' : 'apimarket';
+      const aerodataboxDays = Number(req.headers['x-aerodatabox-days']) || 2;
+      const adbTag = aerodataboxKey ? `${aerodataboxMarket}:${aerodataboxDays}:${aerodataboxKey.slice(-4)}` : 'noadb';
+      const cacheKey = `${profile.id}|${profile.rotations.length}|${startDateStr}|${days}|${scope}|${keyTag}|${adbTag}`;
 
       const cachedEntry = scheduleCache.get(cacheKey);
       if (!bypassCache && cachedEntry && (Date.now() - cachedEntry.storedAtMs) < SCHEDULE_CACHE_TTL_MS) {
@@ -1483,6 +1487,11 @@ export function createAcarsServer({
           days,
           scope,
           airlabsApiKey,
+          aerodataboxKey,
+          aerodataboxMarket,
+          aerodataboxDays,
+          // Only an explicit sync spends AeroDataBox units; automatic ones reuse what was fetched.
+          aerodataboxNetwork: bypassCache,
           fetcher: scheduleFetcher
         });
         if ((result.liveDateCount + result.rollingDateCount) > 0) {

@@ -66,6 +66,38 @@ export function normalizeStore(raw, legacyProfile) {
 /**
  * Returns the flat career for `profile`, creating defaults when none exists yet.
  */
+// API keys belong to the person, not the airline. Each group travels together, led by its key.
+export const API_KEY_GROUPS = Object.freeze([
+  ['jevApiKey'],
+  ['airlabsApiKey'],
+  ['aerodataboxKey', 'aerodataboxMarket', 'aerodataboxDays']
+]);
+
+/** A new airline career starts with whatever keys another career already has. */
+function fillApiKeys(pilot, store) {
+  const others = [store.shared, ...Object.values(store.careers || {})].map((c) => c?.pilot).filter(Boolean);
+  for (const group of API_KEY_GROUPS) {
+    const source = !pilot[group[0]] && others.find((p) => p[group[0]]);
+    if (source) for (const key of group) pilot[key] = source[key];
+  }
+  return pilot;
+}
+
+/** Copy the keys just edited in Settings, including cleared ones, to every airline. */
+export function shareApiKeys(store, pilot) {
+  const apply = (career) => {
+    if (!career?.pilot) return career;
+    const next = { ...career.pilot };
+    for (const key of API_KEY_GROUPS.flat()) if (pilot[key] !== undefined) next[key] = pilot[key];
+    return { ...career, pilot: next };
+  };
+  return {
+    ...store,
+    careers: Object.fromEntries(Object.entries(store.careers || {}).map(([id, c]) => [id, apply(c)])),
+    ...(store.shared ? { shared: apply(store.shared) } : {})
+  };
+}
+
 export function getCareer(store, profile, defaultDateStr = '2026-12-06') {
   const stored = store.careers[profile.id];
   const base = stored
@@ -74,10 +106,16 @@ export function getCareer(store, profile, defaultDateStr = '2026-12-06') {
   const career = store.mode === 'shared' && store.shared
     ? { ...base, ...store.shared, profileId: profile.id }
     : base;
+  // A regenerated profile can have different tails: keep the history of those that remain.
+  const current = createDefaultCareerState(defaultDateStr, profile).fleetState;
+  const savedByReg = new Map((career.fleetState || []).map((ac) => [ac.reg, ac]));
+  const sameTails = current.length === savedByReg.size && current.every((ac) => savedByReg.has(ac.reg));
+  const fleetState = sameTails ? career.fleetState : current.map((ac) => savedByReg.get(ac.reg) || ac);
   // Optional fields added after the first career schema; defaults keep old saves loading.
   return {
     ...career,
-    pilot: { engineeringMode: 'automatic', ...career.pilot },
+    fleetState,
+    pilot: fillApiKeys({ engineeringMode: 'automatic', ...career.pilot }, store),
     careerStats: { tankerSavingsUsd: 0, ...career.careerStats },
     opsMessages: Array.isArray(career.opsMessages) ? career.opsMessages : [],
     appliedOpsEventIds: Array.isArray(career.appliedOpsEventIds) ? career.appliedOpsEventIds : [],

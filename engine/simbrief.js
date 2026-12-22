@@ -114,7 +114,7 @@ export function formatMcduBriefing(release) {
   return [
     `${release.airlineName.toUpperCase()} FLIGHT DISPATCH RELEASE // ${release.releaseId}`,
     `FLT: ${release.flightNumber} (${release.callsign})   DATE: ${release.simbriefDate}`,
-    `ROUTE: ${release.origIcao}/${release.orig} (GATE ${release.origGate}) -> ${release.destIcao}/${release.dest} (GATE ${release.destGate})   ALTN: ${release.altnIcao}`,
+    `ROUTE: ${release.origIcao}/${release.orig} (GATE ${release.origGate}${release.origGateReal === false ? ' EST' : ''}) -> ${release.destIcao}/${release.dest} (GATE ${release.destGate}${release.destGateReal === false ? ' EST' : ''})   ALTN: ${release.altnIcao}`,
     `SCHED: STD ${release.stdUtc}Z (${release.stdLocal}L)  STA ${release.staUtc}Z (${release.staLocal}L)  BLK ${Math.floor(release.blockMin / 60)}:${String(release.blockMin % 60).padStart(2, '0')}`,
     `ACFT: ${release.aircraft.reg} (${release.fleetCode}-${release.variant.code})  FIN: ${release.aircraft.fin}  SEL: ${release.aircraft.selcal}`,
     `INIT: CRZ ${release.cruise.display}  CI ${release.costIndex}  DIST ${release.distanceNm} NM`,

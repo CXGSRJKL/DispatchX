@@ -71,8 +71,11 @@ function messageHtml(m, ctx) {
   const effects = meta.effectsText
     ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">${esc(meta.effectsText)}</div>`
     : '';
+  const hide = m.hidden
+    ? `<button type="button" class="btn btn-sm" data-ioc-unhide="${esc(m.id)}">Unhide</button>`
+    : (critical && !m.read ? '' : `<button type="button" class="btn btn-sm" data-ioc-hide="${esc(m.id)}">Hide</button>`);
   return `
-    <div class="ioc-msg" data-ioc-id="${esc(m.id)}" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface-alt);">
+    <div class="ioc-msg" data-ioc-id="${esc(m.id)}" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface-alt);${m.hidden ? 'opacity:0.65;' : ''}">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
           <span class="badge ${badge}" style="text-transform:uppercase;">${esc(m.severity)}</span>
@@ -81,7 +84,7 @@ function messageHtml(m, ctx) {
           ${aiBadge}
           <strong>${esc(m.title)}</strong>
         </div>
-        <span class="mono muted" style="font-size:11px;">${esc(metaLine)}</span>
+        <span style="display:flex;align-items:center;gap:8px;"><span class="mono muted" style="font-size:11px;">${esc(metaLine)}</span>${hide}</span>
       </div>
       <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(m.body)}</pre>
       ${effects}
@@ -95,13 +98,18 @@ function messageHtml(m, ctx) {
 export function renderIocPanel(root, ctx = {}) {
   if (!root) return;
   const messages = Array.isArray(ctx.messages) ? ctx.messages : [];
-  const visible = messages.slice(0, Number(ctx.maxMessages) || 12);
+  const showHidden = Boolean(ctx.showHidden);
+  const hiddenCount = messages.filter((m) => m && m.hidden).length;
+  const listed = showHidden ? messages : messages.filter((m) => m && !m.hidden);
+  const visible = listed.slice(0, Number(ctx.maxMessages) || 12);
+  // Viewing marks non-critical messages read, so they count as read here too.
+  const hideable = listed.filter((m) => !m.hidden && (m.read || m.severity !== 'CRITICAL')).map((m) => m.id);
   const unread = messages.filter((m) => m && !m.read).length;
   const critical = messages.filter((m) => m && !m.read && m.severity === 'CRITICAL').length;
 
   const body = visible.length > 0
     ? visible.map((m) => messageHtml(m, ctx)).join('')
-    : '<div class="muted">No operations messages. IOC and Maintenance Control traffic appears here.</div>';
+    : `<div class="muted">${hiddenCount ? 'All messages are hidden.' : 'No operations messages. IOC and Maintenance Control traffic appears here.'}</div>`;
 
   root.innerHTML = `
     <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
@@ -112,10 +120,25 @@ export function renderIocPanel(root, ctx = {}) {
       <div style="display:flex;gap:6px;align-items:center;">
         ${critical ? `<span class="badge badge-danger">${critical} CRITICAL TO ACKNOWLEDGE</span>` : ''}
         <span class="badge ${unread ? 'badge-warn' : 'badge-neutral'} mono">${unread} UNREAD</span>
+        ${hideable.length ? '<button type="button" class="btn btn-sm" data-ioc-hide-read>Hide all read</button>' : ''}
+        ${hiddenCount ? `<button type="button" class="btn btn-sm" data-ioc-toggle-hidden>${showHidden ? 'Stop showing hidden' : `Show hidden (${hiddenCount})`}</button>` : ''}
       </div>
     </div>
     ${body}
-    ${messages.length > visible.length ? `<div class="muted" style="font-size:12px;margin-top:4px;">Showing the latest ${visible.length} of ${messages.length} messages.</div>` : ''}`;
+    ${listed.length > visible.length ? `<div class="muted" style="font-size:12px;margin-top:4px;">Showing the latest ${visible.length} of ${listed.length} messages.</div>` : ''}`;
+
+  root.querySelectorAll('[data-ioc-hide]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onHide?.([btn.dataset.iocHide], true));
+  });
+  root.querySelectorAll('[data-ioc-unhide]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onHide?.([btn.dataset.iocUnhide], false));
+  });
+  root.querySelectorAll('[data-ioc-hide-read]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onHide?.(hideable, true));
+  });
+  root.querySelectorAll('[data-ioc-toggle-hidden]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onToggleHidden?.());
+  });
 
   root.querySelectorAll('[data-ioc-ack]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.onAck?.(btn.dataset.iocAck));

@@ -259,3 +259,14 @@ test('Career: old saves load with IOC defaults and a PIREP can carry tankering a
   assert.equal(after.logbook[0].divertReason, 'MEDICAL');
   assert.equal(after.logbook[0].onTime, false, 'a medical diversion is not on time');
 });
+
+test('setHidden hides and restores without deleting, and keeps unacknowledged CRITICAL messages', async () => {
+  const { setHidden } = await import('../engine/ioc.js');
+  const list = [{ id: 'a', severity: 'INFO', read: false }, { id: 'b', severity: 'CRITICAL', read: false }];
+  const hidden = setHidden(list, ['a', 'b']);
+  assert.equal(hidden.length, 2);
+  assert.equal(hidden[0].hidden, true);
+  assert.equal(hidden[0].read, true);
+  assert.notEqual(hidden[1].hidden, true);
+  assert.equal(setHidden(hidden, 'a', false)[0].hidden, false);
+});

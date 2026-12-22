@@ -158,6 +158,20 @@ export function acknowledgeMessage(opsMessages, id) {
   return markRead(opsMessages, id);
 }
 
+/**
+ * Hide or restore messages by id. Nothing is deleted, so a hidden message is not posted again.
+ * A CRITICAL message cannot be hidden until it has been acknowledged.
+ */
+export function setHidden(opsMessages, ids, hidden = true) {
+  const list = Array.isArray(opsMessages) ? opsMessages : [];
+  const wanted = new Set((Array.isArray(ids) ? ids : [ids]).map((v) => String(v ?? '')).filter(Boolean));
+  return list.map((m) => {
+    if (!wanted.has(m.id) || Boolean(m.hidden) === hidden) return m;
+    if (hidden && m.severity === 'CRITICAL' && !m.read) return m;
+    return hidden ? { ...m, hidden: true, read: true } : { ...m, hidden: false };
+  });
+}
+
 /** Deterministic de-duplication key used by the pre-departure message flow. */
 export function releaseMessageKey(releaseId, kind) {
   return `${cleanText(releaseId, 80)}:${cleanText(kind, 40)}`;

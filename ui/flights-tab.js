@@ -13,7 +13,7 @@ const view = {
   filters: { from: '', to: '', equipment: '' },
   routes: null,
   aircraftTypes: null,
-  gen: { hub: '', fleetTypeId: '', fleetSize: 12, maxDestinations: 40, currencyCode: 'USD', currencySymbol: '$', perUsd: 1, name: '', overwrite: false },
+  gen: { hub: '', fleetTypeId: '', fleetSize: 12, registrations: '', maxDestinations: 40, currencyCode: 'USD', currencySymbol: '$', perUsd: 1, name: '', overwrite: false },
   preview: null,
   busy: '',
   message: ''
@@ -156,6 +156,7 @@ function generatorCard() {
     <div class="status-chip" style="display:block;margin-top:12px;padding:10px 12px;">
       <strong>${esc(pv.name)}</strong> · ${pv.rotations.length} rotations from ${esc(pv.hub)} · ${esc(pv.fleets[pv.activeFleet].name)} × ${pv.fleets[pv.activeFleet].aircraft.length}
       · FTL ${esc(pv.ftl)} · ${esc(pv.currency.code)}
+      ${info && !suggestedIds.has(pv.activeFleet) && !suggestedIds.has(g.fleetTypeId) ? '<div style="margin-top:4px;">The route data never shows this type here, so these are the airline’s destinations within its range.</div>' : ''}
       <div class="mono muted" style="margin-top:4px;word-break:break-word;">${pv.rotations.map((r) => esc(r.dest)).join(' · ')}</div>
     </div>` : '';
 
@@ -177,7 +178,7 @@ function generatorCard() {
             </select>
           </div>
           <div><label for="gen-name" class="field-label">Profile name (optional)</label><input id="gen-name" class="input" value="${esc(g.name)}" placeholder="${esc(view.selected.name)} · ${esc(g.hub)}" /></div>
-          <div><label for="gen-size" class="field-label">Fleet size</label><input id="gen-size" type="number" min="1" max="60" class="input mono" value="${g.fleetSize}" /></div>
+          <div><label for="gen-size" class="field-label">Fleet size</label><input id="gen-size" type="number" min="1" max="676" class="input mono" value="${g.fleetSize}" /></div>
           <div><label for="gen-dests" class="field-label">Max destinations</label><input id="gen-dests" type="number" min="1" max="120" class="input mono" value="${g.maxDestinations}" /></div>
           <div><label for="gen-cur" class="field-label">Currency (code · symbol · per USD)</label>
             <div style="display:flex;gap:6px;">
@@ -186,6 +187,11 @@ function generatorCard() {
               <input id="gen-cur-rate" type="number" step="0.0001" min="0.0001" class="input mono" value="${g.perUsd}" />
             </div>
           </div>
+        </div>
+        <div>
+          <label for="gen-regs" class="field-label">Real registrations (optional)</label>
+          <textarea id="gen-regs" class="input mono" rows="3" placeholder="VH-VXA, VH-VXB, VH-VXC …">${esc(g.registrations)}</textarea>
+          <div class="muted" style="font-size:12px;margin-top:4px;">For the aircraft type above, separated by spaces, commas or new lines. When filled in, these are your tails and Fleet size is ignored.</div>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
           <input id="gen-overwrite" type="checkbox" ${g.overwrite ? 'checked' : ''} />
@@ -196,6 +202,7 @@ function generatorCard() {
           <button type="submit" class="btn btn-primary" ${view.busy ? 'disabled' : ''}>${view.busy === 'create' ? 'Creating…' : 'Create profile & switch'}</button>
         </div>
       </form>
+      ${view.message ? `<div class="status-chip" role="alert" style="display:block;margin-top:12px;padding:10px 12px;">${esc(view.message)}</div>` : ''}
       ${previewHtml}
     </div>`;
 }
@@ -206,6 +213,7 @@ function readGenForm(root) {
   g.fleetTypeId = root.querySelector('#gen-fleet')?.value || g.fleetTypeId;
   g.name = root.querySelector('#gen-name')?.value.trim() || '';
   g.fleetSize = Number(root.querySelector('#gen-size')?.value) || 12;
+  g.registrations = root.querySelector('#gen-regs')?.value.trim() || '';
   g.maxDestinations = Number(root.querySelector('#gen-dests')?.value) || 40;
   g.currencyCode = (root.querySelector('#gen-cur-code')?.value || 'USD').trim().toUpperCase().slice(0, 3);
   g.currencySymbol = (root.querySelector('#gen-cur-sym')?.value || '$').trim() || g.currencyCode;
@@ -216,6 +224,8 @@ function readGenForm(root) {
     hub: g.hub,
     fleetTypeId: g.fleetTypeId,
     fleetSize: g.fleetSize,
+    anyTypeRoutes: true,
+    ...(g.registrations ? { registrations: g.registrations } : {}),
     maxDestinations: g.maxDestinations,
     ...(g.name ? { name: g.name } : {}),
     currency: { code: g.currencyCode, symbol: g.currencySymbol, perUsd: g.perUsd }

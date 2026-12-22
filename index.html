@@ -27,10 +27,12 @@
         <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
         <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
         <span id="hdr-hours-chip" class="status-chip mono">0.0 HRS</span>
+        <span id="hdr-clock" class="status-chip mono" title="Current time: this PC, then UTC (Zulu)"></span>
         <label class="status-chip" title="Simulation Date (drives seasonal pricing & loads)">
           <span>Sim Date:</span>
           <input id="global-sim-date" type="date" class="mono" style="border:none;background:transparent;color:inherit;font-size:12px;font-weight:600;" />
         </label>
+        <button id="btn-sim-today" type="button" class="btn btn-sm" title="Follow today's date again" style="display:none;">Today</button>
         <select id="global-profile-select" class="select" style="width:auto;max-width:260px;padding:5px 8px;font-size:12px;" aria-label="Active Airline Profile"></select>
         <select id="global-fleet-select" class="select" style="width:auto;padding:5px 8px;font-size:12px;" aria-label="Active Fleet Selection"></select>
         <button id="theme-toggle-btn" type="button" class="btn btn-sm" aria-label="Toggle Light or Dark theme">Dark Mode</button>

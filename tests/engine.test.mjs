@@ -237,6 +237,21 @@ test('SimBrief URL accuracy, unit conversions, UTC midnight rollover, and custom
   assert.ok(briefText.includes('CPA598') && briefText.includes('VHHH/HKG') && briefText.includes('RJBB/KIX'));
 });
 
+test('Roster skips departures that have already left on the first day only', () => {
+  const build = (earliestDepMin) => generateCrewRoster({
+    profile, startDateStr: '2026-12-06', lengthDays: 7, seed: 42, earliestDepMin
+  });
+  const min = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+
+  const afternoon = build(12 * 60).pairings[0];
+  if (afternoon.legs.length > 0) assert.ok(min(afternoon.legs[0].stdLocal) >= 12 * 60);
+
+  const tooLate = build(1440);
+  assert.equal(tooLate.pairings[0].type, 'RDO');
+  assert.equal(tooLate.pairings[0].legs.length, 0);
+  assert.ok(tooLate.pairings.slice(1).some((p) => p.legs.length > 0));
+});
+
 test('Roster engine & HKCAD CAD 371 legality across all duty styles and lengths', () => {
   const styles = ['balanced', 'turns_only', 'layovers_preferred', 'high_sector'];
   for (const dutyStyle of styles) {
@@ -321,4 +336,13 @@ test('Career progression, rank thresholds, fleet tracking, and JSON export/impor
   const json = exportCareerJson(state);
   const restored = importCareerJson(json, profile);
   assert.deepEqual(restored, state);
+});
+
+test('Sector Length limits the rostered flights, not just their ranking', () => {
+  const roster = generateCrewRoster({
+    profile, startDateStr: '2026-12-06', lengthDays: 14, seed: 7, bids: { lengthPref: 'short' }
+  });
+  const outbound = roster.pairings.flatMap((p) => p.legs).filter((l) => l.direction === 'outbound');
+  assert.ok(outbound.length > 0);
+  for (const leg of outbound) assert.ok(leg.blockMin <= 120, `${leg.flightNumber} is ${leg.blockMin} min`);
 });
