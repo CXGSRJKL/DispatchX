@@ -2,6 +2,7 @@
  * Live Real-World Schedule Ingestion & Pairing Engine (profile driven)
  * - Zero-config: Airport Authority Hong Kong (HKIA Open Data REST API) for profiles whose hub is HKG
  *   (profile.liveSchedule.hkia === true)
+ * - Optional (API key): AeroDataBox airport FIDS, via API.Market or RapidAPI (metered: 2 units per call)
  * - Optional (API key): AirLabs Schedules API v9 for any hub/airline (supports a live aircraft-type filter)
  * - Projection & offline fallback: HKIA 7-day rolling day-of-week projection, then the profile's static timetable
  *
@@ -208,6 +209,87 @@ export function parseHkiaDayPayload(payload, { arrival = false, dateStr = '', ai
   return records;
 }
 
+export const AERODATABOX_MARKETS = Object.freeze({
+  apimarket: {
+    base: 'https://prod.api.market/api/v1/aedbx/aerodatabox',
+    headers: (key) => ({ 'x-api-market-key': key })
+  },
+  rapidapi: {
+    base: 'https://aerodatabox.p.rapidapi.com',
+    headers: (key) => ({ 'X-RapidAPI-Key': key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' })
+  }
+});
+
+// Each call costs units, so responses are kept far longer than the bridge's 15-minute result cache.
+const AERODATABOX_CACHE_MS = 6 * 3600 * 1000;
+const aeroDataBoxCache = new Map();
+export function clearAeroDataBoxCache() {
+  aeroDataBoxCache.clear();
+}
+
+const MODEL_TO_ICAO = [
+  [/A321.*NEO|A21N/, 'A21N'], [/A320.*NEO|A20N/, 'A20N'], [/A319.*NEO|A19N/, 'A19N'],
+  [/A321/, 'A321'], [/A320/, 'A320'], [/A319/, 'A319'],
+  [/737.*MAX ?8|B38M/, 'B38M'], [/737[- ]?8/, 'B738'],
+  [/A330[- ]?3/, 'A333'], [/A350[- ]?9/, 'A359'], [/A350[- ]?1/, 'A35K'],
+  [/777[- ]?3/, 'B77W'], [/787[- ]?9/, 'B789']
+];
+
+/** Parse one AeroDataBox FIDS response (`movement` contract) into departure and arrival records. */
+export function parseAeroDataBoxFids(payload, { airlineIata = 'CX', hub = 'HKG' } = {}) {
+  const parse = (rows, arrival) => (Array.isArray(rows) ? rows : []).flatMap((row) => {
+    const carrier = String(row?.airline?.iata || '').toUpperCase();
+    if (carrier && carrier !== airlineIata) return [];
+    const norm = normalizeFlightNumber(String(row?.number || '').replace(/\s+/g, ''), airlineIata);
+    const movement = row?.movement || {};
+    const station = String(movement.airport?.iata || '').toUpperCase();
+    const tm = String(movement.scheduledTime?.local || '').match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+    if (!norm || !tm || !/^[A-Z]{3}$/.test(station) || station === hub) return [];
+    const model = String(row.aircraft?.model || '').toUpperCase();
+    const status = String(row.status || 'Expected');
+    return [{
+      dateStr: tm[1],
+      flightFull: norm.full,
+      flightNum: norm.num,
+      station,
+      timeHkgLocal: tm[2],
+      arrival,
+      status: status === 'Unknown' || status === 'Expected' ? 'Scheduled' : status,
+      isCancelled: /^cancell?ed$/i.test(status),
+      gate: String(movement.gate || ''),
+      stand: '',
+      terminal: String(movement.terminal || 'T1'),
+      aisle: '',
+      aircraftIcao: MODEL_TO_ICAO.find(([re]) => re.test(model))?.[1] || '',
+      durationMin: null,
+      provider: 'AERODATABOX_LIVE'
+    }];
+  });
+  return { departures: parse(payload?.departures, false), arrivals: parse(payload?.arrivals, true) };
+}
+
+/** What AirLabs knows about one flight at both ends. Times are local to their own airport. */
+function airLabsLiveInfo(row) {
+  const text = (v) => String(v ?? '').trim().slice(0, 12);
+  const time = (v) => String(v || '').match(/[T\s](\d{2}:\d{2})/)?.[1] || '';
+  const minutes = (v) => (Number(v) > 0 ? Math.round(Number(v)) : 0);
+  const info = {
+    depTerminal: text(row.dep_terminal),
+    depGate: text(row.dep_gate),
+    depEstimated: time(row.dep_estimated),
+    depActual: time(row.dep_actual),
+    depDelayMin: minutes(row.dep_delayed),
+    arrTerminal: text(row.arr_terminal),
+    arrGate: text(row.arr_gate),
+    arrBaggage: text(row.arr_baggage),
+    arrEstimated: time(row.arr_estimated),
+    arrActual: time(row.arr_actual),
+    arrDelayMin: minutes(row.arr_delayed),
+    aircraftType: text(row.aircraft_icao).toUpperCase()
+  };
+  return Object.fromEntries(Object.entries(info).filter(([, v]) => v));
+}
+
 /**
  * Parse AirLabs `/api/v9/schedules` JSON response.
  * Filters out codeshares and non-CX operating carriers, preserving `aircraft_icao` when supplied.
@@ -256,6 +338,7 @@ export function parseAirLabsSchedules(payload, { direction = 'dep', airlineIata 
       aisle: '',
       aircraftIcao: String(row.aircraft_icao || '').trim().toUpperCase(),
       durationMin: Number(row.duration) > 0 ? Math.round(Number(row.duration)) : null,
+      live: airLabsLiveInfo(row),
       provider: 'AIRLABS_LIVE'
     });
   }
@@ -439,6 +522,8 @@ export function pairLiveFlightsToRotations({
       scheduleSource: sourceTag,
       outGate: dep.gate || '',
       inStand,
+      ...(dep.live ? { outLive: dep.live } : {}),
+      ...(matchedArr?.arr.live ? { inLive: matchedArr.arr.live } : {}),
       liveStatus: dep.status || 'Scheduled',
       inLiveStatus,
       isCancelled: Boolean(dep.isCancelled || matchedArr?.arr?.isCancelled),
@@ -463,6 +548,11 @@ export async function fetchUpcomingSchedules({
   days = 7,
   scope = 'a21n',
   airlabsApiKey = '',
+  aerodataboxKey = '',
+  aerodataboxMarket = 'apimarket',
+  aerodataboxDays = 2,
+  aerodataboxNetwork = true,
+  aerodataboxDelayMs = 1100,
   todayDateStr = null,
   fetcher = globalThis.fetch
 } = {}) {
@@ -559,7 +649,7 @@ export async function fetchUpcomingSchedules({
         const dayDeps = depsByDate.get(dStr) || [];
         if (dayDeps.length === 0) continue;
         const nextStr = addDaysToIsoDate(dStr, 1);
-        const paired = pairLiveFlightsToRotations({
+        const day = {
           profile,
           dateStr: dStr,
           departures: dayDeps,
@@ -567,7 +657,21 @@ export async function fetchUpcomingSchedules({
           arrivalsTomorrow: arrsByDate.get(nextStr) || [],
           scope: normalizedScope,
           sourceTag: 'AIRLABS_LIVE'
-        });
+        };
+        let paired = pairLiveFlightsToRotations(day);
+        // The free tier often omits the aircraft type, so the fleet filter can reject every flight.
+        // Then keep untyped flights to places this fleet already flies.
+        if (paired.length === 0 && normalizedScope === 'a21n') {
+          const fleetDests = new Set(profile.rotations.map((r) => r.dest));
+          paired = pairLiveFlightsToRotations({
+            ...day,
+            departures: dayDeps.filter((d) => !d.aircraftIcao && fleetDests.has(d.station)),
+            scope: 'all_cx'
+          });
+          if (paired.length > 0) {
+            warnings.push('AirLabs sent no aircraft types, so live flights are matched by destination.');
+          }
+        }
         if (paired.length > 0) {
           byDate[dStr] = paired;
           sourceByDate[dStr] = 'AIRLABS_LIVE';
@@ -577,6 +681,71 @@ export async function fetchUpcomingSchedules({
       warnings.push(`AirLabs unavailable (${err.message}); falling back to HKIA Open Data.`);
     }
   }
+
+  // AeroDataBox: two 12-hour calls per airport day. Spaced out for the 1 request/s free tier.
+  const adbKey = String(aerodataboxKey || '').trim();
+  const adbMarket = AERODATABOX_MARKETS[aerodataboxMarket] || AERODATABOX_MARKETS.apimarket;
+  let adbStopped = false;
+  let adbCalls = 0;
+
+  async function getAeroDataBoxDay(date) {
+    const day = { departures: [], arrivals: [] };
+    for (const [from, to] of [['00:00', '11:59'], ['12:00', '23:59']]) {
+      const url = `${adbMarket.base}/flights/airports/iata/${hub}/${date}T${from}/${date}T${to}`
+        + '?direction=Both&withCodeshared=false&withCargo=false&withPrivate=false';
+      const cacheKey = `${airlineIata}|${url}`;
+      let hit = aeroDataBoxCache.get(cacheKey);
+      if (!hit || Date.now() - hit.atMs > AERODATABOX_CACHE_MS) {
+        if (!aerodataboxNetwork || adbStopped || typeof fetcher !== 'function') return null;
+        try {
+          if (adbCalls > 0) await new Promise((resolve) => setTimeout(resolve, aerodataboxDelayMs));
+          adbCalls += 1;
+          const resp = await fetcher(url, {
+            headers: adbMarket.headers(adbKey),
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+          });
+          if (resp.status === 401 || resp.status === 403) throw new Error('key rejected');
+          if (resp.status === 429) throw new Error('rate or quota limit reached');
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const json = resp.status === 204 ? {} : await resp.json();
+          hit = { atMs: Date.now(), data: parseAeroDataBoxFids(json, { airlineIata, hub }) };
+          aeroDataBoxCache.set(cacheKey, hit);
+        } catch (err) {
+          adbStopped = true;
+          warnings.push(`AeroDataBox unavailable (${err.message}).`);
+          return null;
+        }
+      }
+      day.departures.push(...hit.data.departures);
+      day.arrivals.push(...hit.data.arrivals);
+    }
+    return day;
+  }
+
+  async function fillFromAeroDataBox() {
+    if (!adbKey) return;
+    const limit = Math.max(1, Math.min(7, Math.round(Number(aerodataboxDays)) || 2));
+    for (const dStr of targetDates.filter((d) => !byDate[d]).slice(0, limit)) {
+      const today = await getAeroDataBoxDay(dStr);
+      if (!today || today.departures.length === 0) continue;
+      const tomorrow = await getAeroDataBoxDay(addDaysToIsoDate(dStr, 1));
+      const paired = pairLiveFlightsToRotations({
+        profile,
+        dateStr: dStr,
+        departures: today.departures,
+        arrivalsToday: today.arrivals,
+        arrivalsTomorrow: tomorrow?.arrivals || [],
+        scope: normalizedScope,
+        sourceTag: 'AERODATABOX_LIVE'
+      });
+      if (paired.length > 0) {
+        byDate[dStr] = paired;
+        sourceByDate[dStr] = 'AERODATABOX_LIVE';
+      }
+    }
+  }
+
+  if (!useHkia) await fillFromAeroDataBox();
 
   // Step B: Official HKIA Open Data API for remaining dates
   const uncoveredAfterAirLabs = targetDates.filter((d) => !byDate[d]);
@@ -604,6 +773,8 @@ export async function fetchUpcomingSchedules({
         sourceByDate[dStr] = 'HKIA_LIVE';
       }
     }
+
+    await fillFromAeroDataBox();
 
     // Project any remaining future dates using recent 7-day real HKIA Day-of-Week pattern
     const stillUncovered = targetDates.filter((d) => !byDate[d]);
@@ -670,6 +841,7 @@ export async function fetchUpcomingSchedules({
   let rollingDateCount = 0;
   let staticDateCount = 0;
   let hasAirlabs = false;
+  let hasAeroDataBox = false;
   let totalRotations = 0;
 
   for (const dStr of targetDates) {
@@ -678,6 +850,9 @@ export async function fetchUpcomingSchedules({
     if (src === 'AIRLABS_LIVE') {
       liveDateCount += 1;
       hasAirlabs = true;
+    } else if (src === 'AERODATABOX_LIVE') {
+      liveDateCount += 1;
+      hasAeroDataBox = true;
     } else if (src === 'HKIA_LIVE') {
       liveDateCount += 1;
     } else if (src === 'HKIA_ROLLING_DOW') {
@@ -689,6 +864,7 @@ export async function fetchUpcomingSchedules({
 
   let provider = staticSource;
   if (hasAirlabs) provider = 'AIRLABS_LIVE';
+  else if (hasAeroDataBox) provider = 'AERODATABOX_LIVE';
   else if (liveDateCount > 0) provider = 'HKIA_LIVE';
   else if (rollingDateCount > 0) provider = 'HKIA_ROLLING_DOW';
 

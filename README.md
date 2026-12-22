@@ -11,7 +11,8 @@ With the bridge running (`npm start`), **My Roster → Sync Real Schedule** (and
 
 1. **HKIA Open Data (zero-config)** — for profiles whose hub is Hong Kong (`"liveSchedule": {"hkia": true}`). Pulls official passenger departures and arrivals for the airline's operating (non-codeshare, non-cargo) flights with live gates and status. Dates beyond HKIA's horizon are projected from the recent 7-day real day-of-week pattern (`HKIA DOW`).
 2. **AirLabs (optional API key, any hub or airline)** — enter a key in **Fleet & Settings → Real-World Schedule Feed** (or set `AIRLABS_API_KEY`); the bridge forwards it in the `X-AirLabs-Key` header. Adds a live aircraft-type filter.
-3. **Static timetable fallback** — the profile's own rotations (for built-in Cathay: the verified NW26 timetable, 45 rotations / 90 flight numbers / 33 A321neo outstations) whenever offline or a feed has nothing for a date.
+3. **AeroDataBox (optional API key, any hub)**: enter the key in **Fleet & Settings → Real-World Schedule Feed** and pick where you bought it (API.Market or RapidAPI), or set `AERODATABOX_API_KEY`. Calls cost units (2 each, two per airport day), so they are made only when you press sync, cover 2 days by default, and are reused for 6 hours. For Hong Kong it only fills dates the HKIA feed doesn't have. Not yet tried against the live service.
+4. **Static timetable fallback** — the profile's own rotations (for built-in Cathay: the verified NW26 timetable, 45 rotations / 90 flight numbers / 33 A321neo outstations) whenever offline or a feed has nothing for a date.
 
 Responses are cached for 15 minutes (`refresh=1` bypasses the cache). Real returns are only paired from real flights or the profile's verified partner flight; flight numbers are never invented.
 

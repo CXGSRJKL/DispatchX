@@ -16,6 +16,23 @@
       "airportCount": 42,
       "ftl": "CAD371",
       "sourceType": "builtin"
+    },
+    {
+      "id": "qantas-syd-a21n",
+      "name": "Qantas · Airbus A321neo from Sydney",
+      "builtin": false,
+      "airline": {
+        "iata": "QF",
+        "icao": "QFA",
+        "name": "Qantas"
+      },
+      "hub": "SYD",
+      "fleetName": "Airbus A321neo",
+      "aircraftCount": 60,
+      "rotationCount": 18,
+      "airportCount": 19,
+      "ftl": "EASA",
+      "sourceType": "openflights"
     }
   ]
 }

@@ -139,3 +139,20 @@ test('Profile generation reports useful errors', () => {
   assert.throws(() => generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'ZZZ' }), /Hub ZZZ/);
   assert.throws(() => generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'LHR', fleetTypeId: 'AT76' }), /No ATR 72-600 routes/);
 });
+
+test('Generator: pasted registrations become the fleet, and the old 60 cap is gone', () => {
+  const real = generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'LHR', fleetSize: 3, registrations: 'g-euua, G-EUUB\nG-EUUC G-EUUA' });
+  const tails = real.fleets[real.activeFleet].aircraft.map((a) => a.reg);
+  assert.deepEqual(tails, ['G-EUUA', 'G-EUUB', 'G-EUUC']);
+  const big = generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'LHR', fleetSize: 100 });
+  const regs = big.fleets[big.activeFleet].aircraft.map((a) => a.reg);
+  assert.equal(new Set(regs).size, 100);
+  assert.throws(() => generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'LHR', registrations: '<b>' }), /Not a registration/);
+});
+
+test('Generator: codeshare routes are ignored, and a type new to the hub can be asked for', () => {
+  const fallback = generateProfileFromOpenFlights(index, { airlineId: '1', hub: 'LHR', fleetTypeId: 'AT76', anyTypeRoutes: true });
+  assert.ok(fallback.rotations.length > 0);
+  assert.deepEqual(suggestFleetTypes(index, '1', 'LHR').map((t) => t.typeId),
+    suggestFleetTypes({ ...index, routesByAirline: new Map([['1', [...index.routesByAirline.get('1'), { src: 'LHR', dst: 'JFK', stops: 0, codeshare: true, equipment: ['AT7'] }]]]) }, '1', 'LHR').map((t) => t.typeId));
+});

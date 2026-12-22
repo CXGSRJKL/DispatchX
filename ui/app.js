@@ -7,7 +7,8 @@ import {
   getActiveFleet,
   formatMoney,
   formatFlightNumber,
-  createProfile
+  createProfile,
+  airportUtcOffset
 } from '../engine/profile.js';
 import { getFtlRuleset, getMaxFdpMinutes } from '../engine/ftl.js';
 import { estimateSectorDemand } from '../engine/demand-model.js';
@@ -20,7 +21,7 @@ import {
   STORE_KEY,
   loadStore,
   saveStore,
-  getCareer,
+  getCareer, shareApiKeys,
   putCareer,
   setActiveProfile,
   setCareerMode,
@@ -34,7 +35,7 @@ import { renderMaintenancePanel } from './maintenance-panel.js';
 import { renderIocPanel } from './ioc-panel.js';
 import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
 import { advanceMaintenance, findReplacementTail, runMaintenanceControl } from '../engine/maintenance-control.js';
-import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage } from '../engine/ioc.js';
+import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage, setHidden } from '../engine/ioc.js';
 import { evaluateTankering } from '../engine/tankering.js';
 import { getFuelPrice, isFuelPriceDataStale, FUEL_PRICES } from '../data/fuel-prices.js';
 import { getDefectDefinition } from '../data/defects.js';
@@ -102,6 +103,17 @@ let store = null;
 let state = null;
 let roster = null;
 
+/** Today's calendar date on this PC (not UTC, which is a day behind for part of the morning in Asia). */
+function todayDateStr(now = new Date()) {
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+/** The dashboard follows today's date until a date is picked by hand. */
+function applyToday(career) {
+  if (career?.pilot && career.pilot.followToday !== false) career.simDateStr = todayDateStr();
+}
+
 async function bootstrap() {
   try {
     const listing = await fetchProfileList();
@@ -121,6 +133,7 @@ async function bootstrap() {
     store = loadStore(legacyProfile);
     store = setActiveProfile(store, activeId);
     state = getCareer(store, profile, DEFAULT_SIM_DATE);
+    applyToday(state);
   } catch (err) {
     document.getElementById('view-roster').innerHTML = `
       <div class="card">
@@ -147,8 +160,25 @@ const emptyLiveSchedule = () => ({
 });
 let liveSchedule = emptyLiveSchedule();
 
+/**
+ * Earliest hub departure still open on today's date: now on the hub clock plus 45 min to sign on.
+ * Fixed at the first build of the day so a rostered flight does not vanish later; a new award resets it.
+ */
+function rosterEarliestDepMin() {
+  const date = state.simDateStr;
+  if (state.rosterCutoff?.date === date) return state.rosterCutoff.depMin;
+  if (date !== todayDateStr()) return 0;
+  const hubOffsetMs = airportUtcOffset(getHubAirport(profile), date) * 3600000;
+  const depMin = Math.max(0, Math.ceil((Date.now() + hubOffsetMs - Date.parse(`${date}T00:00:00Z`)) / 60000) + 45);
+  state.rosterCutoff = { date, depMin };
+  store = putCareer(store, profile.id, state);
+  saveStore(store);
+  return depMin;
+}
+
 function buildRoster() {
   return generateCrewRoster({
+    earliestDepMin: rosterEarliestDepMin(),
     profile,
     startDateStr: state.simDateStr,
     lengthDays: state.rosterLengthDays || 7,
@@ -210,14 +240,29 @@ function getBridgeBaseUrl() {
   return 'http://127.0.0.1:3210';
 }
 
+const BROWSER_ONLY_KEYS = ['jevApiKey', 'aerodataboxKey'];
+
+/** A store loaded from the bridge has no browser-only keys; keep the ones this browser already has. */
+function keepBrowserKeys(next, previous) {
+  const pairs = Object.keys(next.careers || {}).map((id) => [next.careers[id], previous?.careers?.[id]]);
+  pairs.push([next.shared, previous?.shared]);
+  for (const [career, old] of pairs) {
+    for (const key of BROWSER_ONLY_KEYS) {
+      if (career?.pilot && !career.pilot[key] && old?.pilot?.[key]) career.pilot[key] = old.pilot[key];
+    }
+  }
+  return next;
+}
+
 /** Bridge copy of the career store never carries the Jev key (localStorage is its only home). */
 function storeWithoutSecrets(source) {
   try {
     const copy = JSON.parse(JSON.stringify(source));
-    for (const career of Object.values(copy.careers || {})) {
-      if (career && career.pilot && typeof career.pilot === 'object') delete career.pilot.jevApiKey;
+    for (const career of [...Object.values(copy.careers || {}), copy.shared]) {
+      if (career?.pilot && typeof career.pilot === 'object') {
+        for (const key of BROWSER_ONLY_KEYS) delete career.pilot[key];
+      }
     }
-    if (copy.shared?.pilot && typeof copy.shared.pilot === 'object') delete copy.shared.pilot.jevApiKey;
     return copy;
   } catch {
     return source;
@@ -234,6 +279,12 @@ function persistState() {
       body: JSON.stringify(storeWithoutSecrets(store))
     }).catch(() => {});
   }
+}
+
+/** Save after an API key was edited in Settings, so every airline gets it. */
+function persistApiKeys() {
+  store = shareApiKeys(store, state.pilot);
+  persistState();
 }
 
 function formatUtcShort(isoStr) {
@@ -281,6 +332,7 @@ function findRotationById(rotId, dateStr = null) {
 
 function formatScheduleSourceBadge(source) {
   if (source === 'AIRLABS_LIVE') return { label: 'LIVE AIRLABS', cls: 'badge-success' };
+  if (source === 'AERODATABOX_LIVE') return { label: 'LIVE AERODATABOX', cls: 'badge-success' };
   if (source === 'HKIA_LIVE') return { label: 'LIVE HKIA', cls: 'badge-jade' };
   if (source === 'HKIA_ROLLING_DOW') return { label: 'HKIA DOW', cls: 'badge-gold' };
   if (source === 'VERIFIED_NW26') return { label: 'VERIFIED CX', cls: 'badge-neutral' };
@@ -290,6 +342,26 @@ function formatScheduleSourceBadge(source) {
 const liveStatusBadge = (status) => (status && status !== 'Scheduled'
   ? `<span class="badge badge-gold mono">${esc(status)}</span>`
   : '');
+
+/** The schedule feed's gates, terminals, belt, delay and actual times for a flight, as of the last sync. */
+function liveInfoText(flight) {
+  const live = flight.live;
+  if (!live) return '';
+  const end = (code, terminal, gate) => {
+    const parts = [terminal ? `T${terminal}` : '', gate ? `Gate ${gate}` : ''].filter(Boolean).join(' ');
+    return parts ? `${code} ${parts}` : '';
+  };
+  return [
+    end(flight.orig, live.depTerminal, live.depGate),
+    end(flight.dest, live.arrTerminal, live.arrGate),
+    live.arrBaggage ? `Belt ${live.arrBaggage}` : '',
+    live.aircraftType ? `Real aircraft ${live.aircraftType}` : '',
+    live.depDelayMin ? `Departure delayed ${live.depDelayMin}m` : '',
+    live.arrDelayMin ? `Arrival delayed ${live.arrDelayMin}m` : '',
+    live.depActual ? `Departed ${live.depActual}` : (live.depEstimated ? `Est. departure ${live.depEstimated}` : ''),
+    live.arrActual ? `Arrived ${live.arrActual}` : (live.arrEstimated ? `Est. arrival ${live.arrEstimated}` : '')
+  ].filter(Boolean).join(' · ');
+}
 
 function updateScheduleHeaderPill() {
   const pill = document.getElementById('hdr-schedule-pill');
@@ -306,6 +378,10 @@ function updateScheduleHeaderPill() {
     pill.className = 'badge badge-success mono';
     pill.textContent = `Schedule: Live AirLabs (${ls.totalRotations} flts)`;
     pill.title = `Synced via AirLabs at ${ls.fetchedAtIso || ''}`;
+  } else if (provider === 'AERODATABOX_LIVE') {
+    pill.className = 'badge badge-success mono';
+    pill.textContent = `Schedule: Live AeroDataBox (${ls.totalRotations} flts)`;
+    pill.title = `Synced via AeroDataBox at ${ls.fetchedAtIso || ''}`;
   } else if (provider === 'HKIA_LIVE') {
     pill.className = 'badge badge-jade mono';
     pill.textContent = `Schedule: Live HKIA (${ls.totalRotations} flts)`;
@@ -329,7 +405,8 @@ async function syncLiveSchedules({ forceRefresh = false, silent = false } = {}) 
   const days = state.rosterLengthDays || 7;
   const scope = state.pilot.liveScheduleScope === 'all_cx' ? 'all_cx' : 'a21n';
   const airlabsApiKey = (state.pilot.airlabsApiKey || '').trim();
-  const hasLiveFeed = profileSupportsHkia(forProfile) || Boolean(airlabsApiKey);
+  const aerodataboxKey = (state.pilot.aerodataboxKey || '').trim();
+  const hasLiveFeed = profileSupportsHkia(forProfile) || Boolean(airlabsApiKey) || Boolean(aerodataboxKey);
   let result = null;
 
   if (hasLiveFeed) {
@@ -338,6 +415,11 @@ async function syncLiveSchedules({ forceRefresh = false, silent = false } = {}) 
       if (forceRefresh) qs.set('refresh', '1');
       const headers = {};
       if (airlabsApiKey) headers['X-AirLabs-Key'] = airlabsApiKey;
+      if (aerodataboxKey) {
+        headers['X-AeroDataBox-Key'] = aerodataboxKey;
+        headers['X-AeroDataBox-Market'] = state.pilot.aerodataboxMarket || 'apimarket';
+        headers['X-AeroDataBox-Days'] = String(state.pilot.aerodataboxDays || 2);
+      }
       const resp = await fetch(`${getBridgeBaseUrl()}/api/schedules/live?${qs.toString()}`, { headers });
       if (resp.ok) {
         const json = await resp.json();
@@ -475,6 +557,17 @@ function renderOpsInbox(root) {
     renderIocPanel(root, {
       messages: Array.isArray(state.opsMessages) ? state.opsMessages : [],
       currency: profile.currency,
+      showHidden: ui.showHiddenOps,
+      onHide: (ids, hidden) => {
+        state.opsMessages = setHidden(state.opsMessages, ids, hidden);
+        persistState();
+        updateOpsHeaderBadge();
+        draw();
+      },
+      onToggleHidden: () => {
+        ui.showHiddenOps = !ui.showHiddenOps;
+        draw();
+      },
       onAck: (id) => {
         state.opsMessages = markRead(state.opsMessages, id);
         persistState();
@@ -969,6 +1062,7 @@ function renderRosterTab() {
             <span class="badge ${d.ftlLegal ? 'badge-success' : 'badge-danger'}">${d.ftlLegal ? getFtlRuleset(profile.ftl).legalLabel : 'FTL EXCEEDED'}</span>
           </div>
           <div class="muted mono" style="margin-top:4px;">Sign-On ${d.signOnLocal}L · Off-Duty ${d.offDutyLocal}L · FDP ${fmtMins(d.fdpMinutes)} / Max ${fmtMins(d.maxFdpMinutes)} · Block ${fmtMins(d.blockMinutes)}</div>
+          ${d.fdpMinutes > 0 ? `<div class="muted" style="margin-top:2px;">FDP = 45m report + ${fmtMins(d.blockMinutes)} flying + ${fmtMins(d.fdpMinutes - d.blockMinutes - 45)} on the ground. Each time is local to its airport.</div>` : ''}
           <div class="progress-track" style="margin-top:6px;">
             <div class="progress-fill ${fdpPct > 85 ? 'warn' : ''}" style="width:${fdpPct}%;"></div>
           </div>
@@ -1005,14 +1099,15 @@ function renderRosterTab() {
                   <span style="font-weight:700;">${leg.orig} → ${leg.dest}</span>
                   <span class="badge badge-neutral mono">${leg.aircraftReg} (${leg.aircraftVariant})</span>
                   <span class="badge ${srcBadge.cls} mono">${srcBadge.label}</span>
-                  ${leg.liveGate ? `<span class="badge badge-neutral mono">Gate ${esc(leg.liveGate)}</span>` : ''}
+                  ${leg.liveGate && !leg.live ? `<span class="badge badge-neutral mono">Gate ${esc(leg.liveGate)}</span>` : ''}
                   ${liveStatusBadge(leg.liveStatus)}
                   <span class="badge ${getDemandBadgeClass(demand.demandTier)}">${demand.loadFactorPct}% LF · ${demand.demandTier}</span>
                   ${isLogged ? '<span class="badge badge-success">LOGGED</span>' : ''}
                 </div>
                 <div class="muted mono" style="margin-top:4px;">
-                  ${leg.dateStr} · STD ${leg.stdLocal}L → STA ${leg.staLocal}L (${fmtMins(leg.blockMin)}) · Est. Market ${fmtMoney(demand.estEconomyFare)} · ${demand.totalPax}/${demand.seatsTotal} Pax
+                  ${leg.dateStr} · STD ${leg.stdLocal} ${leg.orig} time → STA ${leg.staLocal} ${leg.dest} time (${fmtMins(leg.blockMin)}) · Est. Market ${fmtMoney(demand.estEconomyFare)} · ${demand.totalPax}/${demand.seatsTotal} Pax
                 </div>
+                ${liveInfoText(leg) ? `<div class="mono" style="margin-top:4px;font-size:12px;">${esc(liveInfoText(leg))}</div>` : ''}
               </div>
               <div style="display:flex;gap:8px;">
                 <button type="button" class="btn btn-primary btn-sm" data-open-dispatch-leg="${leg.legId}">Open Dispatch Release →</button>
@@ -1208,6 +1303,7 @@ function renderRosterTab() {
 
   document.getElementById('award-roster-btn')?.addEventListener('click', () => {
     state.rosterSeed = (state.rosterSeed || 1) + 1;
+    state.rosterCutoff = null;
     persistState();
     roster = buildRoster();
     ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
@@ -1733,8 +1829,9 @@ function renderDispatchTab() {
             ${release.flightNumber} · ${release.origName} (${release.orig}/${release.origIcao}) → ${release.destName} (${release.dest}/${release.destIcao})
           </h2>
           <div class="muted mono">
-            Gate ${release.origGate} → Gate ${release.destGate} · ALTN ${release.altnIcao} · STD ${release.stdUtc}Z (${release.stdLocal}L) · STA ${release.staUtc}Z (${release.staLocal}L) · ${release.distanceNm} NM · ${release.cruise.display} · CI ${release.costIndex}
+            Gate ${esc(release.origGate)}${release.origGateReal ? '' : ' (est)'} → Gate ${esc(release.destGate)}${release.destGateReal ? '' : ' (est)'} · ALTN ${release.altnIcao} · STD ${release.stdUtc}Z (${release.stdLocal}L) · STA ${release.staUtc}Z (${release.staLocal}L) · ${release.distanceNm} NM · ${release.cruise.display} · CI ${release.costIndex}
           </div>
+          ${liveInfoText(release) ? `<div class="mono" style="margin-top:4px;font-size:12px;">Live at last sync: ${esc(liveInfoText(release))}</div>` : ''}
         </div>
 
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
@@ -2510,6 +2607,23 @@ function renderFleetTab() {
               <label for="set-airlabs-key" class="field-label">AirLabs API Key (Optional)</label>
               <input id="set-airlabs-key" type="password" value="${esc(state.pilot.airlabsApiKey || '')}" placeholder="Free tier adds a live aircraft-type filter" class="input mono" autocomplete="off" />
             </div>
+            <div>
+              <label for="set-adb-key" class="field-label">AeroDataBox API Key (Optional)</label>
+              <input id="set-adb-key" type="password" value="${esc(state.pilot.aerodataboxKey || '')}" placeholder="Used only when you press sync" class="input mono" autocomplete="off" />
+            </div>
+            <div class="grid-2" style="gap:10px;">
+              <div>
+                <label for="set-adb-market" class="field-label">AeroDataBox key from</label>
+                <select id="set-adb-market" class="select">
+                  <option value="apimarket" ${state.pilot.aerodataboxMarket !== 'rapidapi' ? 'selected' : ''}>API.Market</option>
+                  <option value="rapidapi" ${state.pilot.aerodataboxMarket === 'rapidapi' ? 'selected' : ''}>RapidAPI</option>
+                </select>
+              </div>
+              <div>
+                <label for="set-adb-days" class="field-label">Days per sync</label>
+                <input id="set-adb-days" type="number" min="1" max="7" value="${Number(state.pilot.aerodataboxDays) || 2}" class="input mono" />
+              </div>
+            </div>
           </div>
 
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
@@ -2554,11 +2668,19 @@ function renderFleetTab() {
 
   renderProfileManagement();
 
+  const readAeroDataBoxSettings = () => {
+    state.pilot.aerodataboxKey = (document.getElementById('set-adb-key')?.value || '').trim();
+    state.pilot.aerodataboxMarket = document.getElementById('set-adb-market')?.value === 'rapidapi' ? 'rapidapi' : 'apimarket';
+    state.pilot.aerodataboxDays = Math.max(1, Math.min(7, Math.round(Number(document.getElementById('set-adb-days')?.value)) || 2));
+  };
+
   document.getElementById('settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const prevBridgeUrl = state.pilot.acarsBridgeUrl || '';
     const prevScope = state.pilot.liveScheduleScope || 'a21n';
     const prevKey = state.pilot.airlabsApiKey || '';
+    const prevAdbKey = state.pilot.aerodataboxKey || '';
+    readAeroDataBoxSettings();
     const prevAiDecisions = Boolean(state.pilot.aiDecisions);
     const prevJevKey = state.pilot.jevApiKey || '';
     const prevEngineeringMode = state.pilot.engineeringMode || 'automatic';
@@ -2584,7 +2706,7 @@ function renderFleetTab() {
     state.pilot.applyFuelLeak = document.getElementById('set-apply-leak')?.value === 'on';
     state.pilot.allowUnknownOps = Boolean(document.getElementById('set-allow-unknown-ops')?.checked);
     state.pilot.useLegacyKti = document.getElementById('set-legacy-kti')?.checked ?? state.pilot.useLegacyKti;
-    persistState();
+    persistApiKeys();
     updateHeader();
     if (state.pilot.aiDecisions !== prevAiDecisions || state.pilot.jevApiKey !== prevJevKey) {
       aiStatus = { state: 'off', reason: null, usedOn: 0, model: null, tested: null };
@@ -2594,7 +2716,7 @@ function renderFleetTab() {
     }
     if (state.pilot.engineeringMode !== prevEngineeringMode) renderCurrentTab();
     if (state.pilot.acarsBridgeUrl !== prevBridgeUrl) startAcarsStream(true);
-    if (state.pilot.liveScheduleScope !== prevScope || state.pilot.airlabsApiKey !== prevKey) {
+    if (state.pilot.liveScheduleScope !== prevScope || state.pilot.airlabsApiKey !== prevKey || state.pilot.aerodataboxKey !== prevAdbKey) {
       syncLiveSchedules({ forceRefresh: true, silent: false });
     } else {
       showToast('Pilot, SimBrief & ACARS settings saved.');
@@ -2632,7 +2754,8 @@ function renderFleetTab() {
   document.getElementById('btn-test-live-schedule')?.addEventListener('click', () => {
     state.pilot.liveScheduleScope = document.getElementById('set-schedule-scope')?.value === 'all_cx' ? 'all_cx' : 'a21n';
     state.pilot.airlabsApiKey = (document.getElementById('set-airlabs-key')?.value || '').trim();
-    persistState();
+    readAeroDataBoxSettings();
+    persistApiKeys();
     syncLiveSchedules({ forceRefresh: true, silent: false });
   });
 
@@ -2849,6 +2972,7 @@ async function switchProfile(id) {
     profile = next;
     store = setActiveProfile(store, id);
     state = getCareer(store, profile, state.simDateStr);
+    applyToday(state);
     persistState();
     startAcarsStream(true);
     resetForProfile();
@@ -2865,8 +2989,9 @@ async function adoptStore(nextStore, { persist = true } = {}) {
   let activeId = nextStore.activeProfileId;
   if (!known.has(activeId)) activeId = known.has(profile.id) ? profile.id : profileList[0].id;
   if (activeId !== profile.id) profile = await fetchProfile(activeId);
-  store = setActiveProfile(nextStore, activeId);
+  store = setActiveProfile(keepBrowserKeys(nextStore, store), activeId);
   state = getCareer(store, profile, state?.simDateStr || DEFAULT_SIM_DATE);
+  applyToday(state);
   if (persist) persistState();
   else saveStore(store);
   resetForProfile();
@@ -3049,17 +3174,41 @@ document.getElementById('hdr-ops-badge')?.addEventListener('click', () => {
   document.getElementById('ops-inbox-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
-document.getElementById('global-sim-date')?.addEventListener('change', (e) => {
-  if (!e.target.value) return;
-  state.simDateStr = e.target.value;
+function setSimDate(dateStr) {
+  state.simDateStr = dateStr;
   advanceSimMaintenance();
   persistState();
   roster = buildRoster();
   ui.selectedPairingId = roster.pairings.find((p) => p.legs.length > 0)?.id || roster.pairings[0]?.id;
   setActiveLeg(findFirstPendingLeg());
   showToast(`Simulation date set to ${state.simDateStr} — updating schedules & demand.`);
+  updateClock();
   renderCurrentTab();
   syncLiveSchedules({ silent: true });
+}
+
+/** Header clock, and the move to the new day after midnight (never while a flight is being tracked). */
+function updateClock() {
+  const now = new Date();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const clock = document.getElementById('hdr-clock');
+  if (clock) clock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())} · ${pad2(now.getUTCHours())}${pad2(now.getUTCMinutes())}Z`;
+  const follow = state.pilot.followToday !== false;
+  const todayBtn = document.getElementById('btn-sim-today');
+  if (todayBtn) todayBtn.style.display = follow ? 'none' : '';
+  const tracking = Boolean(acars.tracker?.armedFlight) && !['IDLE', 'ON_BLOCKS'].includes(acars.tracker?.phase);
+  if (follow && !tracking && state.simDateStr !== todayDateStr()) setSimDate(todayDateStr());
+}
+
+document.getElementById('global-sim-date')?.addEventListener('change', (e) => {
+  if (!e.target.value) return;
+  state.pilot.followToday = e.target.value === todayDateStr();
+  setSimDate(e.target.value);
+});
+
+document.getElementById('btn-sim-today')?.addEventListener('click', () => {
+  state.pilot.followToday = true;
+  setSimDate(todayDateStr());
 });
 
 document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
@@ -3069,6 +3218,8 @@ document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
 });
 
 renderCurrentTab();
+updateClock();
+setInterval(updateClock, 15000);
 startAcarsStream();
 syncLiveSchedules({ silent: true });
 // Time-based Maintenance Control: AOG holds expire and MEL intervals are worked at app start.

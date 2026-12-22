@@ -7,7 +7,7 @@ import { buildOpenFlightsIndex, generateProfileFromOpenFlights } from '../engine
 import { createProfile } from '../engine/profile.js';
 import { recordCompletedFlight, getRankForHours } from '../engine/career.js';
 import {
-  createEmptyStore, getCareer, putCareer, setActiveProfile, setCareerMode, normalizeStore, exportStoreJson, SHARED_FIELDS
+  createEmptyStore, getCareer, shareApiKeys, putCareer, setActiveProfile, setCareerMode, normalizeStore, exportStoreJson, SHARED_FIELDS
 } from '../engine/career-store.js';
 
 const cathay = loadProfile('cathay-a321neo');
@@ -101,4 +101,18 @@ test('Career store normalizes legacy single-airline saves and round-trips JSON',
   assert.deepEqual(again, store);
   assert.throws(() => normalizeStore({ nope: true }, cathay), /Invalid DispatchX career data/);
   assert.throws(() => normalizeStore(legacy), /without a profile/);
+});
+
+test('API keys reach every airline, including a new one, and clearing them sticks', () => {
+  let store = createEmptyStore(cathay.id);
+  const career = getCareer(store, cathay);
+  career.pilot = { ...career.pilot, jevApiKey: 'j', aerodataboxKey: 'a', aerodataboxMarket: 'rapidapi' };
+  store = putCareer(store, cathay.id, career);
+  const fresh = getCareer(store, skyline);
+  assert.equal(fresh.pilot.jevApiKey, 'j');
+  assert.equal(fresh.pilot.aerodataboxMarket, 'rapidapi');
+  store = putCareer(store, skyline.id, fresh);
+  store = shareApiKeys(store, { ...fresh.pilot, jevApiKey: '' });
+  assert.equal(getCareer(store, cathay).pilot.jevApiKey, '');
+  assert.equal(getCareer(store, skyline).pilot.aerodataboxKey, 'a');
 });

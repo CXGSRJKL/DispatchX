@@ -134,6 +134,7 @@ function buildTurnLegs(profile, rotation, dateStr, aircraft) {
     hubEndMin: outArrHubAbs,
     depGate: liveMeta.liveGate || undefined,
     ...liveMeta,
+    live: rotation.outLive || null,
     status: 'SCHEDULED'
   };
 
@@ -155,6 +156,7 @@ function buildTurnLegs(profile, rotation, dateStr, aircraft) {
     hubStartMin: outArrHubAbs + rotation.turnMin,
     hubEndMin: inArrHubAbs,
     ...liveMeta,
+    live: rotation.inLive || null,
     liveGate: null, // the HKG gate belongs to the outbound departure only
     liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
@@ -203,6 +205,7 @@ function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
     hubEndMin: outArrHubAbs,
     depGate: liveMeta.liveGate || undefined,
     ...liveMeta,
+    live: rotation.outLive || null,
     status: 'SCHEDULED'
   };
 
@@ -224,6 +227,7 @@ function buildLayoverLegs(profile, rotation, dateStr, outAircraft, inAircraft) {
     hubStartMin: inDepDestMin - tzDiffMin,
     hubEndMin: inArrHubAbs,
     ...liveMeta,
+    live: rotation.inLive || null,
     liveGate: null, // the HKG gate belongs to the outbound departure only
     liveStatus: liveMeta.inLiveStatus || null,
     status: 'SCHEDULED'
@@ -296,7 +300,8 @@ export function generateCrewRoster({
   bids = {},
   fleetState = null,
   seed = 1,
-  liveScheduleByDate = null
+  liveScheduleByDate = null,
+  earliestDepMin = 0 // departures before this (minutes from startDateStr 00:00, hub clock) have already gone
 }) {
   const allAircraft = fleetState && fleetState.length > 0
     ? fleetState
@@ -323,12 +328,16 @@ export function generateCrewRoster({
   let rollingDays = 0;
   let staticDays = 0;
   let hasAirlabs = false;
+  let hasAeroDataBox = false;
   const staticSource = profile.rotations[0]?.scheduleSource || DEFAULT_SCHEDULE_SOURCE;
 
   const recordDaySource = (src) => {
     if (src === 'AIRLABS_LIVE') {
       liveDays += 1;
       hasAirlabs = true;
+    } else if (src === 'AERODATABOX_LIVE') {
+      liveDays += 1;
+      hasAeroDataBox = true;
     } else if (src === 'HKIA_LIVE') {
       liveDays += 1;
     } else if (src === 'HKIA_ROLLING_DOW') {
@@ -382,7 +391,42 @@ export function generateCrewRoster({
     const flyingRotations = liveDay.length > 0
       ? liveDay
       : profile.rotations.filter((r) => r.daysOfWeek.includes(isoDow));
-    const dayRotations = flyingRotations.length > 0 ? flyingRotations : profile.rotations;
+    const stillOpen = (r) => dayIdx * 1440 + hhmmToMin(r.depHubLocal) >= earliestDepMin;
+    const fitsLength = (r) => matchesLengthPref(r.outBlockMin, normalizedBids.lengthPref);
+    let dayRotations = (flyingRotations.length > 0 ? flyingRotations : profile.rotations).filter(stillOpen);
+    // Sector Length is a limit, not just a preference. If the day's feed has none that fit, use the
+    // timetable's; only a timetable with none at all leaves the other lengths in.
+    const fitting = dayRotations.filter(fitsLength);
+    const timetableFitting = profile.rotations.filter((r) => r.daysOfWeek.includes(isoDow) && stillOpen(r) && fitsLength(r));
+    if (fitting.length > 0) dayRotations = fitting;
+    else if (timetableFitting.length > 0) dayRotations = timetableFitting;
+
+    if (dayRotations.length === 0) {
+      pairings.push(buildPairingSummary({
+        id: `RDO-${dateStr}`,
+        type: 'RDO',
+        startDate: dateStr,
+        endDate: dateStr,
+        days: [{
+          dateStr,
+          label: `No departures left today (${hub})`,
+          signOnLocal: '--:--',
+          offDutyLocal: '--:--',
+          fdpMinutes: 0,
+          maxFdpMinutes: 780,
+          blockMinutes: 0,
+          ftlLegal: true
+        }],
+        legs: [],
+        bidMatched: true,
+        bidReason: `All ${hub} departures for this date have already left`,
+        scheduleSource: staticSource
+      }));
+      consecutiveWorkDays = 0;
+      dayIdx += 1;
+      continue;
+    }
+
     const daySource = liveDay.length > 0 ? (liveDay[0].scheduleSource || 'HKIA_LIVE') : staticSource;
     const noFeasibleTurns = !dayRotations.some((r) => r.patternType !== 'layover' && isTurnFeasible(profile, r));
 
@@ -535,6 +579,12 @@ export function generateCrewRoster({
 
         const legs1 = buildTurnLegs(profile, first.r, dateStr, ac1);
         const shiftedRot2 = { ...second.r2, depHubLocal: minToHHMM(second.actualDep2) };
+        // A moved departure is no longer the real flight, so its gates and times do not apply.
+        if (shiftedRot2.depHubLocal !== second.r2.depHubLocal) {
+          delete shiftedRot2.outLive;
+          delete shiftedRot2.inLive;
+          delete shiftedRot2.outGate;
+        }
         const legs2 = buildTurnLegs(profile, shiftedRot2, dateStr, ac2);
         const allLegs = [...legs1, ...legs2];
         const totalBlock = allLegs.reduce((s, l) => s + l.blockMin, 0);
@@ -630,6 +680,7 @@ export function generateCrewRoster({
 
   let primarySource = staticSource;
   if (hasAirlabs) primarySource = 'AIRLABS_LIVE';
+  else if (hasAeroDataBox) primarySource = 'AERODATABOX_LIVE';
   else if (liveDays > 0) primarySource = 'HKIA_LIVE';
   else if (rollingDays > 0) primarySource = 'HKIA_ROLLING_DOW';
 

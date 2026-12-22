@@ -11,7 +11,10 @@ import {
   pairLiveFlightsToRotations,
   fetchUpcomingSchedules
 } from '../engine/live-schedule.js';
-import { generateCrewRoster } from '../engine/roster-engine.js';
+import { generateCrewRoster, createAdHocPairing } from '../engine/roster-engine.js';
+import { buildDispatchRelease } from '../engine/loadsheet.js';
+import { getAircraftByReg } from '../engine/profile.js';
+import { estimateSectorDemand } from '../engine/demand-model.js';
 import { createAcarsServer } from '../bridge/server.mjs';
 import { loadProfile, readProfileJson } from './helpers.mjs';
 
@@ -517,4 +520,66 @@ test('Profiles without a live feed use their static timetable and never call the
   const roster = generateCrewRoster({ profile: staticProfile, startDateStr: '2026-12-07', lengthDays: 3, seed: 2, liveScheduleByDate: res.byDate });
   assert.equal(roster.scheduleSummary.primarySource, 'PROFILE_STATIC');
   assert.ok(roster.pairings.every((p) => p.scheduleSource === 'PROFILE_STATIC'));
+});
+
+test('AirLabs flights with no aircraft type are matched by destination under the fleet-only scope', async () => {
+  const rot = profile.rotations.find((r) => r.patternType === 'turn');
+  const row = (flight, dep, arr, depTime, arrTime) => ({
+    airline_iata: 'CX', flight_iata: flight, dep_iata: dep, arr_iata: arr,
+    dep_time: `2026-12-06 ${depTime}`, arr_time: `2026-12-06 ${arrTime}`
+  });
+  const fetcher = async (url) => ({
+    ok: true,
+    json: async () => ({
+      response: url.includes('airlabs') && url.includes('dep_iata')
+        ? [row('CX901', 'HKG', rot.dest, '08:00', '10:00')]
+        : url.includes('airlabs') ? [row('CX902', rot.dest, 'HKG', '11:00', '13:00')] : []
+    })
+  });
+  const res = await fetchUpcomingSchedules({
+    profile, startDateStr: '2026-12-06', days: 1, airlabsApiKey: 'k', fetcher
+  });
+  assert.equal(res.provider, 'AIRLABS_LIVE');
+  assert.equal(res.byDate['2026-12-06'][0].outFlt, '901');
+  assert.match(res.warnings.join(' '), /no aircraft types/);
+});
+
+test('AirLabs gates, belt, delay and times reach the flight and the release; placeholders are marked', async () => {
+  const rot = profile.rotations.find((r) => r.patternType === 'turn');
+  const out = {
+    airline_iata: 'CX', flight_iata: 'CX901', dep_iata: 'HKG', arr_iata: rot.dest,
+    dep_time: '2026-12-06 08:00', arr_time: '2026-12-06 10:00',
+    dep_gate: '23', dep_terminal: '1', arr_gate: 'B7', arr_baggage: '4', dep_delayed: 6,
+    dep_estimated: '2026-12-06 08:06', aircraft_icao: 'A21N'
+  };
+  const back = {
+    airline_iata: 'CX', flight_iata: 'CX902', dep_iata: rot.dest, arr_iata: 'HKG',
+    dep_time: '2026-12-06 11:00', arr_time: '2026-12-06 13:00'
+  };
+  const fetcher = async (url) => ({
+    ok: true,
+    json: async () => ({
+      response: !url.includes('airlabs') ? [] : url.includes('dep_iata') ? [out] : [back]
+    })
+  });
+  const res = await fetchUpcomingSchedules({ profile, startDateStr: '2026-12-06', days: 1, airlabsApiKey: 'k', fetcher });
+  const rotation = res.byDate['2026-12-06'][0];
+  assert.equal(rotation.outLive.depGate, '23');
+  assert.equal(rotation.outLive.arrBaggage, '4');
+  assert.equal(rotation.outLive.depEstimated, '08:06');
+  assert.equal(rotation.outLive.depDelayMin, 6);
+
+  const pairing = createAdHocPairing({ profile, rotation, dateStr: '2026-12-06' });
+  const [leg, inbound] = pairing.legs;
+  assert.equal(leg.live.arrGate, 'B7');
+  const dispatch = (flight) => {
+    const aircraft = getAircraftByReg(profile, flight.aircraftReg);
+    const demand = estimateSectorDemand({ profile, rotation, direction: flight.direction, dateStr: flight.dateStr, depLocal: flight.stdLocal, aircraftVariant: flight.aircraftVariant });
+    return buildDispatchRelease({ profile, leg: flight, aircraft, demand });
+  };
+  const release = dispatch(leg);
+  assert.equal(release.origGate, '23');
+  assert.equal(release.destGate, 'B7');
+  assert.equal(release.origGateReal && release.destGateReal, true);
+  assert.equal(dispatch(inbound).origGateReal, false);
 });

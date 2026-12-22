@@ -210,11 +210,14 @@ export function searchRoutes(index, { airlineId = '', from = '', to = '', equipm
   return out;
 }
 
+// Codeshare rows are flights a partner operates, on the partner's aircraft (Qantas "flying" a 777).
+const operatedRoutes = (index, airlineId) => (index.routesByAirline.get(String(airlineId)) || [])
+  .filter((r) => r.stops === 0 && !r.codeshare);
+
 /** Busiest airports in an airline's network (by number of route records touching them). */
 export function listAirlineHubs(index, airlineId, top = 6) {
   const counts = new Map();
-  for (const r of index.routesByAirline.get(String(airlineId)) || []) {
-    if (r.stops > 0) continue;
+  for (const r of operatedRoutes(index, airlineId)) {
     counts.set(r.src, (counts.get(r.src) || 0) + 1);
     counts.set(r.dst, (counts.get(r.dst) || 0) + 1);
   }
@@ -230,8 +233,8 @@ export function listAirlineHubs(index, airlineId, top = 6) {
 /** Catalog aircraft types flown on the airline's nonstop routes touching `hub`, most routes first. */
 export function suggestFleetTypes(index, airlineId, hub) {
   const counts = new Map();
-  for (const r of index.routesByAirline.get(String(airlineId)) || []) {
-    if (r.stops > 0 || (r.src !== hub && r.dst !== hub)) continue;
+  for (const r of operatedRoutes(index, airlineId)) {
+    if (r.src !== hub && r.dst !== hub) continue;
     const seen = new Set();
     for (const code of r.equipment) {
       const typeId = catalogTypeForEquipment(code);
@@ -327,7 +330,20 @@ function nearestAlternate(index, ap) {
   return best?.icao || '';
 }
 
-function buildFleet(type, { airlineIata, fleetSize, regPrefix, country }) {
+// Generated registrations stay unique up to 26 × 26 tails; real ones supplied by the user share the cap.
+export const MAX_FLEET_SIZE = 676;
+
+/** Split a pasted list of real registrations (commas, spaces or new lines). Throws on anything else. */
+export function parseRegistrations(input) {
+  const tokens = (Array.isArray(input) ? input : String(input || '').split(/[\s,;]+/))
+    .map((t) => String(t).trim().toUpperCase())
+    .filter(Boolean);
+  const bad = tokens.filter((t) => !/^(?=.{3,8}$)[A-Z0-9]+(-[A-Z0-9]+)?$/.test(t) || !/[A-Z]/.test(t));
+  if (bad.length > 0) throw new Error(`Not a registration: ${bad.slice(0, 5).join(', ')}`);
+  return [...new Set(tokens)];
+}
+
+function buildFleet(type, { airlineIata, fleetSize, regPrefix, country, registrations = [] }) {
   const prefix = regPrefix ?? REG_PREFIX_BY_COUNTRY[country] ?? `${airlineIata}-`;
   const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const usedSelcal = new Set();
@@ -336,7 +352,7 @@ function buildFleet(type, { airlineIata, fleetSize, regPrefix, country }) {
     const l1 = letters[Math.floor(i / 26) % 26];
     const l2 = letters[i % 26];
     const l3 = letters[(i * 7 + 3) % 26];
-    const reg = prefix === 'N' ? `N${210 + i * 3}${l2}${l3}` : `${prefix}${l1}${l2}${l3}`;
+    const reg = registrations[i] || (prefix === 'N' ? `N${210 + i * 3}${l2}${l3}` : `${prefix}${l1}${l2}${l3}`);
     let selcal;
     for (let tries = 0; ; tries += 1) {
       const h = hashString(`${airlineIata}|${reg}|${tries}`);
@@ -387,7 +403,7 @@ export function generateProfileFromOpenFlights(index, options = {}) {
   const hubAp = index.airportByIata.get(hubCode);
   if (!hubAp || !hubAp.icao) throw new Error(`Hub ${hubCode || '(none)'} was not found in the airport database.`);
 
-  const airlineRoutes = (index.routesByAirline.get(airline.id) || []).filter((r) => r.stops === 0);
+  const airlineRoutes = operatedRoutes(index, airline.id);
   const suggestions = suggestFleetTypes(index, airline.id, hubCode);
   const fleetTypeId = options.fleetTypeId || suggestions[0]?.typeId;
   const type = getAircraftType(fleetTypeId);
@@ -398,7 +414,8 @@ export function generateProfileFromOpenFlights(index, options = {}) {
   const includeUnknown = options.includeUnknownEquipment !== false;
   const maxBlockMin = options.maxBlockMin || 570;
   const maxDestinations = Math.max(1, Math.min(120, options.maxDestinations || 40));
-  const fleetSize = Math.max(1, Math.min(60, options.fleetSize || 12));
+  const registrations = parseRegistrations(options.registrations).slice(0, MAX_FLEET_SIZE);
+  const fleetSize = registrations.length || Math.max(1, Math.min(MAX_FLEET_SIZE, Math.round(options.fleetSize) || 12));
   const speedKt = type.cruiseMach * 573 * 0.97;
   const airlineIata = airline.iata || (airline.icao || 'XX').slice(0, 2);
   const airlineIcao = airline.icao || `${airlineIata}X`.padEnd(3, 'X').slice(0, 3);
@@ -412,6 +429,16 @@ export function generateProfileFromOpenFlights(index, options = {}) {
     const compatible = typeIds.includes(type.code) || (r.equipment.length === 0 && includeUnknown);
     if (!compatible) continue;
     matchedDest.set(other, (matchedDest.get(other) || 0) + 1);
+  }
+
+  // A type the data never shows at this hub (new since 2017) gets the airline's own destinations;
+  // the range and runway checks below still apply.
+  if (matchedDest.size === 0 && options.anyTypeRoutes) {
+    for (const r of airlineRoutes) {
+      if (r.src !== hubCode && r.dst !== hubCode) continue;
+      const other = r.src === hubCode ? r.dst : r.src;
+      matchedDest.set(other, (matchedDest.get(other) || 0) + 1);
+    }
   }
 
   // Popularity proxy: total network routes touching each airport
@@ -515,7 +542,7 @@ export function generateProfileFromOpenFlights(index, options = {}) {
     });
   });
 
-  const fleet = buildFleet(type, { airlineIata, fleetSize, regPrefix: options.regPrefix, country: airline.country });
+  const fleet = buildFleet(type, { airlineIata, fleetSize, regPrefix: options.regPrefix, country: airline.country, registrations });
   for (const ac of fleet.aircraft) ac.homeBase = hubRecord.icao;
 
   const regionLabels = { HUB: `${hubRecord.city} Hub` };
