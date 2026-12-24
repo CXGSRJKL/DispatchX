@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModelInfo version="1.1" guid="{2de0b7a8-953d-4472-a3e5-687cf72baa4d}">
+  <LODS>
+    <LOD minSize="8" ModelFile="DispatchX_Excavator_LOD0.gltf"/>
+    <LOD minSize="0" ModelFile="DispatchX_Excavator_LOD1.gltf"/>
+  </LODS>
+</ModelInfo>

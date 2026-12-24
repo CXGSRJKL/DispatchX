@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModelInfo version="1.1" guid="{4bca5390-73c9-4641-ae1e-40af793e67f2}">
+  <LODS>
+    <LOD minSize="8" ModelFile="DispatchX_Crane_LOD0.gltf"/>
+    <LOD minSize="0" ModelFile="DispatchX_Crane_LOD1.gltf"/>
+  </LODS>
+</ModelInfo>

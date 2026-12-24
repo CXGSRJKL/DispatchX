@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModelInfo version="1.1" guid="{6b0f5a52-3c1e-4d0b-9a57-2f8c1d7e4b90}">
+  <LODS>
+    <LOD minSize="8" ModelFile="DispatchX_Barricade_LOD0.gltf"/>
+    <LOD minSize="0" ModelFile="DispatchX_Barricade_LOD1.gltf"/>
+  </LODS>
+</ModelInfo>

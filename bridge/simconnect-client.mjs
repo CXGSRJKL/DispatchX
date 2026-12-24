@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import { resolveGsxMenuFile, requestGsxMenuEntry } from './gsx-menu.mjs';
+import { createLayoutReader, defineAirportLayout } from './airport-layout.mjs';
 
 const DEFINITION_ID = 1;
 const REQUEST_ID = 1;
@@ -37,6 +38,12 @@ const WEATHER_REQUEST_ID = 9;
 // GSX boarding state has its own definition so it cannot disturb the refuelling read.
 const GSX_BOARDING_DEFINITION_ID = 10;
 const GSX_BOARDING_REQUEST_ID = 10;
+// NOTAM scene: airport layouts (facility data) and the objects placed from them.
+const LAYOUT_DEFINITION_BASE = 100;
+const LAYOUT_REQUEST_BASE = 3000;
+const OBJECT_REQUEST_BASE = 10000;
+const AIRCRAFT_LIST_REQUEST_ID = 11;
+const EVENT_OBJECT_REMOVED_ID = 2;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
@@ -47,11 +54,17 @@ export const GSX_LVARS = {
 const LBS_TO_KG = 0.45359237;
 
 export class SimConnectClient {
-  constructor({ onStatus, onTelemetry, onGsx, reconnectMs = 4000, gsxMenuFile = null } = {}) {
+  constructor({ onStatus, onTelemetry, onGsx, onObjectRemoved, reconnectMs = 4000, gsxMenuFile = null, loadSimConnect = () => import('node-simconnect') } = {}) {
+    this._loadSimConnect = loadSimConnect;
     this.gsxMenuFile = gsxMenuFile;
     this.onStatus = onStatus || (() => {});
     this.onTelemetry = onTelemetry || (() => {});
     this.onGsx = onGsx || (() => {});
+    this.onObjectRemoved = onObjectRemoved || (() => {});
+    this._layoutRequests = new Map();
+    this._objectRequests = new Map();
+    this._sceneSeq = 0;
+    this._layoutDefinitionId = null;
     this._gsxState = null;
     this._tankGallons = null;
     this._sc = null;
@@ -111,8 +124,166 @@ export class SimConnectClient {
     this._gsxState = null;
     this._tankGallons = null;
     this._failTrafficRequests();
+    this._failSceneRequests();
     this._weather = null;
     this._emitStatus('DISCONNECTED');
+  }
+
+  _registerScene(handle, sc) {
+    handle.on('facilityData', (recv) => {
+      const pending = this._layoutRequests.get(recv.userRequestId);
+      if (!pending) return;
+      try {
+        pending.reader.accept(recv);
+      } catch {
+        // A damaged layout could hide an open taxiway, so the whole answer is dropped.
+        this._finishLayout(recv.userRequestId, null);
+      }
+    });
+    handle.on('facilityDataEnd', (recv) => {
+      const pending = this._layoutRequests.get(recv.userRequestId);
+      if (pending) this._finishLayout(recv.userRequestId, pending.reader.finish());
+    });
+    handle.on('enumerateSimobjectAndLiveryList', (recv) => {
+      if (recv.requestID === AIRCRAFT_LIST_REQUEST_ID) this._finishAircraftList?.(recv);
+    });
+    handle.on('assignedObjectID', (recv) => {
+      if (this._objectRequests.has(recv.requestID)) this._finishObject(recv.requestID, { id: recv.objectID });
+      else if (recv.requestID >= OBJECT_REQUEST_BASE) this.removeObject(recv.objectID); // Answered after the timeout.
+    });
+    handle.on('exception', (recv) => {
+      for (const [requestId, pending] of this._layoutRequests) {
+        if (recv.sendId >= pending.firstSendId && recv.sendId <= pending.sendId) this._finishLayout(requestId, null);
+      }
+      for (const [requestId, pending] of this._objectRequests) {
+        if (pending.sendId === recv.sendId) this._finishObject(requestId, { refused: true });
+      }
+    });
+    try {
+      handle.subscribeToSystemEvent(EVENT_OBJECT_REMOVED_ID, 'ObjectRemoved');
+      handle.on('eventAddRemove', (recv) => {
+        if (recv.clientEventId === EVENT_OBJECT_REMOVED_ID) this.onObjectRemoved(recv.data);
+      });
+    } catch {
+      // Without this event a restarted flight simply stays without the objects.
+    }
+  }
+
+  _finishLayout(requestId, layout) {
+    const pending = this._layoutRequests.get(requestId);
+    if (!pending) return;
+    this._layoutRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    // A definition sent while the sim is still loading can be lost for good, so start over with a new one.
+    if (!layout) this._layoutDefinitionId = null;
+    pending.resolve(layout);
+  }
+
+  _finishObject(requestId, result) {
+    const pending = this._objectRequests.get(requestId);
+    if (!pending) return;
+    this._objectRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+
+  _failSceneRequests() {
+    this._layoutDefinitionId = null;
+    this._finishAircraftList?.(null);
+    this._aircraftList = null;
+    for (const [requestId] of this._layoutRequests) this._finishLayout(requestId, null);
+    for (const [requestId] of this._objectRequests) this._finishObject(requestId, null);
+  }
+
+  /**
+   * Runways, taxiways with names, and stands of one airport as the installed scenery defines them.
+   * Resolves null when not connected, unknown, or incomplete by the timeout. Never rejects.
+   */
+  requestAirportLayout(icao, { timeoutMs = 20000 } = {}) {
+    if (!this._handle) return Promise.resolve(null);
+    this._sceneSeq += 1;
+    const requestId = LAYOUT_REQUEST_BASE + (this._sceneSeq % 1000);
+    return new Promise((resolve) => {
+      const pending = { resolve, firstSendId: Infinity, sendId: -1, reader: createLayoutReader(icao, this._sc.FacilityDataType) };
+      pending.timer = setTimeout(() => this._finishLayout(requestId, null), timeoutMs);
+      this._layoutRequests.set(requestId, pending);
+      try {
+        let firstSendId = null;
+        if (this._layoutDefinitionId === null) {
+          this._layoutDefinitionId = LAYOUT_DEFINITION_BASE + this._sceneSeq;
+          firstSendId = defineAirportLayout(this._handle, this._layoutDefinitionId);
+        }
+        pending.sendId = this._handle.requestFacilityData(this._layoutDefinitionId, requestId, icao);
+        pending.firstSendId = firstSendId ?? pending.sendId;
+      } catch {
+        this._finishLayout(requestId, null); // An older protocol has no airport layouts.
+      }
+    });
+  }
+
+  /** Titles of every aircraft model the sim can create, asked once per connection. Empty when it cannot say. */
+  listAircraft({ timeoutMs = 20000 } = {}) {
+    if (!this._handle) return Promise.resolve([]);
+    this._aircraftList ??= new Promise((resolve) => {
+      const titles = new Set();
+      const done = () => {
+        clearTimeout(this._aircraftTimer);
+        this._finishAircraftList = null;
+        if (titles.size === 0) this._aircraftList = null;
+        resolve([...titles]);
+      };
+      this._aircraftTimer = setTimeout(done, timeoutMs);
+      this._finishAircraftList = (recv) => {
+        for (const entry of recv?.simobjectLiveries || []) titles.add(entry.aircraftTitle);
+        if (!recv || recv.entryNumber >= recv.outOf - 1) done();
+      };
+      try {
+        this._handle.enumerateSimObjectsAndLiveries(AIRCRAFT_LIST_REQUEST_ID, this._sc.SimObjectType.AIRCRAFT);
+      } catch {
+        done(); // An older protocol cannot list them.
+      }
+    });
+    return this._aircraftList;
+  }
+
+  /**
+   * Place one parked object, or an aircraft without a pilot, on the ground.
+   * @returns {Promise<{id:number}|{refused:true}|null>} refused when the sim does not have the model.
+   */
+  createObject(title, { lat, lon, heading = 0, aircraft = false }, { timeoutMs = 10000 } = {}) {
+    if (!this._handle) return Promise.resolve(null);
+    this._sceneSeq += 1;
+    const requestId = OBJECT_REQUEST_BASE + this._sceneSeq;
+    return new Promise((resolve) => {
+      const pending = { resolve, sendId: null };
+      pending.timer = setTimeout(() => this._finishObject(requestId, null), timeoutMs);
+      this._objectRequests.set(requestId, pending);
+      try {
+        const position = Object.assign(new this._sc.InitPosition(), { latitude: lat, longitude: lon, heading, onGround: true });
+        const h = this._handle;
+        try {
+          pending.sendId = aircraft
+            ? h.aICreateNonATCAircraftEx1(title, '', 'DISPX', position, requestId)
+            : h.aICreateSimulatedObjectEx1(title, '', position, requestId);
+        } catch { // MSFS 2020
+          pending.sendId = aircraft
+            ? h.aICreateNonATCAircraft(title, 'DISPX', position, requestId)
+            : h.aICreateSimulatedObject(title, position, requestId);
+        }
+      } catch {
+        this._finishObject(requestId, null);
+      }
+    });
+  }
+
+  /** Remove an object this client created. */
+  removeObject(objectId) {
+    try {
+      this._sceneSeq += 1;
+      this._handle?.aIRemoveObject(objectId, OBJECT_REQUEST_BASE + this._sceneSeq);
+    } catch {
+      // The connection is closing; the object goes with it.
+    }
   }
 
   _registerGsx(handle, sc) {
@@ -442,7 +613,7 @@ export class SimConnectClient {
 
     let sc;
     try {
-      sc = await import('node-simconnect');
+      sc = await this._loadSimConnect();
     } catch (err) {
       this._emitStatus('UNAVAILABLE', `node-simconnect not available: ${err.message}`);
       return;
@@ -463,18 +634,34 @@ export class SimConnectClient {
 
     let opened = null;
     let lastErr = null;
-    for (const proto of protocols) {
+    const connect = (proto) => open('DispatchX ACARS', proto.val, options);
+    for (const [i, proto] of protocols.entries()) {
       if (!this._running) return;
       try {
-        opened = await open('DispatchX ACARS', proto.val, options);
+        opened = await connect(proto);
+        // A sim that is still starting accepts the connection but answers too late, which looks the same as
+        // refusing the protocol. Now that it answers, ask for the newer ones again: the oldest has no
+        // airport layouts.
+        for (const newer of protocols.slice(0, i)) {
+          const better = await connect(newer).catch(() => null);
+          if (!better) continue;
+          opened.handle.close();
+          opened = better;
+          break;
+        }
         break;
       } catch (err) {
         lastErr = err;
+        if (err?.code) break; // A network error: the sim is not listening at all yet.
       }
     }
 
-    if (!opened || !this._running) {
-      this._emitStatus('WAITING_FOR_SIM', lastErr ? `SimConnect waiting (${lastErr.message})` : 'SimConnect waiting');
+    if (!this._running) {
+      opened?.handle.close();
+      return;
+    }
+    if (!opened) {
+      this._emitStatus('WAITING_FOR_SIM', lastErr ? `SimConnect waiting (${lastErr.message || lastErr.code})` : 'SimConnect waiting');
       this._scheduleReconnect();
       return;
     }
@@ -516,6 +703,7 @@ export class SimConnectClient {
     this._registerTraffic(handle, sc);
     this._registerFdm(handle, sc);
     this._registerWeather(handle, sc);
+    this._registerScene(handle, sc);
     handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
@@ -603,15 +791,16 @@ export class SimConnectClient {
     });
 
     const handleDisconnect = (reason) => {
-      if (this._handle === handle) {
-        this._handle = null;
-      }
+      // One closing connection reports several times, sometimes after the next one is already open.
+      if (this._handle !== handle) return;
+      this._handle = null;
       this._clearGsxTimers();
       this._gsxState = null;
       this._tankGallons = null;
       this._trafficReady = false;
       this._fdm = null;
       this._failTrafficRequests();
+      this._failSceneRequests();
       this._simName = '';
       if (this._running) {
         this._emitStatus('WAITING_FOR_SIM', reason);

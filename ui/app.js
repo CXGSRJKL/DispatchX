@@ -33,6 +33,8 @@ import { renderFlightsTab } from './flights-tab.js';
 import { renderFuelReleasePanel } from './fuel-release-panel.js';
 import { renderMaintenancePanel } from './maintenance-panel.js';
 import { renderIocPanel } from './ioc-panel.js';
+import { renderNotamBriefing, renderNotamSceneControl } from './notam-view.js';
+import { renderGroundEventsControl } from './ground-events-view.js';
 import { inspectionPending, evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
 import { advanceMaintenance, findReplacementTail, runMaintenanceControl } from '../engine/maintenance-control.js';
 import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage, setHidden } from '../engine/ioc.js';
@@ -1366,6 +1368,8 @@ function renderFuelRelease(release) {
   const rel = release || currentDispatchRelease;
   if (!rel) return;
   renderCargoDoors(document.getElementById('cargo-doors-panel'));
+  renderNotamScene(document.getElementById('notam-scene-panel'));
+  renderGroundEvents(document.getElementById('ground-events-panel'));
   renderFuelReleasePanel(document.getElementById('fuel-release-panel'), {
     release: rel,
     fuelRelease: acars.fuelRelease,
@@ -1380,6 +1384,45 @@ function renderFuelRelease(release) {
       persistState();
     }
   });
+}
+
+/** On/off control for showing NOTAMs in the sim (on unless switched off, remembered here); hidden while the bridge does not offer it. */
+function renderNotamScene(root) {
+  if (!root) return;
+  const scene = acars.notamScene;
+  const key = JSON.stringify([scene, acars.bridgeOnline]);
+  if (root.dataset.key === key) return;
+  root.dataset.key = key;
+  root.hidden = !scene;
+  if (!scene) return;
+  root.innerHTML = renderNotamSceneControl(scene, { bridgeOnline: acars.bridgeOnline });
+  root.querySelector('#notam-scene-enabled').addEventListener('change', (e) => {
+    state.pilot.notamScene = e.target.checked;
+    persistState();
+    postToBridge('/api/notam-scene', { enabled: e.target.checked, notams: ui.pulledSimBrief?.notams }).catch((err) => showToast(err.message));
+  });
+}
+
+/** Random ground events: on unless switched off (remembered here), status, and a test button. */
+function renderGroundEvents(root) {
+  if (!root) return;
+  const events = acars.groundEvents;
+  const connected = acars.simStatus?.status === 'CONNECTED';
+  const key = JSON.stringify([events, acars.bridgeOnline, connected, state.pilot.iocEvents]);
+  if (root.dataset.key === key) return;
+  const chosen = root.querySelector('#ground-event-kind')?.value;
+  root.dataset.key = key;
+  root.hidden = !events;
+  if (!events) return;
+  root.innerHTML = renderGroundEventsControl(events, { bridgeOnline: acars.bridgeOnline, connected, frequency: normalizeIocEventFrequency(state.pilot.iocEvents), chosen });
+  const send = (body) => postToBridge('/api/ground-events', { ...body, notams: ui.pulledSimBrief?.notams }).catch((err) => showToast(err.message));
+  root.querySelector('#ground-events-enabled').addEventListener('change', (e) => {
+    state.pilot.groundEvents = e.target.checked;
+    persistState();
+    send({ enabled: e.target.checked });
+  });
+  root.querySelector('#btn-ground-event-test')?.addEventListener('click', () => send({ trigger: root.querySelector('#ground-event-kind').value }));
+  root.querySelector('#btn-ground-event-clear')?.addEventListener('click', () => send({ clear: true }));
 }
 
 function renderCargoDoors(root) {
@@ -1507,6 +1550,7 @@ function renderAcarsPanelContent(release) {
           aiDecisions: Boolean(state.pilot.aiDecisions),
           trafficAwareOps: state.pilot.trafficAwareOps !== false,
           weatherAwareOps: state.pilot.weatherAwareOps !== false,
+          notams: ui.pulledSimBrief?.notams,
           openDefects: activeOpenDefects(rel.aircraft.reg),
           remainingDutyMin: pairingRemainingDutyMin(pairingCtx),
           aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
@@ -1856,6 +1900,9 @@ function renderDispatchTab() {
       </div>
       ${pulledSbHtml}
     </div>
+    ${renderNotamBriefing(sb, { orig: release.origIcao, dest: release.destIcao })}
+    <div id="notam-scene-panel" class="card" style="margin-bottom:16px;" hidden></div>
+    <div id="ground-events-panel" class="card" style="margin-bottom:16px;" hidden></div>
 
     ${noServiceable ? `<div class="card" style="margin-bottom:16px;border-left:4px solid var(--danger);"><span class="badge badge-danger">NO SERVICEABLE AIRCRAFT AT ${esc(activeTail.currentStation)}</span> <span class="muted">Maintenance Control could not find a dispatchable replacement. ACARS arming and fuel release are blocked.</span></div>` : ''}
     <div id="ops-inbox-panel" class="card" style="margin-bottom:16px;"></div>
@@ -2894,6 +2941,20 @@ function handleAcarsPayload(payload) {
     const wantAuto = state.pilot.autoCloseCargoDoors !== false;
     if (payload.doors.auto !== wantAuto) postToBridge('/api/gsx/doors', { auto: wantAuto }).catch(() => {});
     renderCargoDoors(document.getElementById('cargo-doors-panel'));
+  }
+  if (payload.notamScene) {
+    acars.notamScene = payload.notamScene;
+    // The bridge starts with it off, so send the saved choice; on unless the pilot switched it off.
+    const want = state.pilot.notamScene !== false;
+    if (payload.notamScene.enabled !== want) postToBridge('/api/notam-scene', { enabled: want, notams: ui.pulledSimBrief?.notams }).catch(() => {});
+    renderNotamScene(document.getElementById('notam-scene-panel'));
+  }
+  if (payload.groundEvents) {
+    acars.groundEvents = payload.groundEvents;
+    // The bridge forgets the tickbox when it restarts, so send the saved choice back.
+    const want = state.pilot.groundEvents !== false;
+    if (payload.groundEvents.enabled !== want) postToBridge('/api/ground-events', { enabled: want, notams: ui.pulledSimBrief?.notams }).catch(() => {});
+    renderGroundEvents(document.getElementById('ground-events-panel'));
   }
   if (Array.isArray(payload.ioc?.messages) && payload.ioc.messages.length > 0) {
     postOpsMessages(payload.ioc.messages);

@@ -1,0 +1,2 @@
+# The sim checks these files by exact size, so line endings must never be converted.
+msfs/** -text

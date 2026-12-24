@@ -26,7 +26,7 @@ Responses are cached for 15 minutes (`refresh=1` bypasses the cache). Real retur
 
 ### Flying a roster
 1. **My Roster** → bid a pairing → **Open Dispatch Release**.
-2. **Dispatch on SimBrief** to build the OFP (optionally pull it back with your SimBrief username/pilot ID in *Fleet & Settings*).
+2. **Dispatch on SimBrief** to build the OFP (optionally pull it back with your SimBrief username/pilot ID in *Fleet & Settings*). Pulling it also shows the real **NOTAMs** for departure, destination and alternate: closures, cranes, works and restrictions first, everything else folded away. They are as old as the OFP; for simulation only.
 3. Load the aircraft in MSFS 2024 and press **Arm ACARS**. OOOI (OUT/OFF/ON/IN) is captured over SimConnect; at IN a PIREP is logged, hours/rank/stamps/tail location update, and the career is saved.
 
 **No sim?** Use **Run 30s Demo Flight** (or `npm run demo`).
@@ -200,7 +200,7 @@ The runtime **never** fetches prices or catalogues over the network. SimConnect 
 
 ### Traffic-aware congestion
 
-When **Traffic-aware congestion events** is on (Settings, default on), the bridge reads the other aircraft the simulator knows about through SimConnect. That includes default AI traffic, FSLTL, BeyondATC and SayIntentions.AI. The bridge only reads them: it never creates, moves or removes aircraft. SimConnect only sees aircraft within 200 km of you.
+When **Traffic-aware congestion events** is on (Settings, default on), the bridge reads the other aircraft the simulator knows about through SimConnect. That includes default AI traffic, FSLTL, BeyondATC and SayIntentions.AI. This feature only reads them: it never creates, moves or removes aircraft. SimConnect only sees aircraft within 200 km of you.
 
 - **At arm:** the bridge counts parked, taxiing and inbound aircraft at the origin and rates it QUIET, NORMAL, BUSY or VERY BUSY. Gate conflicts follow the parked count, and ATFM slot delays follow taxiing plus inbound. The multipliers are ×0.4, ×1, ×1.6 and ×2.2, combined with any Jev multiplier and clamped to 0.25–3. The per-flight event budget still applies, so busy traffic changes which events you get, not how many. The origin picture is saved per flight in `traffic-arm.json`, so re-arming gives the same schedule.
 - **On arrival:** holding is armed at 2.2× its budgeted rate. When it comes due within 140 km of the destination, it is kept with probability (destination multiplier ÷ 2.2), so its expected rate is the base rate × the destination multiplier. If the destination can't be seen, it keeps the base rate.
@@ -245,6 +245,39 @@ Every ACARS-tracked flight is reviewed the way an airline's flight-data programm
 
 The limits are DispatchX simulation defaults based on public references, not any airline's FDM programme. They haven't been checked against the live sim yet.
 
+### NOTAMs in the sim (experimental)
+
+**Show NOTAM closures and cranes in the sim** on *Dispatch Release* is on by default. After you pull the OFP, near the departure, destination or alternate, DispatchX asks the sim for that airport's own layout and places objects there. Untick the box to switch it off; DispatchX remembers your choice.
+
+- **What is shown:** closed taxiway sections, whole taxiways, runways and stands, plus cranes and works that have coordinates or a distance from a threshold. Only notices active at the OFP's departure or arrival time are used.
+- **Side taxiways:** one that joins the closed part gets its own barrier row. One that continues on the other side is left open, because traffic may still cross there; the panel says so.
+- **Work sites:** a closure with works also gets machines, materials, a crew, and floodlight towers that light the whole closed part at night.
+- **Barricades:** link or copy the folder `msfs/dispatchx-barricades` into the sim's `Community` folder, then restart the sim. Closures then get orange and white low-profile barricades with red lamps and flags, and the floodlight towers, excavator, mobile crane, yellow airside vehicles, materials and crew. Without it, GSX Pro's yellow cordon is used; without GSX as well, only the vehicles appear. `npm run build:barricades` rebuilds the folder after a change to the model.
+- **Other models:** the bulldozer that comes with MSFS 2024. Most of the sim's own trucks and cars are not used: it creates them without an error and then drops them 800 ft below the ground.
+- **What is left out:** notices whose place is not fully clear from the text, taxiways the scenery does not name, the runway your OFP plans to use, and any spot too close to open pavement. The panel lists each one with the reason.
+- **Your aircraft:** nothing is placed within 150 m of it. Objects appear within 12 km of the airport and below 6,000 ft above ground, and go when you are 20 km away or untick the box.
+- **Frame rate:** at most 100 objects are placed. A test at VHHH at night with 44 objects, 12 of them floodlight towers, stayed at 30 fps, the limit set on that PC (RTX 4070). Graphics load rose from about 50 % to 54 %, nearly all of it from the lights.
+- **Checked so far:** a taxiway closure at VHHH in the live sim, with the barricades, floodlights, work-site models, airside vehicles and mobile crane. Not yet checked in the sim: whether the vehicles' roof lights flash, cranes and works given by coordinates, stands and runways, and whether hitting an object can damage your aircraft.
+
+### Random ground events in the sim (experimental)
+
+**Random ground events in the sim** on *Dispatch Release* is on by default. Untick the box to switch it off; DispatchX remembers your choice. DispatchX rolls once when you arm a flight. At most one event happens per flight, and you only learn about it from the Ops inbox.
+
+| Event | What happens |
+|---|---|
+| Broken-down airliner | Stands on your likely taxi route, with a tug, a follow-me car and a crew. Before departure or after landing, for 6, 12 or 20 minutes. |
+| Disabled aircraft on the landing runway | Announced about 80 km out, on the runway your OFP plans. Clears after 12, 22 or 35 minutes; hold, use another runway or divert. |
+| Surprise closure | A late NOTAM in cruise closes a taxiway section at the destination, with the same barricades and work site as a real one. |
+
+- **How often:** 5, 10 or 25 flights in 100, following *Fleet & Settings → IOC events* (Realistic, Normal, Frequent). **Off** there means none.
+- **Always a way round:** a taxiway is only blocked when every stand and runway end that could be reached before can still be reached. Closures in the real NOTAMs count too.
+- **Your aircraft:** a stranded aircraft is never placed within 250 m of you, nor on a runway you are lined up on or within 3 NM of landing on.
+- **Jev:** when the Jev layer is on, it also shifts the odds and severity of these three events. It never chooses the place.
+- **Test it:** pick an event and press **Trigger one now**; **Clear it now** takes it away.
+- **Needs:** the FSLTL traffic models for the airliner. The closure needs no extra models beyond those in the section above.
+- **Limits:** ATC, in the sim or from an add-on, does not know about these events, and AI traffic may drive through them. Whether hitting one damages your aircraft is not checked.
+- **Checked so far:** at VHHH in the live sim all three events were placed, read back from the sim and removed again; the disabled aircraft on the runway was also seen. Not yet tried: a whole flight with an event.
+
 ### Career modes
 
 *Fleet & Settings → Career mode*:
@@ -264,7 +297,7 @@ Switching modes keeps your data: moving to shared mode adopts the career of the 
 - Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
 - Request bodies are limited to 8 MB.
 
-Main endpoints: `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
+Main endpoints: `POST /api/notam-scene`, `POST /api/ground-events`, `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
 
 IOC SSE: the common payload now includes `ioc: { events, messages, fired, leak }`, and newly fired events are also broadcast as a named `ioc` SSE event. `/api/ioc/test-event` is a practice endpoint available only when the simulator is not connected; `/api/ioc/ack` marks messages read.
 

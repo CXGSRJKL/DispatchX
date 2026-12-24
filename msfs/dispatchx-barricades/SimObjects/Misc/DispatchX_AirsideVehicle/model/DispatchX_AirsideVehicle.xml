@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModelInfo version="1.1" guid="{70c0d01d-9d01-45bb-a93d-e45bd4df1fef}">
+  <LODS>
+    <LOD minSize="8" ModelFile="DispatchX_AirsideVehicle_LOD0.gltf"/>
+    <LOD minSize="0" ModelFile="DispatchX_AirsideVehicle_LOD1.gltf"/>
+  </LODS>
+</ModelInfo>

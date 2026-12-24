@@ -115,6 +115,7 @@ export function createDefaultCareerState(defaultDateStr, profile) {
       aiDecisions: false,
       trafficAwareOps: true,
       weatherAwareOps: true,
+      groundEvents: false,
       jevApiKey: '',
       liveScheduleScope: 'a21n',
       autoFileAcarsPirep: true,
