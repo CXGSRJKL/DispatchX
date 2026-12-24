@@ -247,7 +247,7 @@ The limits are DispatchX simulation defaults based on public references, not any
 
 ### NOTAMs in the sim (experimental)
 
-After pulling the OFP, tick **Show NOTAM closures and cranes in the sim** on *Dispatch Release*. Near the departure, destination or alternate, DispatchX asks the sim for that airport's own layout and places objects there. It is off each time the bridge starts.
+**Show NOTAM closures and cranes in the sim** on *Dispatch Release* is on by default. After you pull the OFP, near the departure, destination or alternate, DispatchX asks the sim for that airport's own layout and places objects there. Untick the box to switch it off; DispatchX remembers your choice.
 
 - **What is shown:** closed taxiway sections, whole taxiways, runways and stands, plus cranes and works that have coordinates or a distance from a threshold. Only notices active at the OFP's departure or arrival time are used.
 - **Side taxiways:** one that joins the closed part gets its own barrier row. One that continues on the other side is left open, because traffic may still cross there; the panel says so.
@@ -261,7 +261,7 @@ After pulling the OFP, tick **Show NOTAM closures and cranes in the sim** on *Di
 
 ### Random ground events in the sim (experimental)
 
-Tick **Random ground events in the sim** on *Dispatch Release*. DispatchX then rolls once when you arm a flight. At most one event happens per flight, and you only learn about it from the Ops inbox.
+**Random ground events in the sim** on *Dispatch Release* is on by default. Untick the box to switch it off; DispatchX remembers your choice. DispatchX rolls once when you arm a flight. At most one event happens per flight, and you only learn about it from the Ops inbox.
 
 | Event | What happens |
 |---|---|

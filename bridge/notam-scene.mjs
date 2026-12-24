@@ -1,7 +1,7 @@
 /**
  * Shows the closures and cranes of the pulled NOTAM briefing in the sim: picks the briefing airport
  * the aircraft is near, asks the sim for its layout, places the objects and takes them away again.
- * Off until the pilot switches it on. It only ever removes objects it created itself.
+ * Off until the page switches it on (its default). It only ever removes objects it created itself.
  */
 import { toLocal } from '../engine/airport-network.js';
 import { buildNotamScene } from '../engine/notam-scene.js';

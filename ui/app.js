@@ -1386,7 +1386,7 @@ function renderFuelRelease(release) {
   });
 }
 
-/** On/off control for showing NOTAMs in the sim; hidden while the bridge does not offer it. */
+/** On/off control for showing NOTAMs in the sim (on unless switched off, remembered here); hidden while the bridge does not offer it. */
 function renderNotamScene(root) {
   if (!root) return;
   const scene = acars.notamScene;
@@ -1397,11 +1397,13 @@ function renderNotamScene(root) {
   if (!scene) return;
   root.innerHTML = renderNotamSceneControl(scene, { bridgeOnline: acars.bridgeOnline });
   root.querySelector('#notam-scene-enabled').addEventListener('change', (e) => {
+    state.pilot.notamScene = e.target.checked;
+    persistState();
     postToBridge('/api/notam-scene', { enabled: e.target.checked, notams: ui.pulledSimBrief?.notams }).catch((err) => showToast(err.message));
   });
 }
 
-/** Random ground events: on/off (remembered here), status, and a test button. */
+/** Random ground events: on unless switched off (remembered here), status, and a test button. */
 function renderGroundEvents(root) {
   if (!root) return;
   const events = acars.groundEvents;
@@ -2942,12 +2944,15 @@ function handleAcarsPayload(payload) {
   }
   if (payload.notamScene) {
     acars.notamScene = payload.notamScene;
+    // The bridge starts with it off, so send the saved choice; on unless the pilot switched it off.
+    const want = state.pilot.notamScene !== false;
+    if (payload.notamScene.enabled !== want) postToBridge('/api/notam-scene', { enabled: want, notams: ui.pulledSimBrief?.notams }).catch(() => {});
     renderNotamScene(document.getElementById('notam-scene-panel'));
   }
   if (payload.groundEvents) {
     acars.groundEvents = payload.groundEvents;
     // The bridge forgets the tickbox when it restarts, so send the saved choice back.
-    const want = Boolean(state.pilot.groundEvents);
+    const want = state.pilot.groundEvents !== false;
     if (payload.groundEvents.enabled !== want) postToBridge('/api/ground-events', { enabled: want, notams: ui.pulledSimBrief?.notams }).catch(() => {});
     renderGroundEvents(document.getElementById('ground-events-panel'));
   }
