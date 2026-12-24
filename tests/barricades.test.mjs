@@ -25,7 +25,27 @@ test('closures ask for the barricade by the title in its sim.cfg', () => {
   const titles = [...files].filter(([name]) => name.endsWith('sim.cfg')).map(([, bytes]) => /^title=(.+?)\r?$/m.exec(bytes.toString())[1]);
   assert.deepEqual(titles, OBJECT_TITLES);
   const asked = Object.values(SCENE_MODELS).flat().filter((t) => t.startsWith('DispatchX'));
-  assert.deepEqual([...asked].sort(), [...OBJECT_TITLES].sort(), 'every model is used and every name exists');
+  assert.deepEqual([...new Set(asked)].sort(), [...OBJECT_TITLES].sort(), 'every model is used and every name exists');
+});
+
+test('no closure or event uses a stock vehicle that the sim drops below the ground', () => {
+  // Measured in MSFS 2024: created without an error, then 800 ft underground after two seconds.
+  const sinks = /^(ASO_(Operation_Truck|TruckFacility|CarFacillity|TruckUtility)|Microsoft_Truck_)/;
+  assert.deepEqual(Object.values(SCENE_MODELS).flat().filter((t) => sinks.test(t)), []);
+  assert.equal(SCENE_MODELS.VEHICLE[0], 'DispatchX Airside Vehicle');
+  assert.equal(SCENE_MODELS.CRANE[0], 'DispatchX Mobile Crane');
+});
+
+test('only the airside vehicle is set up to drive, and only its roof light flashes', () => {
+  const config = (name) => find(`${name}/sim.cfg`).toString();
+  assert.match(config('DispatchX_AirsideVehicle'), /\[WAYPOINT\][^]*wheel_radius=1\.25\r\n[^]*max_speed_mph=60/);
+  for (const name of ['DispatchX_Crane', 'DispatchX_Excavator', 'DispatchX_Barricade']) {
+    assert.match(config(name), /max_speed_mph=5\r/);
+    assert.doesNotMatch(config(name), /WAYPOINT/);
+  }
+  const flashing = [...files].filter(([n]) => n.endsWith('LOD0.gltf')).flatMap(([, bytes]) => JSON.parse(bytes.toString()).nodes)
+    .filter((n) => n.extensions.ASOBO_street_light?.flash_frequency).map((n) => n.name);
+  assert.deepEqual(flashing, ['DispatchX_AirsideVehicle_Beacon']);
 });
 
 for (const [name] of [...files].filter(([n]) => n.endsWith('.gltf'))) {
@@ -59,7 +79,10 @@ for (const [name] of [...files].filter(([n]) => n.endsWith('.gltf'))) {
     }
     const box = gltf.asset.extensions.ASOBO_asset_optimized;
     assert.deepEqual([box.BoundingBoxMin, box.BoundingBoxMax], [low, high]);
-    assert.ok(Math.abs(low[1]) < 1e-6 && high[1] < 9);
+    assert.ok(Math.abs(low[1]) < 1e-6 && high[1] < (name.includes('Crane') ? 23 : 9));
+    if (name.includes('AirsideVehicle')) assert.ok(Math.max(high[0], -low[0]) < 1.2 && Math.max(high[2], -low[2]) < 3, 'the size of a real car, centred on its position');
+    // The boom stays above the crane's own footprint, so it cannot hang over an open taxiway.
+    if (name.includes('Crane')) assert.ok(Math.max(high[0], -low[0], high[2], -low[2]) <= 5, 'inside the space kept free for a crane');
     if (!name.includes('Barricade')) return;
     assert.ok(high[2] - low[2] > 4.7 && high[2] - low[2] <= 5.001, 'fits the 5 m spacing of a row');
     assert.ok(high[0] - low[0] < 0.6);

@@ -1,5 +1,5 @@
 /**
- * Builds the MSFS 2024 package with the barricades and work-site objects used for NOTAM closures.
+ * Builds the MSFS 2024 package with the barricades, vehicles and work-site objects used for NOTAM closures.
  *
  *   node tools/build-barricades.mjs [output folder]     default: msfs/dispatchx-barricades
  *
@@ -30,6 +30,12 @@ const MATERIALS = {
   orangeFlag: plastic([0.88, 0.075, 0.015], 0.9),
   whiteFlag: plastic([0.78, 0.78, 0.78], 0.9),
   machine: plastic([0.8, 0.36, 0.008], 0.45),
+  airsideYellow: plastic([0.88, 0.5, 0.008], 0.3),
+  checkBlack: plastic([0.012, 0.012, 0.012], 0.35),
+  checkWhite: plastic([0.8, 0.8, 0.8], 0.35),
+  headlamp: plastic([0.6, 0.62, 0.64], 0.1),
+  tailLamp: plastic([0.35, 0.006, 0.006], 0.2),
+  amberLens: { ...plastic([0.8, 0.28, 0.005], 0.2), emissiveFactor: [500, 170, 4], extensions: { ASOBO_material_emissive: {} } },
   steel: plastic([0.09, 0.095, 0.1], 0.6),
   glass: plastic([0.015, 0.02, 0.025], 0.08),
   concrete: plastic([0.42, 0.41, 0.38], 0.9),
@@ -332,6 +338,174 @@ function buildCrew(mesh, detailed) {
   addWorker(mesh, [0.2, -1.1], 0.2, 0, 'helmet', detailed);
 }
 
+/** Value at `z` on a line through [z, value] points, sorted by z. */
+function lineAt(points, z) {
+  const i = Math.max(1, Math.min(points.length - 1, points.findIndex(([at]) => at >= z)));
+  const [[z0, v0], [z1, v1]] = [points[i - 1], points[i]];
+  return v0 + (v1 - v0) * Math.max(0, Math.min(1, (z - z0) / (z1 - z0)));
+}
+
+const WHEEL_R = 0.38;
+const ARCH_R = 0.45;
+const SILL = 0.42;
+const AXLES = [-1.5, 1.55];
+const HOOD = [[-2.55, 1.02], [-2.4, 1.1], [1, 1.12], [2.2, 1.02], [2.5, 0.88]];
+const HALF_WIDTH = [[-2.55, 0.86], [-2.3, 0.93], [1.95, 0.93], [2.5, 0.8]];
+
+/** Airport operations car in yellow with a chequered band and amber roof lights, front towards +z. */
+function buildAirsideVehicle({ face, box, tube, beam }, detailed) {
+  const sides = detailed ? 20 : 8;
+  // Lower body: slices from back to front, with the wheel arches cut into the underside.
+  const steps = detailed ? 10 : 4;
+  const low = Math.asin((SILL - WHEEL_R) / ARCH_R);
+  const arches = AXLES.flatMap((axle) => Array.from({ length: steps + 1 }, (_, i) => {
+    const a = Math.PI - low - ((Math.PI - 2 * low) * i) / steps;
+    return [axle + Math.cos(a) * ARCH_R, WHEEL_R + Math.sin(a) * ARCH_R];
+  }));
+  const plain = [...HOOD, ...HALF_WIDTH].map(([z]) => z).filter((z) => AXLES.every((axle) => Math.abs(z - axle) > ARCH_R));
+  const slices = [...new Set(plain)].map((z) => [z, SILL]).concat(arches).sort((a, b) => a[0] - b[0])
+    .map(([z, under]) => ({ z, under, top: lineAt(HOOD, z), half: lineAt(HALF_WIDTH, z) }));
+  slices.slice(1).forEach((b, i) => {
+    const a = slices[i];
+    for (const x of [-1, 1]) {
+      face('airsideYellow', [[x * a.half, a.under, a.z], [x * b.half, b.under, b.z], [x * b.half, b.top, b.z], [x * a.half, a.top, a.z]], unit([x * (b.z - a.z), 0, a.half - b.half]));
+    }
+    face('airsideYellow', [[-a.half, a.top, a.z], [a.half, a.top, a.z], [b.half, b.top, b.z], [-b.half, b.top, b.z]], unit([0, b.z - a.z, a.top - b.top]));
+    face('rubber', [[-a.half, a.under, a.z], [a.half, a.under, a.z], [b.half, b.under, b.z], [-b.half, b.under, b.z]], unit([0, a.z - b.z, b.under - a.under]));
+  });
+  for (const [s, out] of [[slices[0], -1], [slices.at(-1), 1]]) {
+    face('airsideYellow', [[-s.half, s.under, s.z], [s.half, s.under, s.z], [s.half, s.top, s.z], [-s.half, s.top, s.z]], [0, 0, out]);
+  }
+  for (const z of AXLES) {
+    box('rubber', [-0.6, 0.6], [0.24, 0.8], [z - 0.12, z + 0.12]);
+    for (const x of [-1, 1]) {
+      tube('rubber', [x * 0.66, WHEEL_R, z], [x * 0.9, WHEEL_R, z], WHEEL_R, WHEEL_R, sides);
+      tube('whiteBody', [x * 0.9, WHEEL_R, z], [x * 0.908, WHEEL_R, z], 0.23, 0.22, sides);
+      if (detailed) for (let i = 0; i < 5; i += 1) {
+        const a = (i / 5) * 2 * Math.PI;
+        tube('steel', [x * 0.908, WHEEL_R + Math.cos(a) * 0.15, z + Math.sin(a) * 0.15], [x * 0.911, WHEEL_R + Math.cos(a) * 0.15, z + Math.sin(a) * 0.15], 0.045, 0.045, 8);
+      }
+    }
+  }
+
+  // Cabin: dark glass all round, held by yellow pillars and a yellow roof.
+  const [base, roof] = [{ y: 1.1, x: 0.88, back: -2.42, front: 1.05 }, { y: 1.78, x: 0.72, back: -2.18, front: 0.25 }];
+  const at = (level, x, z) => [x * level.x, level.y, z];
+  for (const x of [-1, 1]) {
+    face('glass', [at(base, x, base.back), at(base, x, base.front), at(roof, x, roof.front), at(roof, x, roof.back)], unit([x * (roof.y - base.y), base.x - roof.x, 0]));
+    const pillar = (from, to, w) => beam('airsideYellow', at(base, x, from), at(roof, x, to), 0.05, w);
+    pillar(base.front, roof.front, 0.07);
+    pillar(0.02, -0.08, 0.08);
+    pillar(-1.08, -1.08, 0.1);
+    // Solid corner behind the last side window.
+    const push = (p) => [p[0] + x * 0.006, p[1], p[2]];
+    face('airsideYellow', [at(base, x, base.back), at(base, x, -1.95), at(roof, x, -1.85), at(roof, x, roof.back)].map(push), unit([x * (roof.y - base.y), base.x - roof.x, 0]));
+    beam('airsideYellow', at(base, x * 0.98, base.back), at(roof, x * 0.98, roof.back), 0.07, 0.07);
+    beam('airsideYellow', at(roof, x, roof.back), at(roof, x, roof.front), 0.06, 0.06);
+  }
+  for (const [end, out] of [['front', 1], ['back', -1]]) {
+    const n = unit([0, Math.abs(base[end] - roof[end]), out * (roof.y - base.y)]);
+    face('glass', [at(base, -1, base[end]), at(base, 1, base[end]), at(roof, 1, roof[end]), at(roof, -1, roof[end])], n);
+    beam('airsideYellow', at(roof, -1, roof[end]), at(roof, 1, roof[end]), 0.06, 0.06);
+  }
+  box('airsideYellow', [-roof.x, roof.x], [roof.y, roof.y + 0.05], [roof.back, roof.front]);
+
+  // Chequered band along both sides.
+  const [cell, first, columns] = [0.09, -2.25, 46];
+  for (const x of [-1, 1]) for (let row = 0; row < 2; row += 1) for (let i = 0; i < columns; i += 1) {
+    const [z0, y0] = [first + i * cell, 0.86 + row * cell];
+    face((i + row) % 2 ? 'checkWhite' : 'checkBlack', [[x * 0.935, y0, z0], [x * 0.935, y0, z0 + cell], [x * 0.935, y0 + cell, z0 + cell], [x * 0.935, y0 + cell, z0]], [x, 0, 0]);
+  }
+
+  // Bumpers, grille, lamps and mirrors.
+  box('rubber', [-0.84, 0.84], [0.36, 0.62], [2.46, 2.62]);
+  box('rubber', [-0.88, 0.88], [0.38, 0.62], [-2.68, -2.5]);
+  box('checkBlack', [-0.45, 0.45], [0.66, 0.84], [2.48, 2.52]);
+  for (const x of [-1, 1]) {
+    const across = (a, b) => [Math.min(x * a, x * b), Math.max(x * a, x * b)];
+    box('headlamp', across(0.5, 0.78), [0.69, 0.83], [2.4, 2.53]);
+    box('tailLamp', across(0.7, 0.88), [0.72, 0.98], [-2.58, -2.45]);
+    box('checkBlack', across(0.92, 1.1), [1.12, 1.27], [0.72, 0.82]);
+    beam('rubber', [x * 0.97, 0.36, -0.95], [x * 0.97, 0.36, 1], 0.12, 0.05);
+  }
+
+  // Roof lights: an amber bar behind the windscreen.
+  box('steel', [-0.62, 0.62], [1.87, 1.92], [-0.24, 0]);
+  for (const x of [-1, 1]) box('amberLens', [Math.min(x * 0.2, x * 0.62), Math.max(x * 0.2, x * 0.62)], [1.92, 2.03], [-0.23, -0.01]);
+  box('checkBlack', [-0.2, 0.2], [1.92, 2.02], [-0.22, -0.02]);
+  for (const x of [-0.45, 0.45]) box('steel', [x - 0.03, x + 0.03], [1.8, 1.88], [-0.16, -0.08]);
+
+  // Front guard bars and the roof rack.
+  const bar = (a, b, r = 0.03) => tube('steel', a, b, r, r, detailed ? 8 : 4);
+  for (const x of [-0.42, 0.42]) bar([x, 0.45, 2.68], [x, 1.02, 2.68]);
+  for (const y of [0.72, 1.02]) bar([-0.68, y, 2.68], [0.68, y, 2.68]);
+  for (const x of [-0.62, 0.62]) bar([x, 1.92, -2.05], [x, 1.92, -0.45], 0.022);
+  for (const z of [-2.05, -1.65, -1.25, -0.85, -0.45]) bar([-0.62, 1.92, z], [0.62, 1.92, z], 0.018);
+  for (const x of [-0.62, 0.62]) for (const z of [-2.05, -0.45]) bar([x, 1.8, z], [x, 1.92, z], 0.02);
+  if (!detailed) return;
+  for (const x of [-1, 1]) {
+    for (const z of [0.88, -0.03, -1.03]) beam('checkBlack', [x * 0.931, 0.45, z], [x * 0.931, 1.1, z], 0.01, 0.012);
+    for (const z of [0.12, -0.88]) beam('checkBlack', [x * 0.94, 0.8, z], [x * 0.94, 0.8, z + 0.17], 0.03, 0.03);
+    tube('steel', [x * 0.24, 0.86, 2.7], [x * 0.24, 0.86, 2.78], 0.08, 0.1, 14);
+    tube('headlamp', [x * 0.24, 0.86, 2.78], [x * 0.24, 0.86, 2.785], 0.09, 0.09, 14);
+  }
+  tube('rubber', [0.5, 1.82, -2.12], [0.5, 2.55, -2.3], 0.008, 0.004, 5);
+}
+
+const BOOM_FOOT = [0, 2.75, -2.7];
+const BOOM_TIP = [0, 22, 3.9];
+
+/** Four-axle mobile crane on its outriggers with the boom up, front towards +z. */
+function buildCrane({ box, tube, beam }, detailed) {
+  const sides = detailed ? 16 : 8;
+  box('steel', [-0.55, 0.55], [0.75, 1.25], [-4.7, 4.5]);
+  box('machine', [-1.28, 1.28], [1.25, 1.5], [-4.75, 3.05]);
+  for (const z of [-3.75, -2.4, 1.35, 2.7]) {
+    beam('steel', [-0.9, 0.58, z], [0.9, 0.58, z], 0.2, 0.2);
+    for (const x of [-1, 1]) {
+      tube('rubber', [x * 0.9, 0.58, z], [x * 1.27, 0.58, z], 0.58, 0.58, sides);
+      tube('whiteBody', [x * 1.27, 0.58, z], [x * 1.28, 0.58, z], 0.32, 0.3, sides);
+      if (detailed) tube('steel', [x * 1.28, 0.58, z], [x * 1.31, 0.58, z], 0.13, 0.11, 10);
+    }
+  }
+  // Driver's cab at the front.
+  box('machine', [-1.28, 1.28], [0.55, 1.65], [3.35, 4.8]);
+  box('glass', [-1.22, 1.22], [1.65, 2.45], [3.45, 4.74]);
+  box('machine', [-1.28, 1.28], [2.45, 2.56], [3.35, 4.8]);
+  for (const x of [-1.23, 1.23]) for (const z of [3.42, 4.73]) beam('machine', [x, 1.6, z], [x, 2.5, z], 0.1, 0.1);
+  box('rubber', [-1.29, 1.29], [0.42, 0.7], [4.7, 4.88]);
+  for (const x of [-0.95, 0.95]) box('headlamp', [x - 0.2, x + 0.2], [0.75, 0.92], [4.72, 4.83]);
+  for (const x of [-1, 1]) box('tailLamp', [x - 0.15, x + 0.15], [1.0, 1.15], [-4.82, -4.7]);
+  // Outriggers: the crane is working, so its legs are out.
+  for (const z of [-4.35, 0.2]) {
+    beam('machine', [-2.6, 0.95, z], [2.6, 0.95, z], 0.26, 0.26);
+    for (const x of [-2.5, 2.5]) {
+      tube('steel', [x, 0.1, z], [x, 1.15, z], 0.08, 0.1, sides);
+      box('timber', [x - 0.3, x + 0.3], [0, 0.1], [z - 0.3, z + 0.3]);
+    }
+  }
+  // Turning upper part with the operator's cab and counterweight.
+  tube('steel', [0, 1.5, -1.2], [0, 1.72, -1.2], 0.85, 0.85, sides);
+  box('machine', [-0.6, 1.15], [1.72, 2.45], [-3.3, -0.2]);
+  for (const x of [-0.42, 0.42]) box('machine', [x - 0.07, x + 0.07], [2.45, 3], [-3.05, -2.2]);
+  box('steel', [-1.25, 1.25], [1.72, 2.7], [-4.3, -3.3]);
+  box('machine', [-1.3, -0.62], [1.72, 2.05], [-1.7, -0.1]);
+  box('glass', [-1.28, -0.64], [2.05, 2.95], [-1.65, -0.12]);
+  box('machine', [-1.3, -0.62], [2.95, 3.03], [-1.7, -0.08]);
+
+  const on = (share) => BOOM_FOOT.map((c, k) => c + (BOOM_TIP[k] - c) * share);
+  [[0, 0.4, 0.62], [0.38, 0.72, 0.5], [0.7, 1, 0.38]].forEach(([a, b, w]) => beam('machine', on(a), on(b), w, w * 1.25));
+  tube('steel', [0, 1.9, -0.45], on(0.26), 0.14, 0.09, sides);
+  // Boom head with its hook, and a red lamp on top.
+  const [, tipY, tipZ] = BOOM_TIP;
+  box('steel', [-0.24, 0.24], [tipY - 0.35, tipY + 0.2], [tipZ - 0.3, tipZ + 0.62]);
+  for (const x of [-0.1, 0.1]) tube('rubber', [x, 9.6, tipZ + 0.5], [x, tipY - 0.3, tipZ + 0.5], 0.015, 0.015, 4);
+  box('orangeBody', [-0.2, 0.2], [9, 9.6], [tipZ + 0.32, tipZ + 0.68]);
+  tube('steel', [0, 8.6, tipZ + 0.5], [0, 9, tipZ + 0.5], 0.07, 0.05, 6);
+  tube('lampBase', [0, tipY + 0.2, tipZ], [0, tipY + 0.28, tipZ], 0.09, 0.09, sides);
+  tube('lampLens', [0, tipY + 0.28, tipZ], [0, tipY + 0.46, tipZ], 0.08, 0.06, sides);
+}
+
 /** Turn that points a light from straight ahead (+z) by `yaw` sideways and `down` towards the ground. */
 function lightTurn(yawDeg, downDeg) {
   const [y, p] = [yawDeg, downDeg].map((d) => (d * Math.PI) / 360);
@@ -348,7 +522,11 @@ const OBJECTS = [
     lights: [-1, 1].map((side) => ({ name: side < 0 ? 'Flood_L' : 'Flood_R', at: [side * 0.6, MAST_TOP - 0.1, 0.25], rotation: lightTurn(side * 50, 16), color: [1, 0.93, 0.82], cone: 120, intensity: 3500 })) },
   { name: 'DispatchX_Excavator', title: 'DispatchX Excavator', build: buildExcavator, lights: [] },
   { name: 'DispatchX_Materials', title: 'DispatchX Work Materials', build: buildMaterials, lights: [] },
-  { name: 'DispatchX_Crew', title: 'DispatchX Work Crew', build: buildCrew, lights: [] }
+  { name: 'DispatchX_Crew', title: 'DispatchX Work Crew', build: buildCrew, lights: [] },
+  { name: 'DispatchX_AirsideVehicle', title: 'DispatchX Airside Vehicle', build: buildAirsideVehicle, drives: true,
+    lights: [{ name: 'Beacon', at: [0, 2.15, -0.12], rotation: [0.707106769, 0, 0, 0.707106769], color: [1, 0.42, 0.02], cone: 360, intensity: 120, flashesPerMinute: 60 }] },
+  { name: 'DispatchX_Crane', title: 'DispatchX Mobile Crane', build: buildCrane,
+    lights: [{ name: 'Tip', at: [0, BOOM_TIP[1] + 0.6, BOOM_TIP[2]], rotation: [0.707106769, 0, 0, 0.707106769], color: [1, 0.03, 0.02], cone: 360, intensity: 40 }] }
 ];
 export const OBJECT_TITLES = OBJECTS.map((o) => o.title);
 
@@ -424,7 +602,7 @@ function buildModel(NAME, parts, lights, binName) {
       rotation: light.rotation,
       extensions: {
         ASOBO_street_light: {
-          color: light.color, cone_angle: light.cone, day_night_cycle: true, flash_duration: 0.2, flash_frequency: 0,
+          color: light.color, cone_angle: light.cone, day_night_cycle: true, flash_duration: 0.2, flash_frequency: light.flashesPerMinute || 0,
           flash_phase: 0, has_symmetry: false, intensity: light.intensity, random_phase: false, rotation_phase: 0, rotation_speed: 0
         },
         ASOBO_unique_id: { id: `${NAME}_${light.name}` }
@@ -474,14 +652,17 @@ const textFile = (lines) => Buffer.from(`${lines.join('\r\n')}\r\n`);
 /** Every file of the package: path with forward slashes -> contents. */
 export function buildPackage() {
   const files = new Map();
-  for (const { name, title, build, lights } of OBJECTS) {
+  for (const { name, title, build, lights, drives } of OBJECTS) {
     const dir = `SimObjects/Misc/${name}`;
     files.set(`${dir}/sim.cfg`, textFile([
       '[VERSION]', 'Major=1', 'Minor=0', '',
       '[fltsim.0]', `title=${title}`, 'model=', 'texture=', '',
       '[General]', 'category=GroundVehicle', '',
-      '[contact_points]', 'wheel_radius=0.5', 'static_pitch=0.0', 'static_cg_height=0.0', '',
-      '[DesignSpecs]', 'max_speed_mph=5', 'acceleration_constants=0.3, 0.4', 'deceleration_constants=0.2, 0.4'
+      // How a vehicle that follows a route slows down for its last point.
+      ...(drives ? ['[WAYPOINT]', 'SlowDownDistance=25', 'StopDistance=20', 'SlowDownOnLastWayPoint=1', `FrontRadiusMeters=${AXLES[1]}`, ''] : []),
+      // The wheel radius is in feet.
+      '[contact_points]', `wheel_radius=${drives ? (WHEEL_R / 0.3048).toFixed(2) : '0.5'}`, 'static_pitch=0.0', 'static_cg_height=0.0', '',
+      '[DesignSpecs]', `max_speed_mph=${drives ? 60 : 5}`, 'acceleration_constants=0.3, 0.4', 'deceleration_constants=0.2, 0.4'
     ]));
     files.set(`${dir}/model/model.cfg`, textFile(['[models]', `normal=${name}.xml`]));
     files.set(`${dir}/model/${name}.xml`, textFile([
@@ -510,7 +691,7 @@ export function buildPackage() {
     title: 'DispatchX NOTAM Objects',
     manufacturer: '',
     creator: 'DispatchX',
-    package_version: '1.1.0',
+    package_version: '1.2.0',
     minimum_game_version: '1.39.12',
     release_notes: { neutral: { LastUpdate: '', OlderHistory: '' } }
   }, null, 2).split('\n')));

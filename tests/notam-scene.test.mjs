@@ -258,12 +258,12 @@ test('a refused model falls back to the next one and is not asked for again', as
   const asked = [];
   const sim = fakeSim();
   const create = sim.createObject;
-  sim.createObject = async (title) => { asked.push(title); return /^(FSDT_|DispatchX)/.test(title) || title === 'ASO_TruckFacility01_Yellow' ? { refused: true } : create(title); };
+  sim.createObject = async (title) => { asked.push(title); return /^(FSDT_|DispatchX)/.test(title) ? { refused: true } : create(title); };
   const { scene, at } = controller(sim);
   scene.setEnabled(true);
   await at(0, 900);
-  assert.deepEqual([...sim.live.values()], ['ASO_Operation_Truck_Yellow', 'ASO_Operation_Truck_Yellow'], 'vehicles still mark the closure without any barrier model');
-  assert.deepEqual(scene.getSnapshot().missingModels.sort(), ['ASO_TruckFacility01_Yellow', 'DispatchX Barricade Pair', 'FSDT_Pax_barrier_5m_YELLOW']);
+  assert.deepEqual([...sim.live.values()], ['Microsoft_EUR_Truck', 'Microsoft_EUR_Truck'], 'vehicles still mark the closure without any barrier model');
+  assert.deepEqual(scene.getSnapshot().missingModels.sort(), ['DispatchX Airside Vehicle', 'DispatchX Barricade Pair', 'FSDT_FollowMe_class_B', 'FSDT_Pax_barrier_5m_YELLOW']);
   const before = asked.length;
   scene.setEnabled(false);
   scene.setEnabled(true);

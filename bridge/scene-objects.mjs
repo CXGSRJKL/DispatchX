@@ -5,17 +5,20 @@
 // Best first. "DispatchX ..." is our own package (msfs/dispatchx-barricades), "FSDT_..." comes with
 // GSX Pro, the rest ships with MSFS 2024. A model the sim refuses is not asked for again, and the
 // next one in the list is used.
+// The sim also accepts many of its own trucks and cars and then drops them 800 ft below the ground without
+// any error: the yellow ASO_... trucks, ASO_CarFacillity01, Microsoft_Truck_Crane_Small and others. Check
+// the height of a stock vehicle a few seconds after placing it before adding it here.
 export const SCENE_MODELS = {
   BARRIER: ['DispatchX Barricade Pair', 'FSDT_Pax_barrier_5m_YELLOW'],
-  VEHICLE: ['ASO_TruckFacility01_Yellow', 'ASO_Operation_Truck_Yellow', 'ASO_CarFacillity01'],
-  WORKS_VEHICLE: ['Microsoft_Bulldozer', 'Bulldozer', 'ASO_TruckFacility01_Yellow'],
-  CRANE: ['Microsoft_Truck_Crane_Small', 'Truck Crane Small', 'Microsoft_Truck_Crane_Small_Red'],
+  VEHICLE: ['DispatchX Airside Vehicle', 'FSDT_FollowMe_class_B', 'Microsoft_EUR_Truck'],
+  WORKS_VEHICLE: ['Microsoft_Bulldozer', 'Bulldozer', 'DispatchX Airside Vehicle'],
+  CRANE: ['DispatchX Mobile Crane', 'Truck Crane Small'],
   LIGHT_TOWER: ['DispatchX Light Tower'],
   EXCAVATOR: ['DispatchX Excavator', 'Microsoft_Bulldozer', 'Bulldozer'],
   MATERIALS: ['DispatchX Work Materials'],
   CREW: ['DispatchX Work Crew'],
-  TUG: ['FSDT_TMX_150', 'FSDT_Trepel_280', 'ASO_Operation_Truck_Yellow'],
-  FOLLOW_ME: ['FSDT_FollowMe_class_B', 'ASO_CarFacillity01']
+  TUG: ['FSDT_TMX_150', 'FSDT_Trepel_280', 'DispatchX Airside Vehicle'],
+  FOLLOW_ME: ['FSDT_FollowMe_class_B', 'DispatchX Airside Vehicle']
 };
 
 /** `sim` needs createObject(title, position) -> { id } | { refused } | null. */
