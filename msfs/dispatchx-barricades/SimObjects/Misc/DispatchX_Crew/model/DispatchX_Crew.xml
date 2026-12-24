@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModelInfo version="1.1" guid="{90c7de50-206e-48d0-ab4f-d63aa1ca4eee}">
+  <LODS>
+    <LOD minSize="8" ModelFile="DispatchX_Crew_LOD0.gltf"/>
+    <LOD minSize="0" ModelFile="DispatchX_Crew_LOD1.gltf"/>
+  </LODS>
+</ModelInfo>

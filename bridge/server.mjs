@@ -31,6 +31,8 @@ import {
   plausibilityLogEntry
 } from '../engine/decision-provider.js';
 import { createJevClient } from './jev-client.mjs';
+import { createGroundEventController } from './ground-events.mjs';
+import { GROUND_EVENT_SCENARIOS, rollGroundEvent } from '../engine/ground-events.js';
 import {
   ARRIVAL_BOOST,
   TRAFFIC_RADIUS_M,
@@ -54,9 +56,11 @@ import {
 } from '../engine/weather-conditions.js';
 import { fetchUpcomingSchedules, getTodayHubDateStr } from '../engine/live-schedule.js';
 import { createProfile } from '../engine/profile.js';
+import { buildNotamBriefing } from '../engine/notams.js';
 import { SimConnectClient } from './simconnect-client.mjs';
 import { createDemoFlightRunner } from './demo-flight.mjs';
 import { createCargoDoorController } from './fenix-doors.mjs';
+import { createNotamSceneController } from './notam-scene.mjs';
 import { createProfileStore } from './profile-store.mjs';
 import { createOpenFlightsStore } from './openflights-store.mjs';
 import {
@@ -175,7 +179,8 @@ export function normalizeSimBriefPayload(data) {
     origMetar: orig.metar || '',
     destMetar: dest.metar || '',
     pdfUrl: pdfLink,
-    ofpTime: ofpTimeIso(data.params?.time_generated)
+    ofpTime: ofpTimeIso(data.params?.time_generated),
+    notams: buildNotamBriefing(data)
   };
 }
 
@@ -457,9 +462,57 @@ export function createAcarsServer({
     onChange: () => broadcastEvent('state', buildPayload())
   });
 
+  const notamScene = createNotamSceneController({
+    sim: {
+      isConnected: () => simStatus.status === 'CONNECTED',
+      requestAirportLayout: async (icao) => (scClient ? scClient.requestAirportLayout(icao) : null),
+      createObject: async (title, position) => (scClient ? scClient.createObject(title, position) : null),
+      removeObject: (id) => scClient?.removeObject(id)
+    },
+    onChange: () => broadcastEvent('state', buildPayload())
+  });
+
+  const groundEvents = createGroundEventController({
+    sim: {
+      isConnected: () => simStatus.status === 'CONNECTED',
+      requestAirportLayout: async (icao) => (scClient ? scClient.requestAirportLayout(icao) : null),
+      listAircraft: async () => (scClient ? scClient.listAircraft() : []),
+      createObject: async (title, position) => (scClient ? scClient.createObject(title, position) : null),
+      removeObject: (id) => scClient?.removeObject(id)
+    },
+    post: (message) => {
+      ioc.postMessage(message);
+      broadcastEvent('ioc', { ...buildPayload(), events: [], messages: [message], fuelLeakAppliedKg: 0 });
+    },
+    alternates: (sample) => ioc.alternatesText(sample),
+    objectsInUse: () => notamScene.getSnapshot().objects,
+    onChange: () => broadcastEvent('state', buildPayload())
+  });
+
+  /** The OFP's notices and planned runways, for the NOTAM objects and the ground events alike. */
+  let briefingAirports = [];
+  function setNotamBriefing(notams) {
+    briefingAirports = Array.isArray(notams) ? notams : [];
+    notamScene.setBriefing(briefingAirports);
+    groundEvents.setBriefing(briefingAirports);
+  }
+
+  /** ICAO code and position of one end of the armed flight, from the OFP or the airport list. */
+  function flightAirport(icao, code) {
+    const point = briefingAirports.find((a) => a.icao === icao) || airportPoint(code);
+    return icao && Number.isFinite(point?.lat) && Number.isFinite(point?.lon) ? { icao, lat: point.lat, lon: point.lon } : null;
+  }
+
+  function flightAirports() {
+    const flight = tracker.armedFlight;
+    return flight ? { ORIG: flightAirport(flight.origIcao, flight.orig), DEST: flightAirport(flight.destIcao, flight.dest) } : {};
+  }
+
   function buildPayload(extra = {}) {
     return {
       doors: cargoDoors.getSnapshot(),
+      notamScene: notamScene.getSnapshot(),
+      groundEvents: groundEvents.getSnapshot(),
       bridgeOnline: true,
       demoActive,
       simStatus,
@@ -552,8 +605,13 @@ export function createAcarsServer({
     const flight = tracker.armedFlight;
     if (!flight) {
       ioc.disarm();
+      groundEvents.disarm();
       return;
     }
+    if (Array.isArray(context.notams)) setNotamBriefing(context.notams);
+    // Ground events need the sim, so a demo flight has none.
+    const groundScenarios = !context.demo && groundEvents.getSnapshot().enabled ? GROUND_EVENT_SCENARIOS : [];
+    let groundWeights = null;
     const frequency = context.iocFrequency || 'normal';
     const blockMin = Number(flight.scheduledBlockMin) || 110;
     const flightHours = Math.max(0.25, blockMin / 60);
@@ -594,7 +652,7 @@ export function createAcarsServer({
         && scenarioApplies(s, opsCtx)
         && (Number(s.gameRate?.[frequency]) || 0) > 0
       ));
-      const questions = buildQuestions({ scenarios, ctx: { ...opsCtx, frequency } });
+      const questions = { ...buildQuestions({ scenarios, ctx: { ...opsCtx, frequency } }), ...buildQuestions({ scenarios: groundScenarios, ctx: opsCtx }) };
       if (Object.keys(questions).length === 0) {
         jevSummary.reason = 'no-applicable-scenarios';
       } else {
@@ -641,6 +699,7 @@ export function createAcarsServer({
         jevSummary.answers = answers;
         jevSummary.model = answerModel;
         if (answers) {
+          groundWeights = applyAdjustments({ scenarios: groundScenarios, answers });
           const adjusted = applyAdjustments({ scenarios, answers });
           if (adjusted.assisted) {
             jevWeights = {
@@ -842,6 +901,21 @@ export function createAcarsServer({
       weather: weatherSummary,
       weatherGate: arrivalWeatherGate
     });
+    if (context.demo) {
+      groundEvents.disarm();
+    } else {
+      groundEvents.arm({
+        key: seedBase,
+        event: rollGroundEvent({
+          rng: mulberry32(seedFrom(`${seedBase}|ground`)),
+          frequency,
+          rateMultipliers: groundWeights?.rateMultipliers,
+          severityWeights: groundWeights?.severityWeights
+        }),
+        airports: flightAirports(),
+        flight: { flightNumber: flight.flightNumber, aircraftReg: flight.aircraftReg, dateStr: flight.dateStr }
+      });
+    }
     tracker.setIocSchedule(ioc.getSnapshot().events);
     for (const event of ioc.getSnapshot().fired) tracker.noteIocEvent(event);
     tracker.setOpsDelayMin(ioc.getSnapshot().opsDelayMin);
@@ -898,12 +972,18 @@ export function createAcarsServer({
     ? new SimConnectClient({
         onStatus: (st) => {
           simStatus = st;
+          if (st.status !== 'CONNECTED') {
+            notamScene.onDisconnect();
+            groundEvents.onDisconnect();
+          }
           broadcastEvent('status', buildPayload());
         },
         onTelemetry: (sample) => {
           parkedEnginesOff = sample.onGround === true && !sample.enginesRunning;
+          notamScene.onPosition(sample);
           if (demoActive) return; // Don't mix real sim ticks while demo runs
           handleTelemetrySample(sample);
+          groundEvents.onSample({ ...sample, phase: tracker.phase, progressPct: tracker.getSnapshot().telemetry?.progressPct ?? 0 });
         },
         onGsx: ({ refuelState, boardingState }) => {
           if (boardingState !== undefined) {
@@ -912,6 +992,10 @@ export function createAcarsServer({
           }
           gsxRefuelState = refuelState;
           broadcastEvent('state', buildPayload());
+        },
+        onObjectRemoved: (id) => {
+          notamScene.onObjectRemoved(id);
+          groundEvents.onObjectRemoved(id);
         }
       })
     : null;
@@ -999,6 +1083,7 @@ export function createAcarsServer({
       }
       tracker.disarm();
       ioc.disarm();
+      groundEvents.disarm();
       const payload = buildPayload();
       broadcastEvent('state', payload);
       sendJson(res, 200, payload);
@@ -1011,6 +1096,40 @@ export function createAcarsServer({
         const body = await readJsonBody(req);
         if (typeof body.auto === 'boolean') cargoDoors.setAuto(body.auto);
         if (body.close) await cargoDoors.closeNow();
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    if (pathname === '/api/notam-scene' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (typeof body.enabled !== 'boolean') throw new Error('Send { "enabled": true } or { "enabled": false }.');
+        // The page may still show an OFP pulled before this bridge was started.
+        if (body.enabled && Array.isArray(body.notams)) setNotamBriefing(body.notams);
+        notamScene.setEnabled(body.enabled);
+        sendJson(res, 200, buildPayload());
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // Random ground events: switch on or off, start one now for testing, or take it away early.
+    if (pathname === '/api/ground-events' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (Array.isArray(body.notams)) setNotamBriefing(body.notams);
+        if (typeof body.enabled === 'boolean') groundEvents.setEnabled(body.enabled);
+        if (body.clear) groundEvents.clearNow();
+        if (body.trigger) {
+          const { ORIG, DEST } = flightAirports();
+          const known = Object.values(tracker.airportDb || {}).map((a) => ({ icao: a.icao, lat: Number(a.lat), lon: Number(a.lon) }));
+          const result = await groundEvents.trigger(String(body.trigger), [ORIG, DEST, ...briefingAirports, ...known]);
+          if (!result.ok) throw new Error(result.reason);
+        }
         sendJson(res, 200, buildPayload());
       } catch (err) {
         sendJson(res, 400, { error: err.message });
@@ -1284,6 +1403,7 @@ export function createAcarsServer({
       try {
         if (simbriefFetcher) {
           const customData = await simbriefFetcher({ username, userid });
+          setNotamBriefing(customData?.notams);
           sendJson(res, 200, customData);
           return;
         }
@@ -1306,7 +1426,9 @@ export function createAcarsServer({
           sendJson(res, 400, { error: parsed?.fetch?.status || 'Unable to fetch SimBrief OFP.' });
           return;
         }
-        sendJson(res, 200, normalizeSimBriefPayload(parsed));
+        const ofp = normalizeSimBriefPayload(parsed);
+        setNotamBriefing(ofp.notams);
+        sendJson(res, 200, ofp);
       } catch (err) {
         sendJson(res, 502, { error: `SimBrief fetch failed: ${err.message}` });
       }
@@ -1567,6 +1689,11 @@ export function createAcarsServer({
       if (trafficPollTimer) clearInterval(trafficPollTimer);
       stopFuelSim();
       cargoDoors.stop();
+      const hadObjects = notamScene.getSnapshot().objects > 0 || groundEvents.getSnapshot().active?.objects > 0;
+      notamScene.stop();
+      groundEvents.stop();
+      // Give the sim a moment to take the objects away before the connection closes.
+      if (hadObjects) await new Promise((resolve) => setTimeout(resolve, 250));
       if (demoRunner) {
         demoRunner.stop();
         demoRunner = null;

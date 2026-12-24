@@ -1,0 +1,179 @@
+{
+  "content": [
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/sim.cfg",
+      "size": 308,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/model.cfg",
+      "size": 42,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/DispatchX_Barricade.xml",
+      "size": 280,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/DispatchX_Barricade_LOD0.gltf",
+      "size": 12275,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/DispatchX_Barricade_LOD0.bin",
+      "size": 48696,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/DispatchX_Barricade_LOD1.gltf",
+      "size": 11076,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Barricade/model/DispatchX_Barricade_LOD1.bin",
+      "size": 22860,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/sim.cfg",
+      "size": 305,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/model.cfg",
+      "size": 43,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/DispatchX_LightTower.xml",
+      "size": 282,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/DispatchX_LightTower_LOD0.gltf",
+      "size": 6678,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/DispatchX_LightTower_LOD0.bin",
+      "size": 28188,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/DispatchX_LightTower_LOD1.gltf",
+      "size": 6671,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_LightTower/model/DispatchX_LightTower_LOD1.bin",
+      "size": 22812,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/sim.cfg",
+      "size": 303,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/model.cfg",
+      "size": 42,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/DispatchX_Excavator.xml",
+      "size": 280,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/DispatchX_Excavator_LOD0.gltf",
+      "size": 5564,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/DispatchX_Excavator_LOD0.bin",
+      "size": 45192,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/DispatchX_Excavator_LOD1.gltf",
+      "size": 5621,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Excavator/model/DispatchX_Excavator_LOD1.bin",
+      "size": 18696,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/sim.cfg",
+      "size": 308,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/model.cfg",
+      "size": 42,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/DispatchX_Materials.xml",
+      "size": 280,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/DispatchX_Materials_LOD0.gltf",
+      "size": 9281,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/DispatchX_Materials_LOD0.bin",
+      "size": 116100,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/DispatchX_Materials_LOD1.gltf",
+      "size": 9311,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Materials/model/DispatchX_Materials_LOD1.bin",
+      "size": 49230,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/sim.cfg",
+      "size": 303,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/model.cfg",
+      "size": 37,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/DispatchX_Crew.xml",
+      "size": 270,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/DispatchX_Crew_LOD0.gltf",
+      "size": 10427,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/DispatchX_Crew_LOD0.bin",
+      "size": 78072,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/DispatchX_Crew_LOD1.gltf",
+      "size": 10402,
+      "date": 134113536000000000
+    },
+    {
+      "path": "SimObjects/Misc/DispatchX_Crew/model/DispatchX_Crew_LOD1.bin",
+      "size": 37662,
+      "date": 134113536000000000
+    }
+  ]
+}

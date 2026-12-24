@@ -154,6 +154,20 @@ export class IocFlightMonitor {
     });
   }
 
+  /** Nearest suitable airports ahead as message text, empty when there is none. */
+  alternatesText(sample) {
+    if (!this.armed) return '';
+    return (this._candidatesFor(sample || {}, 'moderate').candidates || [])
+      .slice(0, 3)
+      .map((c) => `${c.icao} ${c.distNm} NM ETA ${Math.round(c.etaMin)} MIN`)
+      .join('; ');
+  }
+
+  /** Add a message made elsewhere, such as a ground event, to this flight's inbox. */
+  postMessage(message) {
+    this.messages.push(message);
+  }
+
   _medicalMessage(event, sample) {
     const ranking = this._candidatesFor(sample || {}, event.severity);
     const sev = String(event.severity || 'moderate').toLowerCase();
