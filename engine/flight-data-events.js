@@ -234,12 +234,13 @@ export class FdmMonitor {
   _detectTakeoff(s, prev) {
     const inBounce = this.lastTouchdownTs !== null && s.ts - this.lastTouchdownTs < BOUNCE_WINDOW_MS;
     if (prev && prev.onGround && !s.onGround && !inBounce && !this.airborneSeen) {
-      // Rotation: the on-ground samples just before lift-off count, as well as the first seconds airborne.
-      const rotation = this.buf.slice(-6).filter((x) => finite(x.pitchDeg) && (x.onGround || x.aglFt < AIRBORNE_AGL_FT));
+      // Rotation: the tail can only strike while the main wheels are on the ground, so pitch after
+      // lift-off (normally well above the strike angle) never counts.
+      const rotation = this.buf.slice(-6).filter((x) => finite(x.pitchDeg) && x.onGround);
       const peak = rotation.reduce((best, x) => (!best || x.pitchDeg > best.pitchDeg ? x : best), null);
       this.liftoff = { ts: s.ts, peak };
     } else if (this.liftoff) {
-      if (finite(s.pitchDeg) && s.aglFt < AIRBORNE_AGL_FT && (!this.liftoff.peak || s.pitchDeg > this.liftoff.peak.pitchDeg)) {
+      if (finite(s.pitchDeg) && s.onGround && (!this.liftoff.peak || s.pitchDeg > this.liftoff.peak.pitchDeg)) {
         this.liftoff.peak = s;
       }
       if (s.ts - this.liftoff.ts >= ROTATION_WINDOW_MS) this._finaliseRotation();
@@ -249,11 +250,11 @@ export class FdmMonitor {
   _finaliseRotation() {
     const peak = this.liftoff?.peak;
     this.liftoff = null;
-    this._pitchEvent(peak);
+    this._pitchEvent(peak, 'ON TAKEOFF');
   }
 
   /** Tail-strike check at the sample with the highest pitch (trace and spike check centred on it). */
-  _pitchEvent(peak) {
+  _pitchEvent(peak, when) {
     if (!peak || !finite(peak.pitchDeg)) return;
     const pitch = peak.pitchDeg;
     const lim = this.limits.tailStrike;
@@ -264,7 +265,8 @@ export class FdmMonitor {
       param: 'pitchDeg',
       value: pitch,
       limit: level === 'WARNING' ? lim.warningDeg : lim.cautionDeg,
-      spikeDelta: 4
+      spikeDelta: 4,
+      reasons: [when]
     });
   }
 
@@ -327,7 +329,7 @@ export class FdmMonitor {
     if (l.bounced) {
       this._emitAt(l.sample, 'BOUNCED_LANDING', { level: 'CAUTION', param: 'aglFt', value: 0, limit: null });
     }
-    this._pitchEvent(l.pitchPeak);
+    this._pitchEvent(l.pitchPeak, 'ON LANDING');
   }
 
   /** Emit using the buffer as it was at an earlier sample (the touchdown), for the trace. */

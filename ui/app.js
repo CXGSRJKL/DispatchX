@@ -33,7 +33,7 @@ import { renderFlightsTab } from './flights-tab.js';
 import { renderFuelReleasePanel } from './fuel-release-panel.js';
 import { renderMaintenancePanel } from './maintenance-panel.js';
 import { renderIocPanel } from './ioc-panel.js';
-import { evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
+import { inspectionPending, evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
 import { advanceMaintenance, findReplacementTail, runMaintenanceControl } from '../engine/maintenance-control.js';
 import { makeMessage, pushMessages, unreadCount, criticalUnreadCount, markRead, hasMessage, releaseMessageKey, stubFuelPriceMessage, setHidden } from '../engine/ioc.js';
 import { evaluateTankering } from '../engine/tankering.js';
@@ -536,6 +536,19 @@ function postOpsMessages(messages) {
   persistState();
   updateOpsHeaderBadge();
   return true;
+}
+
+/** Post inspection reports whose time is up. */
+function deliverInspectionReports() {
+  if (getEngineeringMode() !== 'automatic' || !state) return;
+  const messages = [];
+  state.fleetState = state.fleetState.map((ac) => {
+    if (!(ac.defects || []).some((d) => d.reportDueMs && !inspectionPending(d))) return ac;
+    const result = runMaintenanceControl(ac, { dateStr: state.simDateStr });
+    messages.push(...result.messages);
+    return result.aircraft;
+  });
+  if (postOpsMessages(messages)) renderCurrentTab();
 }
 
 /** Run time-based maintenance (AOG return, expired MELs) when the sim date moves. */
@@ -3220,6 +3233,7 @@ document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
 renderCurrentTab();
 updateClock();
 setInterval(updateClock, 15000);
+setInterval(deliverInspectionReports, 15000);
 startAcarsStream();
 syncLiveSchedules({ silent: true });
 // Time-based Maintenance Control: AOG holds expire and MEL intervals are worked at app start.

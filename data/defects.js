@@ -135,17 +135,17 @@ export const DEFECT_CATALOG = [
   // flight-data monitor records a valid WARNING (engine/flight-data-events.js).
   {
     code: '05-51-01', ata: '05', system: 'Conditional inspection', title: 'Hard landing inspection required',
-    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [90, 240], fixSuccess: 0.85, recurrence: 0,
+    kind: 'NO_GO', category: null, weight: 0, inspection: true, fixMinutes: [20, 35], findingsChance: 0.1, repairMinutes: [90, 180], fixSuccess: 0.85, recurrence: 0,
     effects: {}
   },
   {
     code: '05-51-02', ata: '05', system: 'Conditional inspection', title: 'Tail strike inspection required',
-    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [60, 180], fixSuccess: 0.85, recurrence: 0,
+    kind: 'NO_GO', category: null, weight: 0, inspection: true, fixMinutes: [20, 35], findingsChance: 0.1, repairMinutes: [90, 180], fixSuccess: 0.85, recurrence: 0,
     effects: {}
   },
   {
     code: '05-51-03', ata: '05', system: 'Conditional inspection', title: 'Overspeed inspection required',
-    kind: 'NO_GO', category: null, weight: 0, fixMinutes: [45, 120], fixSuccess: 0.9, recurrence: 0,
+    kind: 'NO_GO', category: null, weight: 0, inspection: true, fixMinutes: [20, 35], findingsChance: 0.1, repairMinutes: [90, 180], fixSuccess: 0.9, recurrence: 0,
     effects: {}
   }
 ];

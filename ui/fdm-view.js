@@ -35,9 +35,10 @@ export function fdmSparkline(trace, limit = null, { width = 140, height = 30 } =
 function valueText(e) {
   const v = Number(e.value);
   if (!Number.isFinite(v)) return '';
-  const shown = e.unit === 'g' ? Math.abs(v).toFixed(2) : String(Math.round(Math.abs(v)));
+  const digits = { g: 2, deg: 1 }[e.unit] ?? 0;
+  const show = (x) => Math.abs(x).toFixed(digits);
   const limit = Number(e.limit);
-  return `${shown} ${e.unit}${Number.isFinite(limit) ? ` (limit ${e.unit === 'g' ? Math.abs(limit).toFixed(2) : Math.round(Math.abs(limit))})` : ''}`;
+  return `${show(v)} ${e.unit}${Number.isFinite(limit) ? ` (limit ${show(limit)})` : ''}`;
 }
 
 export function renderFdmEvents(fdm) {
