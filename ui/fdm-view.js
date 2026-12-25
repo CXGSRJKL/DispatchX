@@ -3,6 +3,8 @@
  * its limit, and the data-quality flags. Every dynamic string is escaped.
  */
 
+import { renderNoiseChecks } from './noise-view.js';
+
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const LEVEL_BADGE = { WARNING: 'badge-danger', CAUTION: 'badge-warn', INFO: 'badge-neutral' };
@@ -43,8 +45,10 @@ function valueText(e) {
 
 export function renderFdmEvents(fdm) {
   const events = Array.isArray(fdm?.events) ? fdm.events : [];
+  // Missed rules that cost a point are among the events already.
+  const noise = renderNoiseChecks((Array.isArray(fdm?.noise) ? fdm.noise : []).filter((c) => !(c.scored && c.result === 'MISSED')));
   if (events.length === 0) {
-    return '<div class="mono muted" style="font-size:11px;margin-top:6px;">No flight-data events. Clean flight.</div>';
+    return `<div class="mono muted" style="font-size:11px;margin-top:6px;">No flight-data events. Clean flight.</div>${noise}`;
   }
   const rows = events.map((e) => {
     const badge = e.status === 'VALID' ? (LEVEL_BADGE[e.level] || 'badge-neutral') : 'badge-neutral';
@@ -65,5 +69,5 @@ export function renderFdmEvents(fdm) {
         <span class="muted">${e.trace ? fdmSparkline(e.trace, e.limit) : ''}</span>
       </div>`;
   }).join('');
-  return `<div style="margin-top:6px;">${rows}</div>`;
+  return `<div style="margin-top:6px;">${rows}</div>${noise}`;
 }

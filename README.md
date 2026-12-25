@@ -245,6 +245,24 @@ Every ACARS-tracked flight is reviewed the way an airline's flight-data programm
 
 The limits are DispatchX simulation defaults based on public references, not any airline's FDM programme. They haven't been checked against the live sim yet.
 
+### Noise abatement (Hong Kong, Heathrow, Sydney)
+
+*Dispatch Release* shows the noise rules of these three airports before departure, with a warning when the planned time or runway breaks Sydney's curfew. The flight is then checked and the result goes into the FDM review. DispatchX cannot make you follow a rule; a missed one costs **1 point** (CAUTION).
+
+| Airport | Checked and scored | Shown without points |
+|---|---|---|
+| Hong Kong (VHHH), runway 07 | Take-off power and flaps kept to 800 ft above the airport | — |
+| Heathrow (EGLL) | 1,000 ft above the airport 6.5 km after the start of the roll; for jets a 4 % climb on average from there to 4,000 ft | Level part over 2.5 NM below 6,800 ft; reverse thrust from 2330 to 0600 |
+| Sydney (YSSY) | Curfew 2300-0600, the runway from 2245 to 2300 | Reverse thrust in the curfew |
+
+- **Not scored:** an engine failure, transponder code 7700, a medical event or a diversion excuses the misses it can explain. A go-around excuses the continuous descent. For an ATC instruction or another safety reason, tick **Do not score noise rules** on the ACARS panel before you shut down the engines.
+- **Not checked** is the answer when the data has a gap, the aircraft does not give a value, or the rule depends on something DispatchX cannot see: an international curfew slot at Sydney, or a runway ATC named in the weekend shoulder hours.
+- **Time** is the one set in the sim. At Sydney, starting to taxi before 2300 stands in for the taxi clearance.
+- **Our own limits:** a power reduction is a drop of 4 % N1 for 2 s, reverse above idle is reverse open with N1 at 45 % or more for 2 s, and the 800 ft and 4 % checks allow 50 ft.
+- **Briefed only:** noise preferential routes, flight corridors, localizer heights, preferred runways, Heathrow's noise limits in decibels and night quota, and Sydney's taxiway G start point and jet climb procedure.
+- **Sources:** AIP Hong Kong and UK AIP of 24 December 2026, Airservices' Sydney procedures of 12 June 2025 and the Sydney Airport Curfew Act 1995. For simulation only. The rules are in `data/noise-rules.js`.
+- **Not yet checked in the live sim**, including whether your aircraft gives N1 and reverser values. Demo flights are not checked.
+
 ### NOTAMs in the sim (experimental)
 
 **Show NOTAM closures and cranes in the sim** on *Dispatch Release* is on by default. After you pull the OFP, near the departure, destination or alternate, DispatchX asks the sim for that airport's own layout and places objects there. Untick the box to switch it off; DispatchX remembers your choice.
@@ -297,7 +315,7 @@ Switching modes keeps your data: moving to shared mode adopts the career of the 
 - Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
 - Request bodies are limited to 8 MB.
 
-Main endpoints: `POST /api/notam-scene`, `POST /api/ground-events`, `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*`, `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
+Main endpoints: `POST /api/notam-scene`, `POST /api/ground-events`, `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*` (including `POST /api/acars/noise-excused`), `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
 
 IOC SSE: the common payload now includes `ioc: { events, messages, fired, leak }`, and newly fired events are also broadcast as a named `ioc` SSE event. `/api/ioc/test-event` is a practice endpoint available only when the simulator is not connected; `/api/ioc/ack` marks messages read.
 
