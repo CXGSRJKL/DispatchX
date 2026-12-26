@@ -11,6 +11,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { AcarsFlightTracker } from '../engine/acars-tracker.js';
@@ -118,9 +119,9 @@ function isStaticPathAllowed(pathname) {
   return STATIC_FILES.has(pathname) || STATIC_DIRS.some((d) => pathname.startsWith(d));
 }
 
-function sendJson(res, statusCode, data) {
+function sendJson(res, statusCode, data, extraHeaders = {}) {
   setCorsHeaders(res);
-  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
   res.end(JSON.stringify(data));
 }
 
@@ -148,6 +149,41 @@ function ofpTimeIso(value) {
   const unix = Number(value);
   const date = new Date(unix > 0 ? unix * 1000 : String(value || ''));
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/**
+ * SimBrief navlog fixes in flight order. Field names verified against the
+ * published `simbrief-api` TypeScript types (NavlogFix: ident, name, type,
+ * pos_lat, pos_long, stage, via_airway, is_sid_star, altitude_feet); no
+ * real OFP sample was available when this was written, so values are mapped
+ * defensively and points with no usable position are dropped.
+ */
+export function normalizeNavlog(data) {
+  const fixes = Array.isArray(data?.navlog?.fix) ? data.navlog.fix : [];
+  const waypoints = [];
+  for (const fix of fixes) {
+    // Number('') is 0, so empty/missing positions must be rejected before converting.
+    const lat = fix?.pos_lat === '' || fix?.pos_lat == null ? NaN : Number(fix.pos_lat);
+    const lon = fix?.pos_long === '' || fix?.pos_long == null ? NaN : Number(fix.pos_long);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const stage = String(fix.stage || '');
+    const sidStarRaw = String(fix.is_sid_star ?? '');
+    const isSidStar = sidStarRaw === '1' || sidStarRaw.toLowerCase() === 'true'
+      || /sid|star/i.test(stage) || /sid|star/i.test(sidStarRaw);
+    const altitude = Number(fix.altitude_feet);
+    waypoints.push({
+      ident: String(fix.ident || ''),
+      name: String(fix.name || ''),
+      type: String(fix.type || ''),
+      lat,
+      lon,
+      airway: String(fix.via_airway || ''),
+      altitudeFeet: Number.isFinite(altitude) ? Math.round(altitude) : null,
+      stage,
+      isSidStar
+    });
+  }
+  return waypoints;
 }
 
 export function normalizeSimBriefPayload(data) {
@@ -180,6 +216,7 @@ export function normalizeSimBriefPayload(data) {
     destMetar: dest.metar || '',
     pdfUrl: pdfLink,
     ofpTime: ofpTimeIso(data.params?.time_generated),
+    waypoints: normalizeNavlog(data),
     notams: buildNotamBriefing(data)
   };
 }
@@ -215,8 +252,16 @@ export function createAcarsServer({
   trafficArmPath = path.join(path.dirname(careerFilePath), 'traffic-arm.json'),
   trafficPollMs = 30000,
   weatherSource = null,
-  weatherArmPath = path.join(path.dirname(careerFilePath), 'weather-arm.json')
+  weatherArmPath = path.join(path.dirname(careerFilePath), 'weather-arm.json'),
+  ipadMode = false, // When on, non-PC (non-loopback) devices must enter a code before any data/action.
+  ipadCode = null, // Tests pin a code; otherwise one is generated per server start.
+  simulateRemoteDevice = false // Tests only: treat loopback requests as a remote (iPad) device.
 } = {}) {
+  const ipadPairingCode = ipadMode
+    ? String(ipadCode ?? String(crypto.randomInt(0, 1000000)).padStart(6, '0')).padStart(6, '0').slice(0, 6)
+    : null;
+  const ipadSessions = new Map(); // token -> expiry ms
+  const ipadAttempts = new Map(); // remote key -> { fails, lockedUntil }
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
 
@@ -454,6 +499,85 @@ export function createAcarsServer({
   const scheduleCache = new Map();
   let careerWriteChain = Promise.resolve();
   let careerWriteSeq = 0;
+
+  // --- iPad mode helpers (off by default; loopback PC never needs the code) ---
+  function isLoopbackAddress(addr) {
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || String(addr || '').startsWith('127.');
+  }
+  function requestIsRemoteDevice(req) {
+    if (simulateRemoteDevice) return true;
+    return !isLoopbackAddress(req.socket?.remoteAddress || '');
+  }
+  function ipadRemoteKey(req) {
+    return simulateRemoteDevice ? 'test-remote' : (req.socket?.remoteAddress || 'remote');
+  }
+  function parseCookies(req) {
+    const out = {};
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const eq = part.indexOf('=');
+      if (eq > 0) out[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+    }
+    return out;
+  }
+  function ipadRequestUnlocked(req) {
+    if (!ipadMode) return true;
+    if (!requestIsRemoteDevice(req)) return true; // the PC itself needs no code
+    const token = parseCookies(req).dispatchx_ipad;
+    const expiry = token ? ipadSessions.get(token) : null;
+    if (expiry && expiry > Date.now()) return true;
+    if (token) ipadSessions.delete(token);
+    return false;
+  }
+  function codesMatch(given) {
+    const a = Buffer.from(String(given || ''));
+    const b = Buffer.from(String(ipadPairingCode || ''));
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+  const IPAD_MAX_FAILS = 5;
+  const IPAD_LOCK_MS = 60000;
+  function handleIpadUnlock(req, res) {
+    return (async () => {
+      if (!ipadMode) { sendJson(res, 200, { ok: true, ipadMode: false }); return; }
+      const key = ipadRemoteKey(req);
+      const now = Date.now();
+      const rec = ipadAttempts.get(key) || { fails: 0, lockedUntil: 0 };
+      if (rec.lockedUntil > now) {
+        sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) });
+        return;
+      }
+      let body = {};
+      try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'Invalid request.' }); return; }
+      if (codesMatch(body.code)) {
+        ipadAttempts.delete(key);
+        const token = crypto.randomBytes(24).toString('hex');
+        ipadSessions.set(token, Date.now() + 24 * 60 * 60 * 1000);
+        res.setHeader('Set-Cookie', `dispatchx_ipad=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400`);
+        sendJson(res, 200, { ok: true, ipadMode: true });
+        return;
+      }
+      rec.fails += 1;
+      if (rec.fails >= IPAD_MAX_FAILS) {
+        rec.lockedUntil = Date.now() + IPAD_LOCK_MS;
+        rec.fails = 0;
+        ipadAttempts.set(key, rec);
+        sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil(IPAD_LOCK_MS / 1000) });
+        return;
+      }
+      ipadAttempts.set(key, rec);
+      sendJson(res, 401, { error: 'Incorrect code.', attemptsLeft: IPAD_MAX_FAILS - rec.fails });
+    })();
+  }
+  const IPAD_ENTRY_PAGE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DispatchX — enter code</title><style>body{font-family:system-ui,sans-serif;background:#0e1414;color:#e9f0ef;display:flex;min-height:100dvh;margin:0;align-items:center;justify-content:center;padding:24px}main{max-width:340px;width:100%}h1{font-size:20px}input{width:100%;box-sizing:border-box;padding:14px;font-size:22px;letter-spacing:.3em;text-align:center;border-radius:10px;border:1px solid #374b49;background:#151e1e;color:#e9f0ef}button{width:100%;margin-top:12px;padding:14px;font-size:17px;border-radius:10px;border:none;background:#0a7371;color:#fff;cursor:pointer}#err{color:#f0655a;min-height:22px}</style></head><body><main><h1>Enter the DispatchX code</h1><p>Read the 6-digit code shown on the PC running DispatchX.</p><form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6 digit code" required><p id="err" role="alert"></p><button type="submit">Unlock</button></form></main><script>document.getElementById("f").addEventListener("submit",async(e)=>{e.preventDefault();const err=document.getElementById("err");const r=await fetch("/api/ipad/unlock",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:document.getElementById("c").value.trim()})});if(r.ok){location.reload();return;}const d=await r.json().catch(()=>({}));err.textContent=d.error||"Incorrect code.";});</script></body></html>';
+
+  // Career revision = hash of the saved file bytes. Two devices saving from the
+  // same revision: the first wins, the second gets 409 instead of overwriting/logging twice.
+  function careerRevisionOf(raw) {
+    return crypto.createHash('sha256').update(raw || '').digest('hex').slice(0, 32);
+  }
+  async function readCareerRaw() {
+    try { return await fs.readFile(careerFilePath, 'utf8'); } catch { return ''; }
+  }
   let demoRunner = null;
   let demoActive = false;
   let simStatus = {
@@ -1052,6 +1176,24 @@ export function createAcarsServer({
       return;
     }
 
+    // ---------- iPad mode gate (off by default; PC loopback always passes) ----------
+    if (ipadMode && requestIsRemoteDevice(req) && !ipadRequestUnlocked(req)) {
+      if (pathname === '/api/ipad/unlock' && req.method === 'POST') { await handleIpadUnlock(req, res); return; }
+      if (pathname === '/' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(IPAD_ENTRY_PAGE);
+        return;
+      }
+      sendJson(res, 401, { error: 'Enter the iPad code first.' });
+      return;
+    }
+    if (pathname === '/api/ipad/unlock' && req.method === 'POST') { await handleIpadUnlock(req, res); return; }
+    if (pathname === '/api/ipad/status' && req.method === 'GET') {
+      const remote = requestIsRemoteDevice(req);
+      sendJson(res, 200, { ipadMode, code: !remote && ipadMode ? ipadPairingCode : null, unlocked: ipadRequestUnlocked(req) });
+      return;
+    }
+
     // ---------- API ROUTES ----------
     if (pathname === '/api/acars/status' && req.method === 'GET') {
       sendJson(res, 200, buildPayload());
@@ -1475,11 +1617,16 @@ export function createAcarsServer({
     }
 
     if (pathname === '/api/career' && req.method === 'GET') {
+      const raw = await readCareerRaw();
+      const rev = careerRevisionOf(raw);
+      if (!raw) {
+        sendJson(res, 200, { exists: false, state: null }, { 'X-DispatchX-Career-Rev': rev });
+        return;
+      }
       try {
-        const raw = await fs.readFile(careerFilePath, 'utf8');
-        sendJson(res, 200, { exists: true, state: JSON.parse(raw) });
+        sendJson(res, 200, { exists: true, state: JSON.parse(raw) }, { 'X-DispatchX-Career-Rev': rev });
       } catch {
-        sendJson(res, 200, { exists: false, state: null });
+        sendJson(res, 200, { exists: false, state: null }, { 'X-DispatchX-Career-Rev': careerRevisionOf('') });
       }
       return;
     }
@@ -1487,21 +1634,43 @@ export function createAcarsServer({
     if (pathname === '/api/career' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        const isStore = body && body.version === 2 && body.careers && typeof body.careers === 'object';
-        const isLegacy = body && body.pilot && body.careerStats;
+        // Revision may arrive as a header (app) or baseRev field (API clients); never persisted.
+        const baseRev = req.headers['x-dispatchx-career-rev'] || body?.baseRev || null;
+        const incoming = { ...(body || {}) };
+        delete incoming.baseRev;
+        const isStore = incoming && incoming.version === 2 && incoming.careers && typeof incoming.careers === 'object';
+        const isLegacy = incoming && incoming.pilot && incoming.careerStats;
         if (!isStore && !isLegacy) {
           sendJson(res, 400, { error: 'Invalid career state payload' });
           return;
         }
         // Serialize saves: concurrent POSTs must not share a temp file or rename over each other.
-        const serialized = JSON.stringify(body, null, 2);
+        // The revision check runs inside the same serialized chain, so two devices
+        // saving from one revision cannot both win — the second gets 409 with the
+        // latest saved state instead of overwriting (or logging the same flight again).
+        const serialized = JSON.stringify(incoming, null, 2);
+        let conflictRev = null;
+        let savedRev = null;
         careerWriteChain = careerWriteChain.catch(() => {}).then(async () => {
+          const currentRev = careerRevisionOf(await readCareerRaw());
+          if (baseRev && baseRev !== currentRev) {
+            conflictRev = currentRev;
+            return;
+          }
           const tmpPath = `${careerFilePath}.tmp-${process.pid}-${Date.now()}-${careerWriteSeq += 1}`;
           await fs.writeFile(tmpPath, serialized, 'utf8');
           await fs.rename(tmpPath, careerFilePath);
+          savedRev = careerRevisionOf(serialized);
         });
         await careerWriteChain;
-        sendJson(res, 200, { saved: true });
+        if (conflictRev) {
+          const raw = await readCareerRaw();
+          let latest = null;
+          try { latest = JSON.parse(raw); } catch { latest = null; }
+          sendJson(res, 409, { error: 'Career changed on another device. Reloaded latest — nothing was overwritten.', rev: conflictRev, state: latest }, { 'X-DispatchX-Career-Rev': conflictRev });
+          return;
+        }
+        sendJson(res, 200, { saved: true, rev: savedRev }, savedRev ? { 'X-DispatchX-Career-Rev': savedRev } : {});
       } catch (err) {
         sendJson(res, 500, { error: err.message });
       }
@@ -1713,13 +1882,18 @@ export function createAcarsServer({
     tracker,
     profiles,
     openflights,
+    ipadMode,
+    ipadPairingCode,
     async start() {
       await profiles.ensureManifest();
       await loadJevAnswers();
       await new Promise((resolve) => server.listen(port, host, resolve));
       if (scClient) scClient.start();
       const addr = server.address();
-      return { port: addr.port, host: addr.address };
+      if (ipadMode) {
+        console.log(`iPad mode: on the iPad, enter code ${ipadPairingCode} shown here to unlock DispatchX.`);
+      }
+      return { port: addr.port, host: addr.address, ipadMode, ipadPairingCode };
     },
     fuelRelease,
     ioc,
@@ -1759,9 +1933,10 @@ export function createAcarsServer({
 // CLI Entrypoint
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const isDemoFlag = process.argv.includes('--demo');
+  const ipadMode = process.env.DISPATCHX_IPAD === '1' || process.argv.includes('--ipad');
   const port = Number(process.env.PORT) || 3210;
-  const host = process.env.HOST || '127.0.0.1';
-  const bridge = createAcarsServer({ port, host, enableSimConnect: !isDemoFlag });
+  const host = process.env.HOST || (ipadMode ? '0.0.0.0' : '127.0.0.1');
+  const bridge = createAcarsServer({ port, host, ipadMode, enableSimConnect: !isDemoFlag });
 
   bridge.start().then((info) => {
     console.log(`DispatchX ACARS Bridge listening on http://${info.host}:${info.port}`);

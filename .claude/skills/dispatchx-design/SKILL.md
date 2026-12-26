@@ -31,8 +31,13 @@ description: Design and restyle DispatchX pages on the map-shell layout. Use bef
    other folder, and show no usernames or API keys in screenshots
    (fresh browser profile; demo/default data only).
 5. **Screenshot.** Capture the changed screen in a real browser at
-   1440×900, 834×1112 and 390×844, in light and dark. Use "Run 30s Demo
-   Flight" to check the moving aircraft where relevant.
+   744×1133, 820×1180, 1180×820, 1366×1024, 1440×900 and 1920×1080, in
+   light and dark (supported devices: desktop browser and iPad Safari;
+   narrowest width 744px, no phone layout). Test in WebKit as well as
+   Chromium where you can; if you cannot, say so — do not claim iPad is
+   tested. Use "Run 30s Demo Flight" to check the moving aircraft where
+   relevant. On touch devices keep targets ≥44px, never require hover,
+   and leave room for Safari bars with `dvh` + safe-area insets.
 6. **Review.** Look at every screenshot yourself (if you cannot view
    images, say so and do not claim a visual review). Check for:
    misalignment, poor whitespace, unclear hierarchy, overflow, clipped

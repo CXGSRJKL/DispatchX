@@ -235,6 +235,9 @@ let acars = {
 /** Runtime-only Jev status for the settings card (never persisted, never contains the key). */
 let aiStatus = { state: 'off', reason: null, usedOn: 0, model: null, tested: null };
 
+/** Last Dispatch Release summary for the map (Stage 2): set when the release is built, cleared on leg change. */
+let dispatchReleaseSummary = null;
+
 function getBridgeBaseUrl() {
   const custom = (state.pilot.acarsBridgeUrl || '').trim().replace(/\/+$/, '');
   if (custom) return custom;
@@ -273,16 +276,55 @@ function storeWithoutSecrets(source) {
   }
 }
 
+// Career revision (Stage 2, PC + iPad both open): the bridge hashes the saved
+// career file and rejects a save made from a stale revision with 409, so two
+// devices can neither overwrite each other nor log the same flight twice.
+// Saves are serialized here too, so this device's own queued saves never
+// trip the check against its own previous save.
+let careerRev = null;
+let careerSaveChain = Promise.resolve();
+let careerConflictReloading = false;
+
+async function handleCareerConflict() {
+  if (careerConflictReloading) return;
+  careerConflictReloading = true;
+  try {
+    const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
+    const rev = resp.headers.get('x-dispatchx-career-rev');
+    if (rev) careerRev = rev;
+    if (!resp.ok) return;
+    const data = await resp.json().catch(() => null);
+    if (data?.exists && data.state) {
+      const remote = normalizeStore(data.state, profile);
+      await adoptStore(remote, { persist: false });
+      showToast('Career was updated on another device — loaded the latest saved career. Please redo any unsaved change.');
+      setTimeout(() => location.reload(), 600);
+    }
+  } catch { /* bridge gone; localStorage copy stays as-is */ }
+}
+
 function persistState() {
   store = putCareer(store, profile.id, state);
   saveStore(store);
-  if (acars.bridgeOnline) {
-    fetch(`${getBridgeBaseUrl()}/api/career`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(storeWithoutSecrets(store))
-    }).catch(() => {});
-  }
+  if (!acars.bridgeOnline) return;
+  const snapshot = storeWithoutSecrets(store);
+  careerSaveChain = careerSaveChain.catch(() => {}).then(async () => {
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (careerRev) headers['X-DispatchX-Career-Rev'] = careerRev;
+      const resp = await fetch(`${getBridgeBaseUrl()}/api/career`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(snapshot)
+      });
+      if (resp.status === 409) {
+        await handleCareerConflict();
+        return;
+      }
+      const rev = resp.headers.get('x-dispatchx-career-rev');
+      if (rev) careerRev = rev;
+    } catch { /* bridge offline — localStorage remains the copy */ }
+  });
 }
 
 /** Save after an API key was edited in Settings, so every airline gets it. */
@@ -482,6 +524,7 @@ async function syncLiveSchedules({ forceRefresh = false, silent = false } = {}) 
 
 function setActiveLeg(leg) {
   if (!leg) return;
+  dispatchReleaseSummary = null;
   ui.activeLeg = { ...leg };
   ui.activeRotation = findRotationById(leg.rotationId, leg.dateStr) || profile.rotations[0];
   ui.dispatchDateOverride = leg.dateStr;
@@ -1045,21 +1088,84 @@ function switchTab(tabName) {
  * Read-only snapshot for ui/map.js (Stage 1 map shell). Codes and telemetry
  * only; the map module never sends any of this to the tile provider.
  */
-window.dispatchxMapState = () => ({
-  profileId: profile?.id || null,
-  hub: profile?.hub || null,
-  airports: profile?.airports || {},
-  activeLeg: ui.activeLeg ? { orig: ui.activeLeg.orig || '', dest: ui.activeLeg.dest || '', flightNumber: ui.activeLeg.flightNumber || '' } : null,
-  armedFlight: acars.tracker?.armedFlight ? {
-    orig: acars.tracker.armedFlight.orig || '',
-    dest: acars.tracker.armedFlight.dest || '',
-    altnIcao: acars.tracker.armedFlight.altnIcao || '',
-    flightNumber: acars.tracker.armedFlight.flightNumber || ''
-  } : null,
-  phase: acars.tracker?.phase || 'IDLE',
-  telemetry: acars.tracker?.telemetry ? { ...acars.tracker.telemetry } : null,
-  simBrief: ui.pulledSimBrief ? { orig: ui.pulledSimBrief.orig || '', dest: ui.pulledSimBrief.dest || '', altn: ui.pulledSimBrief.altn || '' } : null
-});
+window.dispatchxMapState = () => {
+  const armed = acars.tracker?.armedFlight || null;
+  const summary = dispatchReleaseSummary;
+  // Alternate named by the destination airport itself, so it can show before
+  // the release is built (the release uses this same profile value).
+  const destCodeForAltn = armed?.dest || summary?.dest || ui.activeLeg?.dest || '';
+  const profileAltnIcao = profile?.airports?.[destCodeForAltn]?.altn || '';
+  const dispatchFlight = armed ? {
+    legId: armed.legId || summary?.legId || ui.activeLeg?.legId || '',
+    orig: armed.orig || summary?.orig || ui.activeLeg?.orig || '',
+    dest: armed.dest || summary?.dest || ui.activeLeg?.dest || '',
+    origIcao: armed.origIcao || summary?.origIcao || profile?.airports?.[armed.orig || ui.activeLeg?.orig || '']?.icao || '',
+    destIcao: armed.destIcao || summary?.destIcao || profile?.airports?.[armed.dest || ui.activeLeg?.dest || '']?.icao || '',
+    altnIcao: armed.altnIcao || summary?.altnIcao || profileAltnIcao,
+    flightNumber: armed.flightNumber || summary?.flightNumber || ui.activeLeg?.flightNumber || ''
+  } : summary ? { ...summary, altnIcao: summary.altnIcao || profileAltnIcao } : (ui.activeLeg ? {
+    legId: ui.activeLeg.legId || '',
+    orig: ui.activeLeg.orig || '',
+    dest: ui.activeLeg.dest || '',
+    origIcao: profile?.airports?.[ui.activeLeg.orig || '']?.icao || '',
+    destIcao: profile?.airports?.[ui.activeLeg.dest || '']?.icao || '',
+    altnIcao: profileAltnIcao,
+    flightNumber: ui.activeLeg.flightNumber || ''
+  } : null);
+  const rosterLegs = [];
+  let nextLegId = null;
+  for (const pairing of roster?.pairings || []) {
+    for (const leg of pairing.legs || []) {
+      const completed = state.completedLegIds.includes(leg.legId);
+      if (!completed && !nextLegId) nextLegId = leg.legId;
+      rosterLegs.push({
+        pairingId: pairing.id,
+        legId: leg.legId,
+        order: rosterLegs.length + 1,
+        orig: leg.orig || '',
+        dest: leg.dest || '',
+        flightNumber: leg.flightNumber || '',
+        dateStr: leg.dateStr || '',
+        direction: leg.direction || '',
+        completed
+      });
+    }
+  }
+  return {
+    profileId: profile?.id || null,
+    hub: profile?.hub || null,
+    airports: profile?.airports || {},
+    activeLeg: ui.activeLeg ? { legId: ui.activeLeg.legId || '', orig: ui.activeLeg.orig || '', dest: ui.activeLeg.dest || '', flightNumber: ui.activeLeg.flightNumber || '' } : null,
+    armedFlight: armed ? {
+      legId: armed.legId || '',
+      orig: armed.orig || '',
+      dest: armed.dest || '',
+      origIcao: armed.origIcao || '',
+      destIcao: armed.destIcao || '',
+      altnIcao: armed.altnIcao || '',
+      flightNumber: armed.flightNumber || ''
+    } : null,
+    dispatchFlight,
+    dispatchRelease: summary ? { ...summary } : null,
+    rosterLegs,
+    nextLegId,
+    phase: acars.tracker?.phase || 'IDLE',
+    telemetry: acars.tracker?.telemetry ? { ...acars.tracker.telemetry } : null,
+    simBrief: ui.pulledSimBrief ? {
+      orig: ui.pulledSimBrief.orig || '',
+      dest: ui.pulledSimBrief.dest || '',
+      altn: ui.pulledSimBrief.altn || '',
+      waypoints: Array.isArray(ui.pulledSimBrief.waypoints) ? ui.pulledSimBrief.waypoints : []
+    } : null
+  };
+};
+
+/** Map click on a roster leg: select its pairing in the Roster panel. Never arms/dispatches/logs anything. */
+window.dispatchxSelectPairing = (pairingId) => {
+  if (!pairingId) return;
+  ui.selectedPairingId = pairingId;
+  switchTab('roster');
+};
 
 function renderCurrentTab() {
   updateHeader();
@@ -1838,6 +1944,15 @@ function renderDispatchTab() {
     }
   }
   currentDispatchRelease = release;
+  dispatchReleaseSummary = {
+    legId: legForCalc.legId || '',
+    orig: release.orig || '',
+    dest: release.dest || '',
+    origIcao: release.origIcao || '',
+    destIcao: release.destIcao || '',
+    altnIcao: release.altnIcao || '',
+    flightNumber: release.flightNumber || ''
+  };
 
   // Deterministic pre-departure IOC traffic. Keys include the release id so re-renders never duplicate.
   const preDepartureMessages = [];
@@ -3225,6 +3340,8 @@ async function syncCareerFromServer() {
   try {
     const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
     if (!resp.ok) return;
+    const rev = resp.headers.get('x-dispatchx-career-rev');
+    if (rev) careerRev = rev;
     const data = await resp.json();
     if (data.exists && data.state) {
       let remote = null;

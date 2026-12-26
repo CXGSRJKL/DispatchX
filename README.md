@@ -310,9 +310,23 @@ Switching modes keeps your data: moving to shared mode adopts the career of the 
 
 ---
 
-## Map (Stage 1 shell)
+## Map
 
-The app is built around a world map: it fills the window, an icon rail on the left opens one sidebar panel at a time, and the panel can be closed to see the whole map (on a phone-width screen the rail is a bottom bar and the panel a bottom sheet). The map shows the active flight's departure, arrival and alternate airports (when known) and the aircraft from live ACARS telemetry (`lat`/`lon`/`hdgDeg`). No aircraft is drawn without telemetry; a position older than 10 seconds is marked "LAST KNOWN"/stale. The **Follow aircraft** switch is off by default, so the map does not move while you are looking elsewhere. **Fit flight** reframes the flight airports. If the map cannot load, a note says why and every panel still works.
+The app is built around a world map: it fills the window, an icon rail on the left opens one sidebar panel at a time, and the panel can be closed to see the whole map. Supported screens are a desktop browser and Safari on iPad (narrowest width 744px). The map shows the dispatched flight's departure, arrival and alternate airports (the alternate appears as soon as the Dispatch Release names one) and the aircraft from live ACARS telemetry (`lat`/`lon`/`hdgDeg`). No aircraft is drawn without telemetry; a position older than 10 seconds is marked "LAST KNOWN"/stale. The **Follow aircraft** switch is off by default, so the map does not move while you are looking elsewhere. **Fit flight** reframes the flight. If the map cannot load, a note says why and every panel still works.
+
+- **Planned route (Stage 2):** with a SimBrief OFP pulled, the route through every navlog waypoint (including SID/STAR points) is drawn in order, with waypoint names from zoom 7 and airway names along their segments from zoom 8; tap/click a point for its name, airway and planned altitude. It is drawn only when the OFP's departure and arrival match the flight on the Dispatch Release — on a mismatch nothing is drawn and the status chip says so. Without an OFP, a curved dashed line labelled "direct, not the planned route" is drawn instead. Routes across the 180° meridian stay continuous.
+- **Roster route (Stage 2):** every leg of the current roster is drawn numbered in flying order — the next flight to log is highlighted (with a `NEXT` label), logged legs fade with a `✓`, later legs stay quiet, and a different Dispatch Release leg is ringed and labelled `DISPATCH`. It shows while the Roster panel is open, or everywhere when the map toolbar's **Roster route** switch is on. Clicking a leg selects its pairing in the panel (selection only; it never arms, dispatches or logs).
+
+### Viewing on an iPad (Stage 2)
+
+By default the bridge listens only on this PC (`127.0.0.1`), as before. To open DispatchX on an iPad on the same home network, start the bridge in iPad mode on purpose:
+
+1. In the folder you run DispatchX from, start the bridge with iPad mode on, e.g. in PowerShell: `$env:DISPATCHX_IPAD=1; npm start` (or add the `--ipad` flag: `npm start -- --ipad`). With demo data: `$env:DISPATCHX_IPAD=1; $env:PORT=3211; npm run demo`.
+2. The bridge window prints a 6-digit code. On the iPad (same Wi-Fi), open `http://<PC's LAN address>:3210` (or your chosen port) in Safari and enter that code. Until then the iPad gets no data and can take no action; five wrong guesses lock it out for a minute. The PC itself never needs the code.
+3. Windows may ask to allow the bridge through the firewall the first time it listens on the network — allow it for **Private** networks only.
+4. **Traffic is not encrypted** (plain HTTP on your home network): anyone on that network who saw the code could read or change the career while iPad mode runs. Use it on a home network only, and restart the bridge without iPad mode when you are done.
+
+With the PC and the iPad both open, career saves carry a revision: whichever device saves second from a stale view is refused (409) and reloads the latest saved career instead of overwriting — so neither device overwrites the other's changes, and one flight cannot be logged twice from two devices.
 
 - Library: MapLibre GL JS 4.7.1, kept as a local copy (including its BSD licence) in `ui/vendor/maplibre-gl/`. No CDN.
 - Tiles/styles: OpenFreeMap light (`positron`) and dark styles, chosen to match the app theme. Attribution (OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors) stays visible at every screen size. Map tiles are the only thing the app loads from the web for the map.
@@ -327,6 +341,8 @@ The app is built around a world map: it fills the window, an icon rail on the le
 - Cross-origin browser **writes are rejected (403)**, and CORS is granted only to the bridge's own origin and localhost/same-host origins. No wildcard.
 - Only app files are served statically (`index.html`, `styles.css`, `ui/`, `engine/`, `data/`, `profiles/`). Career saves, `cache/`, `.git` and `node_modules` are not.
 - Request bodies are limited to 8 MB.
+- **iPad mode** (`DISPATCHX_IPAD=1` or `--ipad`, off by default) listens on the LAN address and requires the 6-digit code printed on the PC before a remote device gets any data or action (`POST /api/ipad/unlock`, rate-limited; loopback PC exempt). See "Viewing on an iPad" above — traffic is not encrypted, home network only.
+- Career saves are revision-checked: `GET /api/career` returns an `X-DispatchX-Career-Rev` response header, `POST /api/career` sends it back in the same header, and a stale save gets `409` with the latest state instead of overwriting it.
 
 Main endpoints: `POST /api/notam-scene`, `POST /api/ground-events`, `GET/POST /api/profiles`, `GET/DELETE /api/profiles/:id`, `GET /api/aircraft-types`, `GET /api/openflights/{status,airlines,airports,routes,airline-info}`, `POST /api/openflights/{refresh,generate-profile}`, `/api/career`, `/api/acars/*` (including `POST /api/acars/noise-excused`), `/api/fuel-release` (`/sign`, `/cancel`, `/simulate`), `/api/ioc` (`/ack`, `/test-event`), `/api/simbrief`.
 
