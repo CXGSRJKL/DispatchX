@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createCareerSync } from '../ui/career-sync.js';
+import { createCareerSync, decideCareerSync, conflictOutcomeMessage } from '../ui/career-sync.js';
 
 /**
  * Fake two-device server: stored career data + revision.
@@ -130,6 +130,55 @@ test('Snapshots are built at send time, not when queued', async () => {
   await h.sync.whenIdle();
   assert.equal(h.server.data.name, 'second (made before the send ran)');
   assert.equal(h.builds(), 1, 'built once, at send');
+});
+
+test('First load follows the saved airline (adopt-full); later reloads keep the user place', () => {
+  const base = { exists: true, hasState: true, remoteOk: true, localLogbookCount: 0, remoteLogbookCount: 3, revChanged: false, pendingCount: 0 };
+  // New device, empty browser storage: follow the saved career fully (incl. Qantas).
+  assert.equal(decideCareerSync({ ...base, isFirstLoad: true }), 'adopt-full');
+  // Reload after the first load (e.g. iPad waking): keep the user's place.
+  assert.equal(decideCareerSync({ ...base, isFirstLoad: false, localLogbookCount: 1, remoteLogbookCount: 1 }), 'adopt-keep-place');
+  // Local has more flights and revision did not move: local copy is saved up.
+  assert.equal(decideCareerSync({ ...base, isFirstLoad: false, localLogbookCount: 5, remoteLogbookCount: 3 }), 'persist-local');
+  // No saved career yet, local has flights: push local up.
+  assert.equal(decideCareerSync({ isFirstLoad: true, exists: false, hasState: false, remoteOk: false, localLogbookCount: 2, remoteLogbookCount: 0, revChanged: false, pendingCount: 0 }), 'persist-local');
+});
+
+test('Toggle save rejected, then a flight finishes while the first POST is pending: flight saved, toggle reported not saved, flight not reported lost', async () => {
+  const h = makeHarness();
+  h.sync.setRev('r0');
+
+  // Toggle change starts saving, its POST is held open.
+  h.setLocalName('toggle one applied');
+  const release = h.holdNextPost();
+  h.sync.persist('toggle one');
+  await tick(); await tick();
+
+  // Another device saves first.
+  h.otherDeviceSave((d) => { d.name = 'B pilot name'; });
+
+  // While the first POST is still pending, a flight finishes on the PC.
+  h.addLocalLeg('leg-1');
+  h.sync.queuePendingPirep({ pirep: { legId: 'leg-1', flightNumber: 'CX733' }, profileId: 'test', label: 'ACARS PIREP CX733' });
+  h.sync.persist('ACARS PIREP CX733');
+
+  // First POST returns -> 409 -> reload, re-apply the flight, save again.
+  release();
+  await h.sync.whenIdle();
+  await tick();
+
+  assert.deepEqual(h.server.data.completed, ['leg-1'], 'finished flight is saved');
+  assert.equal(h.server.data.name, 'B pilot name', 'other device change preserved');
+  const outcome = h.outcomes[0];
+  assert.equal(outcome.type, 'reapplied');
+  assert.equal(outcome.lostChange, 'toggle one', 'the toggle is reported as the unsaved change');
+  assert.equal(outcome.items[0].label, 'ACARS PIREP CX733');
+  assert.deepEqual(h.dropped, [], 'the queued flight save is NOT reported as dropped: it was saved');
+  const msg = conflictOutcomeMessage(outcome);
+  assert.match(msg, /toggle one\) was NOT saved/);
+  assert.match(msg, /ACARS PIREP CX733\) WAS saved/);
+  assert.doesNotMatch(msg, /ACARS PIREP CX733\) was NOT saved/);
+  assert.equal(h.outcomes.length, 1, 'exactly one outcome message (no second "flight not saved" toast)');
 });
 
 test('adoptExternal reloads the other device career and stale queued saves are dropped', async () => {

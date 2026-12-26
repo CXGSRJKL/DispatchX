@@ -55,7 +55,8 @@ import {
 import { getDecisionOutcomes } from '../data/ops-decision-outcomes.js';
 import { renderProfilePanel } from './profile-panel.js';
 import { renderAiSettings } from './ai-settings.js';
-import { createCareerSync } from './career-sync.js';
+import { createCareerSync, decideCareerSync, conflictOutcomeMessage } from './career-sync.js';
+import { setFollowTodayButton, applyOpsHeaderBadge } from './header-state.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
 const DEFAULT_SIM_DATE = '2026-12-06';
@@ -352,24 +353,17 @@ const careerSync = createCareerSync({
     return { reappliedItems, alreadyLoggedItems };
   },
   snapshotHasPirep: (snapshot, item) => snapshotCompletedLegIds(snapshot, item.profileId).includes(item.pirep.legId),
-  onOutcome: ({ type, label, items }) => {
-    if (type === 'reapplied') {
-      showToast(`Another device saved first — loaded the latest career and re-applied ${items.map((r) => r.label).join(', ')}. Nothing was lost.`);
-    } else if (type === 'already-logged') {
-      showToast('That flight was already logged on another device — loaded the latest career, nothing was logged twice.');
-    } else if (type === 'failed') {
-      showToast(`Your change (${label}) could not be saved after several tries because other devices kept saving first. The finished flight is kept in this browser — reload the page to retry.`);
-    } else {
-      showToast(`Your change (${label}) was not saved because another device saved first. Loaded the latest saved career — please redo that change (${label}) if it still applies.`);
-    }
-  },
+  // `lostChange` is the change that triggered the conflict when it was NOT
+  // saved (null when that same change was the finished flight re-applied).
+  // The message text lives in conflictOutcomeMessage (unit-tested).
+  onOutcome: (outcome) => showToast(conflictOutcomeMessage(outcome)),
   onDropped: (label) => {
     // A queued save was dropped because a reload made it stale. It was NOT
     // sent, so say so; if it carried a finished flight, re-apply that now.
     if (careerSync.pendingCount() > 0) {
       careerSync.reloadAndReapply(label);
     } else {
-      showToast(`Your change (${label}) was not saved because another device saved first. Loaded the latest saved career — please redo that change (${label}) if it still applies.`);
+      showToast(conflictOutcomeMessage({ type: 'not-saved', label, lostChange: label }));
     }
   }
 });
@@ -629,17 +623,7 @@ function updateOpsHeaderBadge() {
   const el = document.getElementById('hdr-ops-badge');
   if (!el) return;
   const messages = Array.isArray(state?.opsMessages) ? state.opsMessages : [];
-  const unread = unreadCount(messages);
-  const critical = criticalUnreadCount(messages);
-  if (unread === 0) {
-    el.style.display = 'none';
-    el.textContent = '';
-    return;
-  }
-  el.style.display = 'inline-flex';
-  el.className = critical ? 'badge badge-danger mono' : 'badge badge-warn mono';
-  el.textContent = critical ? `OPS ${unread} · ${critical} CRITICAL` : `OPS ${unread} UNREAD`;
-  el.title = critical ? 'Critical operations messages need acknowledgement' : 'Unread operations messages';
+  applyOpsHeaderBadge(el, { unread: unreadCount(messages), critical: criticalUnreadCount(messages) });
 }
 
 /** Add messages to the career inbox, ignoring keys already present. */
@@ -3462,6 +3446,11 @@ const countLogbook = (st) => (st.mode === 'shared'
   ? (st.shared?.logbook?.length || 0)
   : Object.values(st.careers).reduce((n, c) => n + (c.logbook?.length || 0), 0));
 
+// True until the first successful server career sync has been handled: the
+// first load follows the saved airline (empty browser storage on a new device
+// must show the airline the saved career is on), later reloads keep the place.
+let careerSyncedOnce = false;
+
 async function syncCareerFromServer() {
   try {
     const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
@@ -3470,24 +3459,40 @@ async function syncCareerFromServer() {
     const revChanged = Boolean(rev && careerSync.getRev() && rev !== careerSync.getRev());
     if (rev) careerSync.setRev(rev);
     const data = await resp.json();
+    let remote = null;
     if (data.exists && data.state) {
-      let remote = null;
       try {
         remote = normalizeStore(data.state, profile);
       } catch {
         remote = null;
       }
-      // Adopt the server copy when it has at least as many flights, or when its
-      // revision moved on while this device was away/asleep and we hold no
-      // finished flight of our own that the server copy lacks.
-      if (remote && (countLogbook(remote) >= countLogbook(store) || (revChanged && !careerSync.pendingCount()))) {
-        await adoptCareerOnly(remote);
-        careerSync.noteExternalReload();
-      } else {
-        persistState('initial career sync');
-      }
-    } else if (countLogbook(store) > 0 || !data.exists) {
+    }
+    const action = decideCareerSync({
+      isFirstLoad: !careerSyncedOnce,
+      exists: Boolean(data.exists),
+      hasState: Boolean(data.state),
+      remoteOk: Boolean(remote),
+      localLogbookCount: countLogbook(store),
+      remoteLogbookCount: remote ? countLogbook(remote) : 0,
+      revChanged,
+      pendingCount: careerSync.pendingCount()
+    });
+    if (action === 'adopt-full') {
+      // First load: follow the saved career completely, including its airline.
+      await adoptStore(remote, { persist: false });
+      careerSync.noteExternalReload();
+      careerSyncedOnce = true;
+    } else if (action === 'adopt-keep-place') {
+      await adoptCareerOnly(remote);
+      careerSync.noteExternalReload();
+      careerSyncedOnce = true;
+      // The first load also creates the revision baseline for later saves.
+      if (!careerSync.getRev() && rev) careerSync.setRev(rev);
+    } else if (action === 'persist-local') {
       persistState('initial career sync');
+      careerSyncedOnce = true;
+    } else if (action === 'none' && data.exists && data.state) {
+      careerSyncedOnce = true;
     }
   } catch {
     // Bridge offline — stay in browser localStorage mode
@@ -3598,8 +3603,7 @@ function updateClock() {
   const clock = document.getElementById('hdr-clock');
   if (clock) clock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())} · ${pad2(now.getUTCHours())}${pad2(now.getUTCMinutes())}Z`;
   const follow = state.pilot.followToday !== false;
-  const todayBtn = document.getElementById('btn-sim-today');
-  if (todayBtn) todayBtn.style.display = follow ? 'none' : '';
+  setFollowTodayButton(document.getElementById('btn-sim-today'), follow);
   const tracking = Boolean(acars.tracker?.armedFlight) && !['IDLE', 'ON_BLOCKS'].includes(acars.tracker?.phase);
   if (follow && !tracking && state.simDateStr !== todayDateStr()) setSimDate(todayDateStr());
 }

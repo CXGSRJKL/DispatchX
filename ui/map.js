@@ -10,6 +10,7 @@
  * If the map cannot load, every panel still works (see #map-error).
  */
 import { curvedLinePoints, routeLineCoordinates, airwaySegmentLabels, segmentMidpoint, formatAltitudeFeet, withEndpointAirports } from './route-geometry.js';
+import { rosterBoxModel, reconcileRosterBoxMarkers, applyRosterBoxModel } from './roster-markers.js';
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -528,51 +529,31 @@ function syncRosterRoute(state) {
  * Legs that fly the same track on later dates share a midpoint: group them
  * into ONE box (e.g. "3, 9") so every number stays visible instead of hiding
  * behind its twin. Clicking selects the NEXT leg's pairing if one is grouped,
- * otherwise the first leg's.
+ * otherwise the first leg's. Existing boxes are UPDATED on every sync (text,
+ * title, classes, click target) so a new roster or logged flight never leaves
+ * a stale number behind. Model/reconcile logic: ui/roster-markers.js.
  */
 function syncRosterMidMarkers() {
   if (!mapReady || !map) return;
-  const visible = rosterRouteVisible();
   const feats = (rosterGeoData?.features || []).filter((f) => f.properties?.kind === 'roster-mid');
-  const groups = new Map();
-  for (const f of feats) {
-    const [lon, lat] = f.geometry.coordinates;
-    const k = `${Number(lon).toFixed(3)},${Number(lat).toFixed(3)}`;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(f);
-  }
-  const wanted = new Map();
-  for (const [k, members] of groups) {
-    const sorted = [...members].sort((a, b) => Number(a.properties.order) - Number(b.properties.order));
-    const anyNext = sorted.some((f) => f.properties.status === 'next');
-    const allLogged = sorted.every((f) => f.properties.status === 'logged');
-    const anyDispatch = sorted.some((f) => f.properties.isDispatch === 'true');
-    const label = sorted.length > 1
-      ? `${sorted.map((f) => f.properties.order).join(', ')}${anyNext ? ' NEXT' : ''}`
-      : sorted[0].properties.label;
-    wanted.set(k, { feature: sorted[0], members: sorted, label, anyNext, allLogged, anyDispatch });
-  }
-  for (const [key, rec] of [...rosterMidMarkers.entries()]) {
-    if (!visible || !wanted.has(key)) { rec.marker.remove(); rosterMidMarkers.delete(key); }
-  }
-  if (!visible) return;
-  for (const [key, g] of wanted) {
-    const existing = rosterMidMarkers.get(key);
-    if (existing) { existing.marker.setLngLat(g.feature.geometry.coordinates); continue; }
-    const clickTarget = g.members.find((f) => f.properties.status === 'next') || g.members[0];
-    const el = document.createElement('div');
-    el.className = 'roster-box'
-      + (g.anyNext ? ' is-next' : '')
-      + (!g.anyNext && g.allLogged ? ' is-logged' : '')
-      + (g.anyDispatch && !g.anyNext ? ' is-dispatch' : '');
-    el.textContent = g.label;
-    el.title = g.members.map((f) => `Leg ${f.properties.order} · ${f.properties.flightNumber || ''} ${f.properties.origText || ''} → ${f.properties.destText || ''}`).join('\n');
-    el.addEventListener('click', (ev) => { ev.stopPropagation(); window.dispatchxSelectPairing?.(clickTarget.properties.pairingId); });
-    const marker = new window.maplibregl.Marker({ element: el })
-      .setLngLat(g.feature.geometry.coordinates)
-      .addTo(map);
-    rosterMidMarkers.set(key, { marker });
-  }
+  reconcileRosterBoxMarkers({
+    existing: rosterMidMarkers,
+    wanted: rosterBoxModel(feats),
+    visible: rosterRouteVisible(),
+    create: (model) => {
+      const el = document.createElement('div');
+      el.className = model.className;
+      el.textContent = model.label;
+      el.title = model.title;
+      const rec = { el, clickPairingId: model.clickPairingId, marker: null };
+      // Click target is read from rec at click time, so updates retarget it.
+      el.addEventListener('click', (ev) => { ev.stopPropagation(); window.dispatchxSelectPairing?.(rec.clickPairingId); });
+      rec.marker = new window.maplibregl.Marker({ element: el }).setLngLat(model.lngLat).addTo(map);
+      return rec;
+    },
+    update: (rec, model) => applyRosterBoxModel(rec, model),
+    remove: (rec) => rec.marker.remove()
+  });
 }
 
 /** Highlighted dots at roster line ends (flight airports already carry a pin dot). */
