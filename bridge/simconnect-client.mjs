@@ -38,6 +38,9 @@ const WEATHER_REQUEST_ID = 9;
 // GSX boarding state has its own definition so it cannot disturb the refuelling read.
 const GSX_BOARDING_DEFINITION_ID = 10;
 const GSX_BOARDING_REQUEST_ID = 10;
+// What the noise checks need besides the FDM block, in its own definition for the same reason.
+const NOISE_DEFINITION_ID = 20;
+const NOISE_REQUEST_ID = 20;
 // NOTAM scene: airport layouts (facility data) and the objects placed from them.
 const LAYOUT_DEFINITION_BASE = 100;
 const LAYOUT_REQUEST_BASE = 3000;
@@ -59,6 +62,32 @@ export const GSX_LVARS = {
   boardingState: 'L:FSDT_GSX_BOARDING_STATE'
 };
 const LBS_TO_KG = 0.45359237;
+
+const NOISE_VARIABLES = [
+  ['PLANE ALTITUDE', 'feet'],
+  ['ZULU YEAR', 'number'],
+  ['ZULU DAY OF YEAR', 'number'],
+  ['ZULU TIME', 'seconds'],
+  ['TURB ENG N1:1', 'percent'],
+  ['TURB ENG N1:2', 'percent'],
+  ['TURB ENG REVERSE NOZZLE PERCENT:1', 'percent'],
+  ['TURB ENG REVERSE NOZZLE PERCENT:2', 'percent'],
+  ['TRANSPONDER CODE:1', 'number']
+];
+
+/** One noise packet as telemetry fields. The time is the one set in the sim, not the PC's. */
+export function readNoiseFields(buf) {
+  const [trueAltFt, year, day, seconds, n1Pct1, n1Pct2, reverse1, reverse2, squawk] = NOISE_VARIABLES.map(() => buf.readFloat64());
+  const timeOk = year >= 1950 && year <= 2200 && day >= 1 && day <= 366 && seconds >= 0 && seconds <= 86400;
+  return {
+    trueAltFt,
+    simUtcMs: timeOk ? Date.UTC(year, 0, day) + Math.round(seconds * 1000) : undefined,
+    n1Pct1,
+    n1Pct2,
+    reversePct: Math.max(reverse1, reverse2),
+    squawk
+  };
+}
 
 export class SimConnectClient {
   constructor({ onStatus, onTelemetry, onGsx, onObjectRemoved, reconnectMs = 4000, removeRetryMs = 500, gsxMenuFile = null, loadSimConnect = () => import('node-simconnect') } = {}) {
@@ -86,6 +115,7 @@ export class SimConnectClient {
     this._trafficSeq = 0;
     this._trafficReady = false;
     this._fdm = null;
+    this._noise = null;
     this._weather = null;
     this._gsxTimers = new Set();
     this.reconnectMs = reconnectMs;
@@ -628,6 +658,24 @@ export class SimConnectClient {
     }
   }
 
+  _registerNoise(handle, sc) {
+    const { SimConnectConstants, SimConnectDataType, SimConnectPeriod } = sc;
+    try {
+      for (const [name, unit] of NOISE_VARIABLES) handle.addToDataDefinition(NOISE_DEFINITION_ID, name, unit, SimConnectDataType.FLOAT64);
+      handle.requestDataOnSimObject(NOISE_REQUEST_ID, NOISE_DEFINITION_ID, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.VISUAL_FRAME);
+    } catch {
+      this._noise = null;
+    }
+  }
+
+  _handleNoiseData(recvData) {
+    try {
+      this._noise = readNoiseFields(recvData.data);
+    } catch {
+      // Malformed packet: keep the last values.
+    }
+  }
+
   _takeFdmFields() {
     if (!this._fdm) return {};
     const { gPeak, ...rest } = this._fdm;
@@ -766,6 +814,7 @@ export class SimConnectClient {
     this._tankGallons = null;
     this._trafficReady = false;
     this._fdm = null;
+    this._noise = null;
     this._failTrafficRequests();
     this._failSceneRequests();
     this._simName = '';
@@ -896,6 +945,7 @@ export class SimConnectClient {
     this._registerFuelTanks(handle, sc);
     this._registerTraffic(handle, sc);
     this._registerFdm(handle, sc);
+    this._registerNoise(handle, sc);
     this._registerWeather(handle, sc);
     this._registerScene(handle, sc);
     handle.on('simObjectDataByType', (recvData) => {
@@ -930,6 +980,10 @@ export class SimConnectClient {
       }
       if (recvData.requestID === WEATHER_REQUEST_ID) {
         this._handleWeatherData(recvData);
+        return;
+      }
+      if (recvData.requestID === NOISE_REQUEST_ID) {
+        this._handleNoiseData(recvData);
         return;
       }
       if (recvData.requestID === FDM_REQUEST_ID) {
@@ -976,10 +1030,13 @@ export class SimConnectClient {
           onGround,
           parkingBrake,
           enginesRunning: eng1 || eng2,
+          eng1,
+          eng2,
           fuelWeightKg: fuelLbs * LBS_TO_KG,
           simRate,
           aircraftTitle,
           paused: this._paused,
+          ...(this._noise || {}),
           ...this._takeFdmFields()
         });
       } catch {

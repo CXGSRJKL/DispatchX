@@ -9,7 +9,8 @@
  */
 
 import { calcDistanceAndBearing } from './loadsheet.js';
-import { createFdmMonitor, fdmSummaryText } from './flight-data-events.js';
+import { buildFdmReport, createFdmMonitor, fdmSummaryText } from './flight-data-events.js';
+import { createNoiseMonitor, noiseFdmEvents } from './noise-monitor.js';
 
 /** Light FDM view for live snapshots (no traces). */
 function fdmLight(report) {
@@ -109,6 +110,8 @@ export class AcarsFlightTracker {
     this._bounceVs = [];
     this.fdm = null;
     this.fdmReport = null;
+    this.noise = null;
+    this.noiseReport = null;
   }
 
   arm(flightContext) {
@@ -146,6 +149,11 @@ export class AcarsFlightTracker {
       dateStr: flightContext.dateStr || new Date().toISOString().slice(0, 10)
     };
     this.fdm = createFdmMonitor({ aircraftType: flightContext.aircraftType || '' });
+    this.noise = createNoiseMonitor({
+      origIcao: this.armedFlight.origIcao,
+      destIcao: this.armedFlight.destIcao,
+      aircraftType: flightContext.aircraftType || ''
+    });
     this.phase = ACARS_PHASES.PREFLIGHT;
     return this.getSnapshot();
   }
@@ -194,16 +202,34 @@ export class AcarsFlightTracker {
     return Math.round(clamp(mostNegative, -1800, -30));
   }
 
+  /** The pilot marks a stage as flown under an ATC instruction or for safety, so nothing is scored there. */
+  setNoiseExcused(stages) {
+    this.noise?.setExcused(stages);
+    return this.getSnapshot();
+  }
+
   /** Feed one telemetry tick: OOOI state machine first, then flight-data monitoring. */
   ingestTelemetry(sample) {
     const phaseBefore = this.phase;
     const result = this._ingestCore(sample);
     const tracking = this.fdm && this.armedFlight && phaseBefore !== ACARS_PHASES.IDLE && phaseBefore !== ACARS_PHASES.ON_BLOCKS;
-    if (tracking) this.fdm.ingest(sample, this.phase);
+    if (tracking) {
+      this.fdm.ingest(sample, this.phase);
+      this.noise.ingest(sample);
+    }
     if (result.justCompletedPirep && this.fdm) {
-      const report = this.fdm.finish();
-      this.fdmReport = report;
       const pirep = result.justCompletedPirep;
+      const flown = this.fdm.finish();
+      this.noiseReport = this.noise.report({
+        goAround: flown.events.some((e) => e.code === 'GO_AROUND'),
+        medical: this.firedIocEvents.some((e) => e.type === 'MEDICAL' || e.type === 'MED_INFLIGHT_EMERGENCY'),
+        diverted: pirep.diverted
+      });
+      const report = {
+        ...buildFdmReport([...flown.events, ...noiseFdmEvents(this.noiseReport)], { aircraftType: flown.aircraftType }),
+        noise: this.noiseReport.checks
+      };
+      this.fdmReport = report;
       pirep.fdm = report;
       pirep.remarks = `${pirep.remarks} · ${fdmSummaryText(report)}`;
       this.completedPirep = pirep;
@@ -452,6 +478,7 @@ export class AcarsFlightTracker {
       },
       opsDelayMin: this.opsDelayMin,
       fdm: fdmLight(this.fdmReport || (this.fdm ? this.fdm.snapshot() : null)),
+      noise: this.noiseReport || this.noise?.report() || null,
       completedPirep: this.completedPirep ? { ...this.completedPirep } : null
     };
   }

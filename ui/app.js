@@ -34,6 +34,8 @@ import { renderFuelReleasePanel } from './fuel-release-panel.js';
 import { renderMaintenancePanel } from './maintenance-panel.js';
 import { renderIocPanel } from './ioc-panel.js';
 import { renderNotamBriefing, renderNotamSceneControl } from './notam-view.js';
+import { renderNoiseBriefing, renderNoiseStatus } from './noise-view.js';
+import { noiseBriefing } from '../engine/noise-monitor.js';
 import { renderGroundEventsControl } from './ground-events-view.js';
 import { inspectionPending, evaluateAircraft, attemptFix, deferDefect, signMaintenanceRelease, spawnDefect, DEFECT_FREQUENCIES, normalizeFrequency } from '../engine/maintenance.js';
 import { advanceMaintenance, findReplacementTail, runMaintenanceControl } from '../engine/maintenance-control.js';
@@ -1448,6 +1450,21 @@ function renderCargoDoors(root) {
   root.querySelector('#doors-close').addEventListener('click', () => send({ close: true }));
 }
 
+/** Noise rules for this flight, with the runways of the pulled OFP when it is for the same airports. */
+function noiseBriefingFor(rel, sb = null) {
+  const depMs = Date.parse(`${rel.utcDateStr}T${rel.stdUtc.slice(0, 2)}:${rel.stdUtc.slice(-2)}:00Z`);
+  const sameFlight = sb && sb.orig === rel.origIcao && sb.dest === rel.destIcao;
+  const planned = sameFlight && Array.isArray(sb.notams) ? sb.notams.filter((a) => a.role !== 'Alternate') : [];
+  return noiseBriefing({
+    origIcao: rel.origIcao,
+    destIcao: rel.destIcao,
+    depMs,
+    arrMs: depMs + rel.blockMin * 60000,
+    aircraftType: rel.fleetSpec?.simbriefDefaultType || 'A21N',
+    runways: Object.fromEntries(planned.map((a) => [a.icao, a.plannedRunway]))
+  });
+}
+
 function renderAcarsPanelContent(release) {
   const panel = document.getElementById('acars-live-panel');
   if (!panel) return;
@@ -1513,7 +1530,26 @@ function renderAcarsPanelContent(release) {
       <div class="acars-cell"><div class="acars-cell-label">IN (Engines Off)</div><div class="acars-cell-val">${formatUtcShort(oooi.inIso)}</div></div>
     </div>
     ${tr.fdm && tr.fdm.events.length > 0 ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">FLIGHT DATA ${tr.fdm.provisional ? '(LIVE)' : ''}: ${tr.fdm.events.map((e) => esc(`${e.label} ${e.status === 'VALID' ? e.level : e.status}`)).join(' · ')}</div>` : ''}
+    ${isArmedForThis && !acars.demoActive ? renderNoiseStatus(tr.noise, noiseBriefingFor(rel).map((b) => b.stage)) : ''}
   `;
+
+  for (const box of panel.querySelectorAll('[data-noise-excused]')) {
+    box.addEventListener('change', async () => {
+      try {
+        const resp = await fetch(`${getBridgeBaseUrl()}/api/acars/noise-excused`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [box.dataset.noiseExcused]: box.checked })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        acars.tracker = (await resp.json()).tracker;
+        renderAcarsPanelContent(rel);
+      } catch {
+        box.checked = !box.checked;
+        showToast('The bridge did not answer, so the noise mark was not saved.');
+      }
+    });
+  }
 
   document.getElementById('acars-auto-pirep-toggle')?.addEventListener('change', (e) => {
     state.pilot.autoFileAcarsPirep = e.target.checked;
@@ -1901,6 +1937,7 @@ function renderDispatchTab() {
       ${pulledSbHtml}
     </div>
     ${renderNotamBriefing(sb, { orig: release.origIcao, dest: release.destIcao })}
+    ${renderNoiseBriefing(noiseBriefingFor(release, sb))}
     <div id="notam-scene-panel" class="card" style="margin-bottom:16px;" hidden></div>
     <div id="ground-events-panel" class="card" style="margin-bottom:16px;" hidden></div>
 

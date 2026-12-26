@@ -1096,6 +1096,19 @@ export function createAcarsServer({
       return;
     }
 
+    if (pathname === '/api/acars/noise-excused' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        tracker.setNoiseExcused({ departure: body.departure, arrival: body.arrival });
+        const payload = buildPayload();
+        broadcastEvent('state', payload);
+        sendJson(res, 200, payload);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
+    }
+
     if (pathname === '/api/acars/disarm' && req.method === 'POST') {
       if (demoRunner) {
         demoRunner.stop();

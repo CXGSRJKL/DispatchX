@@ -18,6 +18,7 @@ function fdmLogEntry(report) {
     grade: report.grade,
     points: Number(report.points) || 0,
     counts: { ...report.counts },
+    ...(report.noise?.length ? { noise: report.noise.map((c) => ({ ...c })) } : {}),
     events: report.events.slice(0, 20).map((e) => ({
       id: e.id,
       code: e.code,
