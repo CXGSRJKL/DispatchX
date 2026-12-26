@@ -130,9 +130,78 @@ test('Career saves carry a revision: a second device saving from the same revisi
     assert.equal(saveB2.status, 200);
     assert.equal((await call('GET', '/api/career')).json.state.careers.test.marker, 'B2');
 
-    // Legacy clients that send no revision keep working.
+    // A save with NO revision is refused while a career already exists
+    // (it could be a stale second device overwriting the first).
     const legacy = await call('POST', '/api/career', storeA);
-    assert.equal(legacy.status, 200);
-    assert.ok(legacy.headers.get('x-dispatchx-career-rev'));
+    assert.equal(legacy.status, 409);
+    assert.equal(legacy.json.state.careers.test.marker, 'B2', 'refused save changes nothing');
+  });
+});
+
+test('iPad code guesses sent all at once still hit the lock (no held-open bypass)', async () => {
+  await withBridge(remoteIpad, async ({ call }) => {
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => call('POST', '/api/ipad/unlock', { code: '000000' }))
+    );
+    const statuses = results.map((r) => r.status);
+    assert.ok(statuses.filter((s) => s === 429).length >= 20, `most parallel guesses are refused with 429, got ${JSON.stringify(statuses)}`);
+    assert.ok(statuses.filter((s) => s === 401).length <= 4, 'at most the pre-lock attempts get 401');
+    const correctWhileLocked = await call('POST', '/api/ipad/unlock', { code: '123456' });
+    assert.equal(correctWhileLocked.status, 429, 'the right code is still refused during lockout');
+
+    const oversized = await call('POST', '/api/ipad/unlock', { code: '1'.repeat(2000) });
+    assert.equal(oversized.status, 413, 'unlock body is limited to 1 KB');
+  });
+});
+
+test('iPad code rotates to a new code after repeated lockouts', async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  await withBridge(
+    { ipadMode: true, ipadCode: '111111', simulateRemoteDevice: true, ipadLockMs: 60, ipadMaxFails: 2, ipadGlobalMaxFails: 100, ipadRotateAfterLockouts: 2 },
+    async ({ call, bridge }) => {
+      assert.equal(bridge.ipadPairingCode, '111111');
+      for (let round = 0; round < 2; round += 1) {
+        assert.equal((await call('POST', '/api/ipad/unlock', { code: '000000' })).status, 401);
+        assert.equal((await call('POST', '/api/ipad/unlock', { code: '000000' })).status, 429);
+        await sleep(90);
+      }
+      assert.notEqual(bridge.ipadPairingCode, '111111', 'a new code was generated after repeated lockouts');
+      assert.match(bridge.ipadPairingCode, /^\d{6}$/);
+      assert.equal((await call('POST', '/api/ipad/unlock', { code: '111111' })).status, 401, 'the old code no longer works');
+      assert.equal((await call('POST', '/api/ipad/unlock', { code: bridge.ipadPairingCode })).status, 200, 'the new code unlocks');
+    }
+  );
+});
+
+test('A finished flight survives a stale-revision conflict (409 then reload, re-apply, save)', async () => {
+  await withBridge({}, async ({ call }) => {
+    const firstRead = await call('GET', '/api/career');
+    const rev0 = firstRead.headers.get('x-dispatchx-career-rev');
+
+    // Device B saves first (some other career change).
+    const saveB = await call('POST', '/api/career',
+      { version: 2, careers: { test: { marker: 'B', completedLegIds: [], logbook: [] } } },
+      { 'X-DispatchX-Career-Rev': rev0 });
+    assert.equal(saveB.status, 200);
+
+    // Device A finished a flight offline from rev0 and tries to save it: refused, nothing overwritten.
+    const flightStore = { version: 2, careers: { test: { marker: 'A-with-flight', completedLegIds: ['leg-done'], logbook: [{ legId: 'leg-done', flightNumber: 'CX733' }] } } };
+    const staleSave = await call('POST', '/api/career', flightStore, { 'X-DispatchX-Career-Rev': rev0 });
+    assert.equal(staleSave.status, 409);
+    assert.equal(staleSave.json.state.careers.test.marker, 'B');
+
+    // A reloads the latest (as the app now does), re-applies the flight, saves with the fresh revision.
+    const latest = await call('GET', '/api/career');
+    const retried = {
+      version: 2,
+      careers: { test: { ...latest.json.state.careers.test, completedLegIds: ['leg-done'], logbook: [{ legId: 'leg-done', flightNumber: 'CX733' }] } }
+    };
+    const retrySave = await call('POST', '/api/career', retried, { 'X-DispatchX-Career-Rev': latest.headers.get('x-dispatchx-career-rev') });
+    assert.equal(retrySave.status, 200);
+
+    const finalState = (await call('GET', '/api/career')).json.state;
+    assert.deepEqual(finalState.careers.test.completedLegIds, ['leg-done'], 'the finished flight is in the saved career');
+    assert.equal(finalState.careers.test.logbook.length, 1);
+    assert.equal(finalState.careers.test.marker, 'B', 'the other device change was not overwritten');
   });
 });

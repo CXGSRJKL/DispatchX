@@ -63,6 +63,50 @@ export function curvedLinePoints(a, b, { segments = 24, bulge = 0.14, side = 1 }
   return out;
 }
 
+/** Planned altitude text for a waypoint popup: 35000 -> "35,000 ft (FL350)". */
+export function formatAltitudeFeet(value) {
+  if (value === '' || value == null) return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  if (n === 0) return 'Ground';
+  const ft = `${Math.round(n).toLocaleString('en-US')} ft`;
+  return n >= 10000 && Math.round(n) % 1000 === 0 ? `${ft} (FL${Math.round(n / 100)})` : ft;
+}
+
+const SAME_POINT_DEG = 0.02;
+
+/**
+ * SimBrief's navlog may not include the departure/arrival airports. Start the
+ * line at the departure airport and end it at the arrival airport, without
+ * doubling a point that is already there (matched by ident or position).
+ */
+export function withEndpointAirports(waypoints, dep, arr) {
+  const pts = (waypoints || []).filter((w) => Number.isFinite(Number(w?.lat)) && Number.isFinite(Number(w?.lon)));
+  if (!dep || !arr) return pts;
+  const samePoint = (w, ap) => {
+    if (!w || !ap) return false;
+    const idents = [ap.icao, ap.iata].filter(Boolean).map((s) => String(s).toUpperCase());
+    if (w.ident && idents.includes(String(w.ident).toUpperCase())) return true;
+    return Math.abs(Number(w.lat) - Number(ap.lat)) <= SAME_POINT_DEG
+      && Math.abs(Number(w.lon) - Number(ap.lon)) <= SAME_POINT_DEG;
+  };
+  const airportPoint = (ap) => ({
+    ident: String(ap.icao || ap.iata || ''),
+    name: String(ap.name || ''),
+    type: 'APT',
+    lat: Number(ap.lat),
+    lon: Number(ap.lon),
+    airway: '',
+    altitudeFeet: 0,
+    stage: '',
+    isSidStar: false
+  });
+  const out = [...pts];
+  if (!samePoint(out[0], dep)) out.unshift(airportPoint(dep));
+  if (!samePoint(out[out.length - 1], arr)) out.push(airportPoint(arr));
+  return out;
+}
+
 /** Midpoint of a (possibly unwrapped) segment, for labels. */
 export function segmentMidpoint(a, b) {
   const pts = unwrapLongitudes([a, b]);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { unwrapLongitudes, curvedLinePoints, segmentMidpoint, routeLineCoordinates, airwaySegmentLabels } from '../ui/route-geometry.js';
+import { unwrapLongitudes, curvedLinePoints, segmentMidpoint, routeLineCoordinates, airwaySegmentLabels, formatAltitudeFeet, withEndpointAirports } from '../ui/route-geometry.js';
 
 test('unwrapLongitudes keeps a Pacific crossing continuous instead of wrapping the world', () => {
   const pts = unwrapLongitudes([[170, 10], [179, 12], [-179, 14], [-170, 16]]);
@@ -35,6 +35,39 @@ test('curvedLinePoints bulges sideways and crosses the antimeridian the short wa
   }
   const otherSide = curvedLinePoints([175, 0], [-175, 0], { segments: 10, bulge: 0.2, side: -1 });
   assert.ok(otherSide[5][1] * mid[1] < 0, 'opposite side bulges the other way (for out-and-return legs)');
+});
+
+test('formatAltitudeFeet shows flight levels as FL350, not FL35', () => {
+  assert.equal(formatAltitudeFeet(35000), '35,000 ft (FL350)');
+  assert.equal(formatAltitudeFeet(10000), '10,000 ft (FL100)');
+  assert.equal(formatAltitudeFeet(0), 'Ground');
+  assert.equal(formatAltitudeFeet(5000), '5,000 ft');
+  assert.equal(formatAltitudeFeet(''), '—');
+  assert.equal(formatAltitudeFeet(null), '—');
+});
+
+test('withEndpointAirports starts/ends at the airports without doubling a point already there', () => {
+  const dep = { icao: 'VHHH', iata: 'HKG', name: 'Hong Kong', lat: 22.308, lon: 113.9185 };
+  const arr = { icao: 'RCKH', iata: 'KHH', name: 'Kaohsiung', lat: 22.577, lon: 120.349 };
+  const mid = { ident: 'TAMMI', lat: 22.15, lon: 114.8, airway: '', altitudeFeet: 5000, stage: 'SID', isSidStar: true };
+
+  const added = withEndpointAirports([mid], dep, arr);
+  assert.equal(added.length, 3);
+  assert.equal(added[0].ident, 'VHHH');
+  assert.equal(added[0].lat, 22.308);
+  assert.equal(added[2].ident, 'RCKH');
+  assert.equal(added[1].ident, 'TAMMI');
+
+  const alreadyThere = [
+    { ident: 'VHHH', lat: 22.308, lon: 113.9185, airway: '', altitudeFeet: 0, stage: 'SID', isSidStar: true },
+    mid,
+    { ident: 'KHH', lat: 22.577, lon: 120.349, airway: '', altitudeFeet: 3000, stage: 'STAR', isSidStar: true }
+  ];
+  const unchanged = withEndpointAirports(alreadyThere, dep, arr);
+  assert.equal(unchanged.length, 3, 'no doubling when endpoints are already in the navlog');
+
+  assert.deepEqual(withEndpointAirports([mid], null, arr), [mid]);
+  assert.deepEqual(withEndpointAirports([], dep, arr).map((w) => w.ident), ['VHHH', 'RCKH']);
 });
 
 test('segmentMidpoint unwraps before averaging', () => {

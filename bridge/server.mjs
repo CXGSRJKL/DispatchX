@@ -127,12 +127,12 @@ function sendJson(res, statusCode, data, extraHeaders = {}) {
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       const err = new Error('Request body too large.');
       err.statusCode = 413;
       throw err;
@@ -255,13 +255,18 @@ export function createAcarsServer({
   weatherArmPath = path.join(path.dirname(careerFilePath), 'weather-arm.json'),
   ipadMode = false, // When on, non-PC (non-loopback) devices must enter a code before any data/action.
   ipadCode = null, // Tests pin a code; otherwise one is generated per server start.
+  ipadLockMs = 60000,
+  ipadMaxFails = 5,
+  ipadGlobalMaxFails = 20,
+  ipadRotateAfterLockouts = 3,
   simulateRemoteDevice = false // Tests only: treat loopback requests as a remote (iPad) device.
 } = {}) {
-  const ipadPairingCode = ipadMode
+  let ipadPairingCode = ipadMode
     ? String(ipadCode ?? String(crypto.randomInt(0, 1000000)).padStart(6, '0')).padStart(6, '0').slice(0, 6)
     : null;
   const ipadSessions = new Map(); // token -> expiry ms
-  const ipadAttempts = new Map(); // remote key -> { fails, lockedUntil }
+  const ipadAttempts = new Map(); // remote key -> { fails, lockedUntil, lockouts }
+  const ipadGlobalAttempts = { fails: 0, lockedUntil: 0, lockouts: 0 }; // guesses counted across ALL addresses together
   const profiles = createProfileStore({ dir: profilesDir });
   const openflights = createOpenFlightsStore({ dir: openflightsDir, baseUrl: openflightsBaseUrl, fetchText: openflightsFetchText });
 
@@ -534,39 +539,64 @@ export function createAcarsServer({
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
-  const IPAD_MAX_FAILS = 5;
-  const IPAD_LOCK_MS = 60000;
-  function handleIpadUnlock(req, res) {
-    return (async () => {
-      if (!ipadMode) { sendJson(res, 200, { ok: true, ipadMode: false }); return; }
-      const key = ipadRemoteKey(req);
-      const now = Date.now();
-      const rec = ipadAttempts.get(key) || { fails: 0, lockedUntil: 0 };
-      if (rec.lockedUntil > now) {
-        sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) });
-        return;
-      }
-      let body = {};
-      try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'Invalid request.' }); return; }
-      if (codesMatch(body.code)) {
-        ipadAttempts.delete(key);
-        const token = crypto.randomBytes(24).toString('hex');
-        ipadSessions.set(token, Date.now() + 24 * 60 * 60 * 1000);
-        res.setHeader('Set-Cookie', `dispatchx_ipad=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400`);
-        sendJson(res, 200, { ok: true, ipadMode: true });
-        return;
-      }
-      rec.fails += 1;
-      if (rec.fails >= IPAD_MAX_FAILS) {
-        rec.lockedUntil = Date.now() + IPAD_LOCK_MS;
-        rec.fails = 0;
-        ipadAttempts.set(key, rec);
-        sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil(IPAD_LOCK_MS / 1000) });
-        return;
-      }
-      ipadAttempts.set(key, rec);
-      sendJson(res, 401, { error: 'Incorrect code.', attemptsLeft: IPAD_MAX_FAILS - rec.fails });
-    })();
+  function rotateIpadCode() {
+    ipadPairingCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    ipadSessions.clear();
+    console.log(`iPad mode: too many wrong codes — a new code was generated. Enter ${ipadPairingCode} on the iPad.`);
+  }
+  async function handleIpadUnlock(req, res) {
+    if (!ipadMode) { sendJson(res, 200, { ok: true, ipadMode: false }); return; }
+    // Body first (1 KB limit, only await in this handler). The lock check and
+    // counting below are fully synchronous, so requests held open concurrently
+    // cannot all slip past the lock before it is counted.
+    let body = {};
+    try { body = await readJsonBody(req, 1024); } catch (err) {
+      sendJson(res, err.statusCode === 413 ? 413 : 400, { error: err.statusCode === 413 ? 'Request too large.' : 'Invalid request.' });
+      return;
+    }
+    const key = ipadRemoteKey(req);
+    const now = Date.now();
+    const rec = ipadAttempts.get(key) || { fails: 0, lockedUntil: 0, lockouts: 0 };
+    const lockedUntil = Math.max(rec.lockedUntil || 0, ipadGlobalAttempts.lockedUntil || 0);
+    if (lockedUntil > now) {
+      sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil((lockedUntil - now) / 1000) });
+      return;
+    }
+    if (codesMatch(body.code)) {
+      ipadAttempts.delete(key);
+      ipadGlobalAttempts.fails = 0;
+      const token = crypto.randomBytes(24).toString('hex');
+      ipadSessions.set(token, Date.now() + 24 * 60 * 60 * 1000);
+      res.setHeader('Set-Cookie', `dispatchx_ipad=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400`);
+      sendJson(res, 200, { ok: true, ipadMode: true });
+      return;
+    }
+    rec.fails += 1;
+    ipadGlobalAttempts.fails += 1;
+    let locked = false;
+    if (rec.fails >= ipadMaxFails) {
+      rec.lockedUntil = now + ipadLockMs;
+      rec.fails = 0;
+      rec.lockouts += 1;
+      locked = true;
+    }
+    if (ipadGlobalAttempts.fails >= ipadGlobalMaxFails) {
+      ipadGlobalAttempts.lockedUntil = now + ipadLockMs;
+      ipadGlobalAttempts.fails = 0;
+      ipadGlobalAttempts.lockouts += 1;
+      locked = true;
+    }
+    ipadAttempts.set(key, rec);
+    if (locked && (rec.lockouts >= ipadRotateAfterLockouts || ipadGlobalAttempts.lockouts >= ipadRotateAfterLockouts)) {
+      rec.lockouts = 0;
+      ipadGlobalAttempts.lockouts = 0;
+      rotateIpadCode();
+    }
+    if (locked) {
+      sendJson(res, 429, { error: 'Too many wrong codes. Wait a minute, then try again.', retryAfterSec: Math.ceil(ipadLockMs / 1000) });
+      return;
+    }
+    sendJson(res, 401, { error: 'Incorrect code.', attemptsLeft: Math.max(0, ipadMaxFails - rec.fails) });
   }
   const IPAD_ENTRY_PAGE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DispatchX — enter code</title><style>body{font-family:system-ui,sans-serif;background:#0e1414;color:#e9f0ef;display:flex;min-height:100dvh;margin:0;align-items:center;justify-content:center;padding:24px}main{max-width:340px;width:100%}h1{font-size:20px}input{width:100%;box-sizing:border-box;padding:14px;font-size:22px;letter-spacing:.3em;text-align:center;border-radius:10px;border:1px solid #374b49;background:#151e1e;color:#e9f0ef}button{width:100%;margin-top:12px;padding:14px;font-size:17px;border-radius:10px;border:none;background:#0a7371;color:#fff;cursor:pointer}#err{color:#f0655a;min-height:22px}</style></head><body><main><h1>Enter the DispatchX code</h1><p>Read the 6-digit code shown on the PC running DispatchX.</p><form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6 digit code" required><p id="err" role="alert"></p><button type="submit">Unlock</button></form></main><script>document.getElementById("f").addEventListener("submit",async(e)=>{e.preventDefault();const err=document.getElementById("err");const r=await fetch("/api/ipad/unlock",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:document.getElementById("c").value.trim()})});if(r.ok){location.reload();return;}const d=await r.json().catch(()=>({}));err.textContent=d.error||"Incorrect code.";});</script></body></html>';
 
@@ -1652,8 +1682,12 @@ export function createAcarsServer({
         let conflictRev = null;
         let savedRev = null;
         careerWriteChain = careerWriteChain.catch(() => {}).then(async () => {
-          const currentRev = careerRevisionOf(await readCareerRaw());
-          if (baseRev && baseRev !== currentRev) {
+          const currentRaw = await readCareerRaw();
+          const currentRev = careerRevisionOf(currentRaw);
+          // Stale revision, or no revision at all while a career exists: refuse
+          // rather than silently overwrite another device's (or the PC's) save.
+          // The very first save (no career file yet) may arrive without a revision.
+          if ((baseRev && baseRev !== currentRev) || (!baseRev && currentRaw.trim())) {
             conflictRev = currentRev;
             return;
           }
@@ -1670,6 +1704,9 @@ export function createAcarsServer({
           sendJson(res, 409, { error: 'Career changed on another device. Reloaded latest — nothing was overwritten.', rev: conflictRev, state: latest }, { 'X-DispatchX-Career-Rev': conflictRev });
           return;
         }
+        // Tell every other open device the career changed, so it reloads instead
+        // of working from (and later saving over) an old copy.
+        if (savedRev) broadcastEvent('career', { rev: savedRev });
         sendJson(res, 200, { saved: true, rev: savedRev }, savedRev ? { 'X-DispatchX-Career-Rev': savedRev } : {});
       } catch (err) {
         sendJson(res, 500, { error: err.message });
@@ -1883,7 +1920,7 @@ export function createAcarsServer({
     profiles,
     openflights,
     ipadMode,
-    ipadPairingCode,
+    get ipadPairingCode() { return ipadPairingCode; },
     async start() {
       await profiles.ensureManifest();
       await loadJevAnswers();

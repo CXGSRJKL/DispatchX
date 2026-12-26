@@ -9,7 +9,7 @@
  * state exposed by window.dispatchxMapState() in ui/app.js.
  * If the map cannot load, every panel still works (see #map-error).
  */
-import { curvedLinePoints, routeLineCoordinates, airwaySegmentLabels, segmentMidpoint } from './route-geometry.js';
+import { curvedLinePoints, routeLineCoordinates, airwaySegmentLabels, segmentMidpoint, formatAltitudeFeet, withEndpointAirports } from './route-geometry.js';
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -248,8 +248,11 @@ function buildFlightRoute(state, entries) {
     if (ofpOrig && ofpDest && dispOrig && dispDest && (ofpOrig !== dispOrig || ofpDest !== dispDest)) {
       return { kind: 'mismatch', ofpOrig, ofpDest, dispOrig, dispDest };
     }
-    const waypoints = (sb.waypoints || []).filter((w) => Number.isFinite(Number(w?.lat)) && Number.isFinite(Number(w?.lon)));
-    if (waypoints.length >= 2) return { kind: 'planned', waypoints };
+    const rawWaypoints = (sb.waypoints || []).filter((w) => Number.isFinite(Number(w?.lat)) && Number.isFinite(Number(w?.lon)));
+    if (rawWaypoints.length >= 2) {
+      // The navlog may omit the airports themselves: start/end the line there without doubling a point.
+      return { kind: 'planned', waypoints: withEndpointAirports(rawWaypoints, dep, arr) };
+    }
   }
   return { kind: 'direct', from: dep, to: arr };
 }
@@ -306,13 +309,6 @@ function buildRouteGeoJSON(route) {
   return { type: 'FeatureCollection', features };
 }
 
-function formatAltitudeFeet(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n === 0) return n === 0 ? 'Ground' : '—';
-  const ft = `${Math.round(n).toLocaleString('en-US')} ft`;
-  return n >= 10000 && Math.round(n) % 1000 === 0 ? `${ft} (FL${Math.round(n / 1000)})` : ft;
-}
-
 function buildRosterGeoJSON(state) {
   const index = airportIndex(state);
   const features = [];
@@ -325,7 +321,10 @@ function buildRosterGeoJSON(state) {
     const isDispatch = Boolean(state?.dispatchFlight?.legId && leg.legId === state.dispatchFlight.legId);
     const nthInPairing = seenInPairing.get(leg.pairingId) || 0;
     seenInPairing.set(leg.pairingId, nthInPairing + 1);
-    const side = leg.direction === 'inbound' ? -1 : leg.direction === 'outbound' ? 1 : (nthInPairing % 2 ? -1 : 1);
+    // Same sign for both directions: the perpendicular flips with travel
+    // direction, so outbound and return bulge to opposite geographic sides.
+    const side = leg.direction === 'inbound' || leg.direction === 'outbound' ? 1 : (nthInPairing % 2 ? -1 : 1);
+    const routeDeg = Math.hypot(b.lon - a.lon, b.lat - a.lat);
     const coords = curvedLinePoints([a.lon, a.lat], [b.lon, b.lat], { segments: 20, bulge: 0.16, side });
     const labelText = `${leg.order}${leg.completed ? ' ✓' : ''}${status === 'next' ? ' NEXT' : ''}${isDispatch && status !== 'next' ? ' · DISPATCH' : ''}`;
     const props = {
@@ -343,7 +342,9 @@ function buildRosterGeoJSON(state) {
     features.push({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: coords } });
     // Number sits at 35% from each leg's own origin: outbound at 35% HKG→dest,
     // return at 35% dest→HKG (=65% along the axis), so out-and-return pairs don't overlap.
-    const midT = 0.35;
+    // On short routes that is still too close to the origin airport box, so use
+    // the middle (the opposing bulges then separate the pair perpendicularly).
+    const midT = routeDeg < 10 ? 0.5 : 0.35;
     const mid = coords[Math.min(coords.length - 1, Math.floor(coords.length * midT))];
     if (mid) {
       features.push({ type: 'Feature', properties: { ...props, kind: 'roster-mid' }, geometry: { type: 'Point', coordinates: mid } });
@@ -587,6 +588,13 @@ function routeFitPoints(route) {
   return line ? line.geometry.coordinates : [];
 }
 
+function allFitPoints(route) {
+  // Fit the flight route (plus its airports). Roster legs repeated on later
+  // dates share the same ground track, so including every roster line would
+  // squeeze the fit into the panel strip and stack their numbers anyway.
+  return routeFitPoints(route);
+}
+
 function updateStatus(state, pos, entries, route) {
   if (mapFailed) return;
   const note = route ? routeNoteText(route) : '';
@@ -607,14 +615,27 @@ function updateStatus(state, pos, entries, route) {
 
 function fitPadding() {
   const top = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'), 10) || 64;
-  // Extra room beyond the panel edge so centred marker pills are never half-hidden.
+  // Room beyond every obstacle (header, panel, toolbar) plus a marker box's
+  // height, so no box/number is half-hidden under chrome at any supported size.
   let left = 120;
-  const bottom = 80;
+  const bottom = 96;
   if (panelIsOpen() && sidebarEl) {
     const r = sidebarEl.getBoundingClientRect();
-    if (r.width > 0) left = Math.max(left, Math.ceil(r.right) + 48);
+    if (r.width > 0) left = Math.max(left, Math.ceil(r.right) + 64);
   }
-  return { top: top + 110, bottom, left, right: 88 };
+  const toolbar = document.querySelector('.map-toolbar');
+  const toolbarRight = toolbar ? Math.round(window.innerWidth - toolbar.getBoundingClientRect().left) + 16 : 0;
+  let right = Math.max(96, Math.min(toolbarRight, 320));
+  // Never let padding exceed the window (at 744px the panel leaves a narrow
+  // strip): keep at least 160px of map, shrinking the right side first.
+  const minInnerWidth = 160;
+  if (left + right > window.innerWidth - minInnerWidth) {
+    right = Math.max(48, window.innerWidth - minInnerWidth - left);
+  }
+  if (left + right > window.innerWidth - minInnerWidth) {
+    left = Math.max(56, window.innerWidth - minInnerWidth - right);
+  }
+  return { top: top + 150, bottom, left, right };
 }
 
 function fitToEntries(entries, pos, extraPoints = []) {
@@ -664,11 +685,12 @@ function applyState(state) {
   // Refit when the flight, its route, or the panel width class changes — unless
   // the user has panned/zoomed the map themselves, in which case leave their view alone.
   const panelClass = document.getElementById('app-shell')?.dataset.activePanel || '';
-  const fitKey = `${signature}#${routeSignature}#${panelClass}`;
-  if (signature && fitKey !== fittedFor) {
+  const fitKey = `${signature}#${routeSignature}#${panelClass}#${panelIsOpen() ? 'open' : 'closed'}#${rosterRouteVisible() ? 'roster-on' : 'roster-off'}`;
+  // Only consume the fit once the map is ready: an early no-op fit must retry next tick.
+  if (signature && fitKey !== fittedFor && mapReady && map) {
     const shouldFit = !userMovedMap;
     fittedFor = fitKey;
-    if (shouldFit) fitToEntries(entries, pos, routeFitPoints(route));
+    if (shouldFit) fitToEntries(entries, pos, allFitPoints(route));
   }
   airportSignature = signature;
 }
@@ -768,7 +790,7 @@ document.getElementById('map-fit-btn')?.addEventListener('click', () => {
     if (state) {
       const entries = resolveFlightAirports(state);
       const route = syncFlightRoute(state, entries);
-      fitToEntries(entries, telemetryPosition(state), routeFitPoints(route));
+      fitToEntries(entries, telemetryPosition(state), allFitPoints(route));
     }
   } catch { /* ignore */ }
 });
