@@ -10,7 +10,10 @@ export const PATH = { TAXI: 1, RUNWAY: 2, PARKING: 3, PATH: 4, CLOSED: 5 };
 const TAXI_TYPES = new Set([PATH.TAXI, PATH.PATH, PATH.CLOSED]);
 const CLEARANCE_M = 3;
 const RUNWAY_EDGE_CLEARANCE_M = 60;
-const JOIN_TOLERANCE_M = 60;
+// A point this close to a line lies on it.
+export const ON_LINE_M = 3;
+// How far short of a runway's centreline a taxiway may end and still be taken to lead onto it.
+const RUNWAY_END_M = 150;
 
 function metresPerDegree(lat) {
   // WGS84, the shape the sim uses for its own layout offsets.
@@ -46,7 +49,67 @@ export function distanceToLine(p, a, b) {
 
 // ---------- Layout ----------
 
-export function buildNetwork(layout) {
+/** Where the lines a-b and c-d meet, as shares of each: {t, u}; null when they are parallel. */
+export function meeting(a, b, c, d) {
+  const across = (b.x - a.x) * (d.z - c.z) - (b.z - a.z) * (d.x - c.x);
+  if (!across) return null;
+  return {
+    t: ((c.x - a.x) * (d.z - c.z) - (c.z - a.z) * (d.x - c.x)) / across,
+    u: ((c.x - a.x) * (b.z - a.z) - (c.z - a.z) * (b.x - a.x)) / across
+  };
+}
+
+/**
+ * The same map with a point wherever two taxiways really meet: where one ends on another, where two cross
+ * without a shared point, and where one crosses a runway's centreline.
+ */
+function withJunctions(layout, segments, runways) {
+  const points = [...layout.points];
+  const lanes = segments.filter((s) => TAXI_TYPES.has(s.type));
+  const ends = [...new Set(segments.filter((s) => s.type !== PATH.RUNWAY).flatMap((s) => (s.type === PATH.PARKING ? [s.start] : [s.start, s.end])))];
+  const cuts = new Map(lanes.map((s) => [s, []]));
+  const cut = (s, t, id) => cuts.get(s).push({ t, id });
+  const inside = (s, t) => t * s.length > ON_LINE_M && (1 - t) * s.length > ON_LINE_M;
+  const share = (s, p) => ((p.x - s.a.x) * (s.b.x - s.a.x) + (p.z - s.a.z) * (s.b.z - s.a.z)) / (s.length * s.length || 1);
+  const box = (s) => [Math.min(s.a.x, s.b.x) - ON_LINE_M, Math.max(s.a.x, s.b.x) + ON_LINE_M, Math.min(s.a.z, s.b.z) - ON_LINE_M, Math.max(s.a.z, s.b.z) + ON_LINE_M];
+  const boxes = lanes.map(box);
+  for (const [i, s] of lanes.entries()) {
+    const [west, east, south, north] = boxes[i];
+    for (const id of ends) {
+      const p = layout.points[id];
+      if (!p || id === s.start || id === s.end || p.x < west || p.x > east || p.z < south || p.z > north) continue;
+      if (inside(s, share(s, p)) && distanceToLine(p, s.a, s.b) <= ON_LINE_M) cut(s, share(s, p), id);
+    }
+    for (let j = i + 1; j < lanes.length; j += 1) {
+      const other = lanes[j];
+      if (boxes[j][0] > east || boxes[j][1] < west || boxes[j][2] > north || boxes[j][3] < south) continue;
+      if ([other.start, other.end].some((id) => id === s.start || id === s.end)) continue;
+      const at = meeting(s.a, s.b, other.a, other.b);
+      if (!at || !inside(s, at.t) || !inside(other, at.u)) continue;
+      const id = points.push({ x: s.a.x + (s.b.x - s.a.x) * at.t, z: s.a.z + (s.b.z - s.a.z) * at.t }) - 1;
+      cut(s, at.t, id);
+      cut(other, at.u, id);
+    }
+    for (const r of runways) {
+      const at = meeting(s.a, s.b, r.a, r.b);
+      if (!at || !inside(s, at.t) || at.u < 0 || at.u > 1) continue;
+      cut(s, at.t, points.push({ x: s.a.x + (s.b.x - s.a.x) * at.t, z: s.a.z + (s.b.z - s.a.z) * at.t }) - 1);
+    }
+  }
+  const split = segments.flatMap((s) => {
+    const marks = cuts.get(s);
+    if (!marks?.length) return [s];
+    const chain = [s.start, ...marks.sort((x, y) => x.t - y.t).map((m) => m.id), s.end].filter((id, i, all) => id !== all[i - 1]);
+    return chain.slice(1).map((end, i) => {
+      const [a, b] = [points[chain[i]], points[end]];
+      return { ...s, a, b, start: chain[i], end, length: distance(a, b) };
+    });
+  });
+  return { layout: { ...layout, points }, segments: split };
+}
+
+/** `exact` false leaves the map as recorded, for tests of the check that does not rely on this. */
+export function buildNetwork(layout, { exact = true } = {}) {
   const segments = [];
   for (const path of layout.paths || []) {
     if (!TAXI_TYPES.has(path.type) && path.type !== PATH.PARKING && path.type !== PATH.RUNWAY) continue;
@@ -63,7 +126,8 @@ export function buildNetwork(layout) {
     });
   }
   const runways = (layout.runways || []).map((r) => runwayLine(layout, segments, r));
-  return { layout, runways, taxi: segments.filter((s) => s.type !== PATH.RUNWAY) };
+  const map = exact ? withJunctions(layout, segments, runways) : { layout, segments };
+  return { layout: map.layout, runways, taxi: map.segments.filter((s) => s.type !== PATH.RUNWAY), exact };
 }
 
 /**
@@ -103,8 +167,12 @@ export function runwayEnd(net, id) {
   return null;
 }
 
-/** True when a circle of `radius` at `p` stays off all open pavement. */
+/** How much of the ground around a parking position is its own. */
+export const standRadius = (parking) => parking.radius || 15;
+
+/** True when a circle of `radius` at `p` stays off all open pavement, stands included. */
 export function isClear(net, p, radius, { ignore = new Set(), ignoreRunway = null, ignoreParking = false } = {}) {
+  if (!ignoreParking && (net.layout.parkings || []).some((stand) => stand && !ignore.has(stand) && distance(p, stand) < radius + standRadius(stand))) return false;
   for (const s of net.taxi) {
     if (ignore.has(s) || (ignoreParking && s.type === PATH.PARKING)) continue;
     if (distanceToLine(p, s.a, s.b) < radius + s.half + CLEARANCE_M) return false;
@@ -177,25 +245,43 @@ export function walkBack(layout, via, target) {
   return { segments, ids, line: ids.map((id) => layout.points[id]) };
 }
 
-/** Where taxiway `own` meets the taxiway or runway that ends the closed section. */
+/**
+ * Where taxiway `own` meets the taxiway or runway that ends the closed section, or null when the map does
+ * not show where: a point merely near the other one is not the junction.
+ */
 function junctions(net, nodes, ref) {
   const { points } = net.layout;
   const ids = [...nodes.keys()];
   let gap;
+  let meets;
   if (ref.runway) {
     const end = runwayEnd(net, ref.runway);
     if (!end) return null;
-    gap = (id) => distanceToLine(points[id], end.runway.a, end.runway.b);
+    const { a, b, half } = end.runway;
+    gap = (id) => distanceToLine(points[id], a, b);
+    meets = ids.filter((id) => gap(id) <= half + ON_LINE_M);
+    if (!meets.length) {
+      // It may end at the holding point, short of the centreline: then it runs straight at the runway.
+      meets = ids.filter((id) => {
+        const links = nodes.get(id);
+        if (links.length !== 1 || gap(id) > RUNWAY_END_M) return false;
+        const on = move(points[id], bearing(points[links[0].to], points[id]), RUNWAY_END_M);
+        const at = meeting(points[id], on, a, b);
+        return Boolean(at) && at.t >= 0 && at.t <= 1 && at.u >= 0 && at.u <= 1;
+      });
+    }
   } else {
     const other = net.taxi.filter((s) => s.name === ref.taxiway && s.type !== PATH.PARKING);
     if (other.length === 0) return null;
     const touching = new Set(other.flatMap((s) => [s.start, s.end]));
-    const shared = ids.filter((id) => touching.has(id));
-    if (shared.length) return shared;
     gap = (id) => Math.min(...other.map((s) => distanceToLine(points[id], s.a, s.b)));
+    meets = ids.filter((id) => touching.has(id) || gap(id) <= ON_LINE_M);
   }
-  const nearest = ids.map((id) => [id, gap(id)]).sort((a, b) => a[1] - b[1])[0];
-  return nearest && nearest[1] <= (ref.runway ? 150 : JOIN_TOLERANCE_M) ? [nearest[0]] : null;
+  if (meets.length) return meets;
+  if (net.exact) return null;
+  // The rule before junctions were worked out, kept for tests of the final check.
+  const nearest = ids.map((id) => [id, gap(id)]).sort((x, y) => x[1] - y[1])[0];
+  return nearest && nearest[1] <= (ref.runway ? RUNWAY_END_M : 60) ? [nearest[0]] : null;
 }
 
 export function traceTaxiway(net, place) {

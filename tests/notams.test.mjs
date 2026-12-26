@@ -63,7 +63,8 @@ test('a closure for some aircraft only is a restriction, not a closed airport or
   assert.equal(classifyNotam({ qcode: 'QMXLC', body: 'TWY K CLSD TO ACFT WINGSPAN MORE THAN 65M' }), 'RESTRICTED');
   assert.equal(classifyNotam({ qcode: 'QMXLC', body: 'TWY K CLSD TO ALL ACFT' }), 'TAXIWAY_CLOSED');
   assert.equal(classifyNotam({ qcode: 'QMXLC', body: 'TWY K CLSD. TWY L CLSD TO ACFT WINGSPAN MORE THAN 65M' }), 'TAXIWAY_CLOSED');
-  assert.equal(classifyNotam({ qcode: 'QMRLC', body: 'RWY 06L/24R CLSD EXC XNG' }), 'RUNWAY_CLOSED');
+  // A recognised exception is shown as a restriction, never as closed.
+  assert.equal(classifyNotam({ qcode: 'QMRLC', body: 'RWY 06L/24R CLSD EXC XNG' }), 'RESTRICTED');
 });
 
 test('timing compares the validity with the airport time, one hour either side', () => {
