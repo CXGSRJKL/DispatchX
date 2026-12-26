@@ -53,33 +53,33 @@ export function renderFuelReleasePanel(root, ctx) {
   let body;
   if (!current) {
     body = `
-      ${stale ? `<div class="badge badge-warn" style="width:100%;padding:6px 10px;margin-bottom:10px;">The plan changed after signing (released ${fmt(fr.finalFuelKg)} kg, plan is now ${fmt(block)} kg${fr.aircraftReg !== rel.aircraft.reg ? `, tail ${esc(fr.aircraftReg)} → ${esc(rel.aircraft.reg)}` : ''}). Sign again to re-release.</div>` : ''}
-      <div class="grid-3" style="gap:10px;margin-bottom:12px;">
+      ${stale ? `<div class="badge badge-warn u-w-full u-pad-6-10 u-mb-10">The plan changed after signing (released ${fmt(fr.finalFuelKg)} kg, plan is now ${fmt(block)} kg${fr.aircraftReg !== rel.aircraft.reg ? `, tail ${esc(fr.aircraftReg)} → ${esc(rel.aircraft.reg)}` : ''}). Sign again to re-release.</div>` : ''}
+      <div class="grid-3 u-gap-10 u-mb-12">
         <div class="kpi-card"><div class="kpi-label">Planned Block Fuel</div><div class="kpi-val mono">${fmt(block - extra)}</div><div class="muted mono">kg · from loadsheet</div></div>
         <div class="kpi-card"><div class="kpi-label">Captain Extra</div><div class="kpi-val mono">+${fmt(extra)}</div><div class="muted mono">kg · set in Fuel Planner</div></div>
-        <div class="kpi-card"><div class="kpi-label">Final Fuel On Board</div><div class="kpi-val mono" style="color:var(--jade-text);">${fmt(block)}</div><div class="muted mono">kg · to be released</div></div>
+        <div class="kpi-card"><div class="kpi-label">Final Fuel On Board</div><div class="kpi-val mono u-text-jade">${fmt(block)}</div><div class="muted mono">kg · to be released</div></div>
       </div>
-      <form id="fr-sign-form" style="display:grid;gap:10px;">
-        <div class="grid-2" style="gap:10px;">
+      <form class="u-grid u-gap-10" id="fr-sign-form">
+        <div class="grid-2 u-gap-10">
           <div>
             <label for="fr-signer" class="field-label">Released by</label>
             <input id="fr-signer" class="input" maxlength="80" value="${esc(pilot.name)}" required />
           </div>
           <div>
             <label class="field-label" for="fr-auto">GSX Pro</label>
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
               <input id="fr-auto" type="checkbox" ${pilot.gsxAutoRefuel ? 'checked' : ''} />
               <span>Ask GSX to start refuelling when I sign (experimental)</span>
             </label>
-            <div class="muted" style="font-size:12px;margin-top:4px;">DispatchX opens the GSX menu, reads it and presses the line that says "Refuel…". If it can't find that line it presses nothing and tells you to request it yourself.</div>
+            <div class="muted u-fs-12 u-mt-4">DispatchX opens the GSX menu, reads it and presses the line that says "Refuel…". If it can't find that line it presses nothing and tells you to request it yourself.</div>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <div class="u-flex u-flex-wrap u-gap-8 u-items-center">
           <button type="submit" class="btn btn-primary" ${online && !ctx.maintenanceBlocked ? '' : 'disabled'}>Sign Fuel Release — ${fmt(block)} kg</button>
           ${online ? '' : '<span class="muted">Start the bridge to sign a release.</span>'}
           ${ctx.maintenanceBlocked ? '<span class="muted">Aircraft not released by maintenance — see the Tech Log above.</span>' : ''}
         </div>
-        <div class="muted" style="font-size:12px;">Signing is the go-ahead to refuel. Enter ${fmt(block)} kg in your aircraft's fuel planner / EFB / MCDU, then request refuelling in GSX${pilot.gsxAutoRefuel ? ' (DispatchX will also try to request it)' : ''}. DispatchX tracks fuel on board against this release; it cannot choose the quantity GSX loads.</div>
+        <div class="muted u-fs-12">Signing is the go-ahead to refuel. Enter ${fmt(block)} kg in your aircraft's fuel planner / EFB / MCDU, then request refuelling in GSX${pilot.gsxAutoRefuel ? ' (DispatchX will also try to request it)' : ''}. DispatchX tracks fuel on board against this release; it cannot choose the quantity GSX loads.</div>
       </form>`;
   } else {
     const target = fr.finalFuelKg;
@@ -102,27 +102,27 @@ export function renderFuelReleasePanel(root, ctx) {
         : `Fuel on board is ${fmt(-delta)} kg short. Request refuelling again or correct the fuel in your aircraft's fuel planner.`;
     }
     body = `
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:8px;">
+      <div class="u-flex u-flex-wrap u-justify-between u-gap-8 u-mb-8">
         <span class="mono muted">Signed by ${esc(fr.signedBy)} · ${esc(new Date(fr.signedAtMs).toISOString().slice(11, 16))}Z${fr.simulated ? ' · SIMULATED' : ''}</span>
         <span class="mono muted">Tolerance ±${fmt(fr.toleranceKg)} kg</span>
       </div>
-      <div class="grid-3" style="gap:10px;margin-bottom:12px;">
+      <div class="grid-3 u-gap-10 u-mb-12">
         <div class="kpi-card"><div class="kpi-label">Released Fuel</div><div class="kpi-val mono">${fmt(target)}</div><div class="muted mono">kg · plan ${fmt(fr.plannedFuelKg)} + extra ${fmt(fr.extraFuelKg)}</div></div>
         <div class="kpi-card"><div class="kpi-label">Fuel On Board</div><div class="kpi-val mono">${fmt(fob)}</div><div class="muted mono">kg · ${deltaText}</div></div>
-        <div class="kpi-card"><div class="kpi-label">GSX Refuel Service</div><div class="kpi-val mono" style="font-size:15px;">${esc(gsx.label || '—')}</div><div class="muted mono">${gsx.refuelState != null ? `raw ${esc(gsx.refuelState)}` : 'no GSX data'}${req?.mode === 'auto' ? ` · auto: ${esc(req.status)}` : ' · manual request'}</div></div>
+        <div class="kpi-card"><div class="kpi-label">GSX Refuel Service</div><div class="kpi-val mono u-fs-15">${esc(gsx.label || '—')}</div><div class="muted mono">${gsx.refuelState != null ? `raw ${esc(gsx.refuelState)}` : 'no GSX data'}${req?.mode === 'auto' ? ` · auto: ${esc(req.status)}` : ' · manual request'}</div></div>
       </div>
-      <div class="progress-track" style="height:8px;margin-bottom:10px;"><div class="progress-fill ${barClass}" style="width:${fr.progressPct || 0}%;"></div></div>
-      <div style="font-size:13px;margin-bottom:8px;">${instruction}</div>
-      ${fr.outCheck ? `<div class="badge ${fr.outCheck.ok ? 'badge-success' : 'badge-warn'}" style="margin-bottom:8px;">At OUT: ${fmt(fr.outCheck.outFuelKg)} kg (${fr.outCheck.deltaKg > 0 ? '+' : ''}${fmt(fr.outCheck.deltaKg)} vs release)</div>` : ''}
-      ${(fr.messages || []).length ? `<ul class="mono muted" style="margin:0 0 10px 16px;padding:0;font-size:12px;">${fr.messages.slice(-4).map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
-      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+      <div class="progress-track u-h-8 u-mb-10"><div class="progress-fill ${barClass}" style="width:${fr.progressPct || 0}%;"></div></div>
+      <div class="u-fs-13 u-mb-8">${instruction}</div>
+      ${fr.outCheck ? `<div class="badge ${fr.outCheck.ok ? 'badge-success' : 'badge-warn'} u-mb-8">At OUT: ${fmt(fr.outCheck.outFuelKg)} kg (${fr.outCheck.deltaKg > 0 ? '+' : ''}${fmt(fr.outCheck.deltaKg)} vs release)</div>` : ''}
+      ${(fr.messages || []).length ? `<ul class="mono muted u-list-flush u-fs-12">${fr.messages.slice(-4).map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+      <div class="u-flex u-flex-wrap u-gap-8">
         <button type="button" id="fr-cancel" class="btn btn-sm" ${online ? '' : 'disabled'}>Cancel Release</button>
         ${status === 'RELEASED' && !ctx.simConnected && online ? '<button type="button" id="fr-simulate" class="btn btn-sm">Simulate GSX Refuel (practice)</button>' : ''}
       </div>`;
   }
 
   root.innerHTML = `
-    <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
+    <div class="card-header u-mb-10 u-pb-10">
       <div>
         <h3 class="card-title">Fuel Release · GSX Refuelling</h3>
         <div class="muted">Sign the final fuel on board to release the aircraft for refuelling</div>

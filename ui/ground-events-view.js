@@ -26,14 +26,14 @@ export function renderGroundEventsControl(events, { bridgeOnline = true, connect
     .map(([kind, e]) => `<option value="${esc(kind)}" ${kind === chosen ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
   const usable = bridgeOnline && connected;
   return `
-    <label style="display:flex;gap:8px;align-items:center;">
+    <label class="u-flex u-gap-8 u-items-center">
       <input id="ground-events-enabled" type="checkbox" ${events.enabled ? 'checked' : ''} ${bridgeOnline ? '' : 'disabled'} />
       Random ground events in the sim (experimental)
     </label>
-    <div class="muted" role="status" style="font-size:12px;margin-top:6px;">${esc(statusText(events, frequency))}</div>
+    <div class="muted u-fs-12 u-mt-6" role="status">${esc(statusText(events, frequency))}</div>
     ${events.enabled ? `
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;">
-      <select id="ground-event-kind" class="select" aria-label="Event to test" style="width:auto;max-width:100%;">${options}</select>
+    <div class="u-flex u-flex-wrap u-gap-8 u-items-center u-mt-10">
+      <select id="ground-event-kind" class="select u-w-auto u-maxw-full" aria-label="Event to test">${options}</select>
       <button type="button" class="btn btn-sm" id="btn-ground-event-test" ${usable ? '' : 'disabled title="Connect the sim first"'}>Trigger one now</button>
       ${events.active ? '<button type="button" class="btn btn-sm" id="btn-ground-event-clear">Clear it now</button>' : ''}
     </div>` : ''}`;

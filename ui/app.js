@@ -1258,7 +1258,7 @@ function renderRosterTab() {
   }).join('');
 
   const pinnedChipsHtml = state.bids.pinnedDestinations.map((iata) => (
-    `<span class="badge badge-jade">${iata} <button type="button" data-unpin="${iata}" style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:700;">×</button></span>`
+    `<span class="badge badge-jade">${iata} <button type="button" class="u-btn-reset" data-unpin="${iata}">×</button></span>`
   )).join('') || '<span class="muted">None pinned (network-wide rotation)</span>';
 
   const stripHtml = roster.pairings.map((p) => {
@@ -1269,12 +1269,12 @@ function renderRosterTab() {
       : `${profile.hub} Rest`;
     return `
       <button type="button" class="pairing-tile ${isSel ? 'selected' : ''} ${p.type === 'RDO' ? 'rdo' : ''}" data-select-pairing="${p.id}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <span class="mono" style="font-size:12px;font-weight:700;">${p.startDate.slice(5)}</span>
+        <div class="u-flex u-justify-between u-items-center u-gap-6">
+          <span class="mono u-fs-12 u-fw-700">${p.startDate.slice(5)}</span>
           <span class="badge ${p.type === 'RDO' ? 'badge-neutral' : allDone ? 'badge-success' : 'badge-jade'}">${allDone ? 'LOGGED' : p.type}</span>
         </div>
-        <div style="font-weight:700;margin-top:6px;font-size:14px;">${destList}</div>
-        <div class="muted mono" style="margin-top:2px;">${p.sectorCount} sec · ${fmtMins(p.totalBlockMin)}</div>
+        <div class="u-fw-700 u-mt-6 u-fs-14">${destList}</div>
+        <div class="muted mono u-mt-2">${p.sectorCount} sec · ${fmtMins(p.totalBlockMin)}</div>
       </button>
     `;
   }).join('');
@@ -1284,14 +1284,14 @@ function renderRosterTab() {
     const dayCards = selectedPairing.days.map((d) => {
       const fdpPct = Math.min(100, Math.round((d.fdpMinutes / d.maxFdpMinutes) * 100));
       return `
-        <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);">
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center;">
+        <div class="u-pad-10-12 u-boxed u-radius-8 u-bg-alt">
+          <div class="u-flex u-flex-wrap u-justify-between u-gap-8 u-items-center">
             <strong>${d.label} (${d.dateStr})</strong>
             <span class="badge ${d.ftlLegal ? 'badge-success' : 'badge-danger'}">${d.ftlLegal ? getFtlRuleset(profile.ftl).legalLabel : 'FTL EXCEEDED'}</span>
           </div>
-          <div class="muted mono" style="margin-top:4px;">Sign-On ${d.signOnLocal}L · Off-Duty ${d.offDutyLocal}L · FDP ${fmtMins(d.fdpMinutes)} / Max ${fmtMins(d.maxFdpMinutes)} · Block ${fmtMins(d.blockMinutes)}</div>
-          ${d.fdpMinutes > 0 ? `<div class="muted" style="margin-top:2px;">FDP = 45m report + ${fmtMins(d.blockMinutes)} flying + ${fmtMins(d.fdpMinutes - d.blockMinutes - 45)} on the ground. Each time is local to its airport.</div>` : ''}
-          <div class="progress-track" style="margin-top:6px;">
+          <div class="muted mono u-mt-4">Sign-On ${d.signOnLocal}L · Off-Duty ${d.offDutyLocal}L · FDP ${fmtMins(d.fdpMinutes)} / Max ${fmtMins(d.maxFdpMinutes)} · Block ${fmtMins(d.blockMinutes)}</div>
+          ${d.fdpMinutes > 0 ? `<div class="muted u-mt-2">FDP = 45m report + ${fmtMins(d.blockMinutes)} flying + ${fmtMins(d.fdpMinutes - d.blockMinutes - 45)} on the ground. Each time is local to its airport.</div>` : ''}
+          <div class="progress-track u-mt-6">
             <div class="progress-fill ${fdpPct > 85 ? 'warn' : ''}" style="width:${fdpPct}%;"></div>
           </div>
         </div>
@@ -1299,14 +1299,14 @@ function renderRosterTab() {
     }).join('');
 
     const hotelHtml = selectedPairing.hotelInfo ? `
-      <div class="status-chip" style="width:100%;justify-content:space-between;padding:8px 12px;margin:10px 0;">
+      <div class="status-chip u-w-full u-justify-between u-pad-8-12 u-my-10">
         <span>Overnight Layover: <strong>${selectedPairing.hotelInfo.city} (${selectedPairing.hotelInfo.airport})</strong> · ${selectedPairing.hotelInfo.hotelArea}</span>
         <span class="badge badge-gold">Rest ${selectedPairing.hotelInfo.restHours}h</span>
       </div>
     ` : '';
 
     const legsHtml = selectedPairing.legs.length === 0
-      ? `<div class="muted" style="padding:12px 0;">Scheduled Rest Day Off at ${getHubAirport(profile).city} base (${getHubAirport(profile).icao}). No flight duties assigned.</div>`
+      ? `<div class="muted u-pad-12-0">Scheduled Rest Day Off at ${getHubAirport(profile).city} base (${getHubAirport(profile).icao}). No flight duties assigned.</div>`
       : selectedPairing.legs.map((leg) => {
           const rot = findRotationById(leg.rotationId, leg.dateStr) || profile.rotations[0];
           const srcBadge = formatScheduleSourceBadge(leg.scheduleSource);
@@ -1322,9 +1322,9 @@ function renderRosterTab() {
           return `
             <div class="leg-card">
               <div>
-                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-                  <span class="mono" style="font-size:15px;font-weight:700;">${leg.flightNumber}</span>
-                  <span style="font-weight:700;">${leg.orig} → ${leg.dest}</span>
+                <div class="u-flex u-flex-wrap u-items-center u-gap-8">
+                  <span class="mono u-fs-15 u-fw-700">${leg.flightNumber}</span>
+                  <span class="u-fw-700">${leg.orig} → ${leg.dest}</span>
                   <span class="badge badge-neutral mono">${leg.aircraftReg} (${leg.aircraftVariant})</span>
                   <span class="badge ${srcBadge.cls} mono">${srcBadge.label}</span>
                   ${leg.liveGate && !leg.live ? `<span class="badge badge-neutral mono">Gate ${esc(leg.liveGate)}</span>` : ''}
@@ -1332,12 +1332,12 @@ function renderRosterTab() {
                   <span class="badge ${getDemandBadgeClass(demand.demandTier)}">${demand.loadFactorPct}% LF · ${demand.demandTier}</span>
                   ${isLogged ? '<span class="badge badge-success">LOGGED</span>' : ''}
                 </div>
-                <div class="muted mono" style="margin-top:4px;">
+                <div class="muted mono u-mt-4">
                   ${leg.dateStr} · STD ${leg.stdLocal} ${leg.orig} time → STA ${leg.staLocal} ${leg.dest} time (${fmtMins(leg.blockMin)}) · Est. Market ${fmtMoney(demand.estEconomyFare)} · ${demand.totalPax}/${demand.seatsTotal} Pax
                 </div>
-                ${liveInfoText(leg) ? `<div class="mono" style="margin-top:4px;font-size:12px;">${esc(liveInfoText(leg))}</div>` : ''}
+                ${liveInfoText(leg) ? `<div class="mono u-mt-4 u-fs-12">${esc(liveInfoText(leg))}</div>` : ''}
               </div>
-              <div style="display:flex;gap:8px;">
+              <div class="u-flex u-gap-8">
                 <button type="button" class="btn btn-primary btn-sm" data-open-dispatch-leg="${leg.legId}">Open Dispatch Release →</button>
               </div>
             </div>
@@ -1351,12 +1351,12 @@ function renderRosterTab() {
             <h3 class="card-title">Pairing ${selectedPairing.id}</h3>
             <div class="muted">${selectedPairing.bidReason}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="u-flex u-items-center u-gap-8 u-flex-wrap">
             <span class="badge ${formatScheduleSourceBadge(selectedPairing.scheduleSource).cls} mono">${formatScheduleSourceBadge(selectedPairing.scheduleSource).label}</span>
             <span class="badge badge-jade mono">${selectedPairing.sectorCount} Sectors · ${fmtMins(selectedPairing.totalBlockMin)} Block</span>
           </div>
         </div>
-        <div style="display:grid;gap:8px;margin-bottom:12px;">${dayCards}</div>
+        <div class="u-grid u-gap-8 u-mb-12">${dayCards}</div>
         ${hotelHtml}
         <div>${legsHtml}</div>
       </div>
@@ -1375,7 +1375,7 @@ function renderRosterTab() {
         </div>
 
         <div id="bid-controls-body" class="bid-controls-grid ${ui.bidPanelExpandedMobile ? '' : 'bid-panel-collapsed'}">
-          <div class="grid-2" style="gap:8px;">
+          <div class="grid-2 u-gap-8">
             <div>
               <label for="bid-length" class="field-label">Roster Period</label>
               <select id="bid-length" class="select">
@@ -1394,7 +1394,7 @@ function renderRosterTab() {
             </div>
           </div>
 
-          <div class="grid-2" style="gap:8px;">
+          <div class="grid-2 u-gap-8">
             <div>
               <label for="bid-length-pref" class="field-label">Sector Length</label>
               <select id="bid-length-pref" class="select">
@@ -1422,7 +1422,7 @@ function renderRosterTab() {
 
           <div>
             <label for="bid-pin-dest" class="field-label">Pinned Destinations (max 3)</label>
-            <div style="display:flex;gap:6px;margin-bottom:6px;">
+            <div class="u-flex u-gap-6 u-mb-6">
               <select id="bid-pin-dest" class="select">
                 <option value="">+ Pin an outstation...</option>
                 ${outstations.map((a) => `<option value="${a.iata}">${a.iata} — ${a.city} (${regionLabel(a.region)})</option>`).join('')}
@@ -1436,8 +1436,8 @@ function renderRosterTab() {
       </aside>
 
       <div>
-        <div class="status-chip" style="width:100%;justify-content:space-between;padding:8px 12px;margin-bottom:12px;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="status-chip u-w-full u-justify-between u-pad-8-12 u-mb-12">
+          <div class="u-flex u-items-center u-gap-8 u-flex-wrap">
             <span>Schedule Source:</span>
             <span class="badge ${formatScheduleSourceBadge(roster.scheduleSummary?.primarySource).cls} mono">${formatScheduleSourceBadge(roster.scheduleSummary?.primarySource).label}</span>
             <span class="muted mono">${state.simDateStr} · ${state.rosterLengthDays}d window</span>
@@ -1445,7 +1445,7 @@ function renderRosterTab() {
           <button id="sync-live-schedule-btn" type="button" class="btn btn-sm">${liveSchedule.status === 'syncing' ? 'Syncing...' : 'Sync Real Schedule'}</button>
         </div>
 
-        <div class="grid-4" style="margin-bottom:14px;">
+        <div class="grid-4 u-mb-14">
           <div class="kpi-card">
             <div class="kpi-label">Rostered Block</div>
             <div class="kpi-val mono">${roster.summary.totalBlockHours} hrs</div>
@@ -1460,7 +1460,7 @@ function renderRosterTab() {
           </div>
           <div class="kpi-card">
             <div class="kpi-label">PBS Award Match</div>
-            <div class="kpi-val mono" style="color:var(--jade-text);">${roster.summary.bidSatisfactionPct}%</div>
+            <div class="kpi-val mono u-text-jade">${roster.summary.bidSatisfactionPct}%</div>
           </div>
         </div>
 
@@ -1646,12 +1646,12 @@ function renderCargoDoors(root) {
   if (root.dataset.key === key) return;
   root.dataset.key = key;
   root.innerHTML = `
-    <label style="display:flex;gap:8px;align-items:center;">
+    <label class="u-flex u-gap-8 u-items-center">
       <input id="doors-auto" type="checkbox" ${auto ? 'checked' : ''} />
       Close Fenix cargo doors when GSX boarding completes
     </label>
-    <button id="doors-close" type="button" class="btn btn-sm" style="margin-top:8px;" ${acars.bridgeOnline ? '' : 'disabled'}>Close Cargo Doors Now</button>
-    <div class="muted" style="font-size:12px;margin-top:6px;">${esc(message)}</div>`;
+    <button id="doors-close" type="button" class="btn btn-sm u-mt-8" ${acars.bridgeOnline ? '' : 'disabled'}>Close Cargo Doors Now</button>
+    <div class="muted u-fs-12 u-mt-6">${esc(message)}</div>`;
   const send = (body) => postToBridge('/api/gsx/doors', body).catch((err) => showToast(err.message));
   root.querySelector('#doors-auto').addEventListener('change', (e) => {
     state.pilot.autoCloseCargoDoors = e.target.checked;
@@ -1701,14 +1701,14 @@ function renderAcarsPanelContent(release) {
   const phaseLabel = tel?.paused ? `${tr.phase || 'IDLE'} (PAUSED)` : (tr.phase || 'IDLE');
 
   panel.innerHTML = `
-    <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+    <div class="card-header u-mb-10 u-pb-10">
+      <div class="u-flex u-flex-wrap u-items-center u-gap-8">
         <h3 class="card-title">MSFS 2024 Real-Time ACARS</h3>
         ${statusBadge}
         ${armed ? `<span class="badge badge-jade mono">Armed: ${armed.flightNumber} (${armed.orig}→${armed.dest})</span>` : ''}
       </div>
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+      <div class="u-flex u-flex-wrap u-items-center u-gap-8">
+        <label class="u-inline-flex u-items-center u-gap-5 u-fs-12 u-cursor-pointer">
           <input id="acars-auto-pirep-toggle" type="checkbox" ${state.pilot.autoFileAcarsPirep !== false ? 'checked' : ''} />
           <span>Auto-Log PIREP</span>
         </label>
@@ -1721,7 +1721,7 @@ function renderAcarsPanelContent(release) {
       </div>
     </div>
 
-    <div class="acars-telemetry-grid mono" style="margin-bottom:10px;">
+    <div class="acars-telemetry-grid mono u-mb-10">
       <div class="acars-cell"><div class="acars-cell-label">Phase</div><div class="acars-cell-val">${phaseLabel}</div></div>
       <div class="acars-cell"><div class="acars-cell-label">Altitude</div><div class="acars-cell-val">${tel ? `${tel.altFt.toLocaleString()} ft` : '—'}</div></div>
       <div class="acars-cell"><div class="acars-cell-label">Ground Speed</div><div class="acars-cell-val">${tel ? `${tel.gsKt} kt` : '—'}</div></div>
@@ -1730,7 +1730,7 @@ function renderAcarsPanelContent(release) {
       <div class="acars-cell"><div class="acars-cell-label">Dist To ${rel.dest}</div><div class="acars-cell-val">${distText}</div></div>
     </div>
 
-    <div class="progress-track" style="height:6px;margin-bottom:10px;">
+    <div class="progress-track u-h-6 u-mb-10">
       <div class="progress-fill" style="width:${prog}%;"></div>
     </div>
 
@@ -1740,7 +1740,7 @@ function renderAcarsPanelContent(release) {
       <div class="acars-cell"><div class="acars-cell-label">ON (Touchdown)</div><div class="acars-cell-val">${formatUtcShort(oooi.onIso)}${tr.landingRateFpm != null ? ` · ${tr.landingRateFpm} fpm` : ''}</div></div>
       <div class="acars-cell"><div class="acars-cell-label">IN (Engines Off)</div><div class="acars-cell-val">${formatUtcShort(oooi.inIso)}</div></div>
     </div>
-    ${tr.fdm && tr.fdm.events.length > 0 ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">FLIGHT DATA ${tr.fdm.provisional ? '(LIVE)' : ''}: ${tr.fdm.events.map((e) => esc(`${e.label} ${e.status === 'VALID' ? e.level : e.status}`)).join(' · ')}</div>` : ''}
+    ${tr.fdm && tr.fdm.events.length > 0 ? `<div class="mono muted u-fs-11 u-mt-6">FLIGHT DATA ${tr.fdm.provisional ? '(LIVE)' : ''}: ${tr.fdm.events.map((e) => esc(`${e.label} ${e.status === 'VALID' ? e.level : e.status}`)).join(' · ')}</div>` : ''}
     ${isArmedForThis && !acars.demoActive ? renderNoiseStatus(tr.noise, noiseBriefingFor(rel).map((b) => b.stage)) : ''}
   `;
 
@@ -2100,23 +2100,23 @@ function renderDispatchTab() {
 
   const sb = ui.pulledSimBrief;
   const pulledSbHtml = sb ? `
-    <div style="margin-top:12px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);font-size:12px;">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:4px;">
+    <div class="u-mt-12 u-pad-10-12 u-radius-8 u-boxed u-bg-alt u-fs-12">
+      <div class="u-flex u-flex-wrap u-justify-between u-gap-8 u-mb-4">
         <strong>SimBrief OFP Loaded: <span class="mono">${sb.callsign || release.callsign} (${sb.orig} → ${sb.dest})</span></strong>
         <span class="mono">${sb.cruiseFl} · CI ${sb.costIndex} · Wind ${sb.avgWind || 'N/A'} · Block Fuel ${sb.blockFuelKg ? `${sb.blockFuelKg.toLocaleString()} kg` : 'N/A'}</span>
       </div>
-      <div class="mono muted" style="word-break:break-word;">RTE: ${sb.route || 'N/A'}</div>
-      ${sb.origMetar ? `<div class="mono muted" style="margin-top:3px;">ORIG METAR: ${sb.origMetar}</div>` : ''}
+      <div class="mono muted u-break-word">RTE: ${sb.route || 'N/A'}</div>
+      ${sb.origMetar ? `<div class="mono muted u-mt-3">ORIG METAR: ${sb.origMetar}</div>` : ''}
       ${sb.destMetar ? `<div class="mono muted">DEST METAR: ${sb.destMetar}</div>` : ''}
     </div>
   ` : '';
 
   const tankerAdviceHtml = tankerEval && tankerEval.recommended && tankerMode === 'advise' && !release.tankerApplied ? `
-    <div class="card" style="margin-bottom:16px;border-left:4px solid var(--gold);">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+    <div class="card u-mb-16 u-border-left-gold-4">
+      <div class="u-flex u-flex-wrap u-justify-between u-items-center u-gap-10">
         <div>
           <strong>Tankering advice (IOC)</strong>
-          <div class="muted mono" style="font-size:12px;">
+          <div class="muted mono u-fs-12">
             Carry ${tankerEval.extraFuelKg.toLocaleString('en-US')} kg for the return sector · net saving
             ${profile.currency.symbol}${Math.round(tankerEval.netSavingUsd * (Number(profile.currency.perUsd) || 1)).toLocaleString('en-US')}
             · limits: ${(tankerEval.reasons || []).filter((r) => /limit|binds/i.test(r)).map(esc).join(' · ') || 'none binding'}
@@ -2127,10 +2127,10 @@ function renderDispatchTab() {
     </div>` : '';
 
   root.innerHTML = `
-    <div class="card" style="margin-bottom:16px;">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
+    <div class="card u-mb-16">
+      <div class="u-flex u-flex-wrap u-justify-between u-items-center u-gap-14">
         <div>
-          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <div class="u-flex u-flex-wrap u-items-center u-gap-8">
             <span class="badge badge-jade mono">${release.releaseId}</span>
             <span class="badge badge-neutral mono">${release.callsign}</span>
             <span class="badge ${formatScheduleSourceBadge(release.scheduleSource).cls} mono">${formatScheduleSourceBadge(release.scheduleSource).label}</span>
@@ -2138,16 +2138,16 @@ function renderDispatchTab() {
             <span class="badge ${getDemandBadgeClass(demand.demandTier)}">${demand.demandTier} DEMAND</span>
             ${isCompleted ? '<span class="badge badge-success">SECTOR LOGGED</span>' : ''}
           </div>
-          <h2 style="margin:6px 0 2px;font-size:20px;">
+          <h2 class="u-m-6-0-2 u-fs-20">
             ${release.flightNumber} · ${release.origName} (${release.orig}/${release.origIcao}) → ${release.destName} (${release.dest}/${release.destIcao})
           </h2>
           <div class="muted mono">
             Gate ${esc(release.origGate)}${release.origGateReal ? '' : ' (est)'} → Gate ${esc(release.destGate)}${release.destGateReal ? '' : ' (est)'} · ALTN ${release.altnIcao} · STD ${release.stdUtc}Z (${release.stdLocal}L) · STA ${release.staUtc}Z (${release.staLocal}L) · ${release.distanceNm} NM · ${release.cruise.display} · CI ${release.costIndex}
           </div>
-          ${liveInfoText(release) ? `<div class="mono" style="margin-top:4px;font-size:12px;">Live at last sync: ${esc(liveInfoText(release))}</div>` : ''}
+          ${liveInfoText(release) ? `<div class="mono u-mt-4 u-fs-12">Live at last sync: ${esc(liveInfoText(release))}</div>` : ''}
         </div>
 
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <div class="u-flex u-flex-wrap u-gap-8">
           <a id="btn-simbrief-launch" href="${simbriefUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Dispatch on SimBrief ↗</a>
           <button id="btn-pull-simbrief" type="button" class="btn">Pull Latest SimBrief OFP</button>
           <button id="btn-copy-mcdu" type="button" class="btn">Copy MCDU Brief</button>
@@ -2158,16 +2158,16 @@ function renderDispatchTab() {
     </div>
     ${renderNotamBriefing(sb, { orig: release.origIcao, dest: release.destIcao })}
     ${renderNoiseBriefing(noiseBriefingFor(release, sb))}
-    <div id="notam-scene-panel" class="card" style="margin-bottom:16px;" hidden></div>
-    <div id="ground-events-panel" class="card" style="margin-bottom:16px;" hidden></div>
+    <div id="notam-scene-panel" class="card u-mb-16" hidden></div>
+    <div id="ground-events-panel" class="card u-mb-16" hidden></div>
 
-    ${noServiceable ? `<div class="card" style="margin-bottom:16px;border-left:4px solid var(--danger);"><span class="badge badge-danger">NO SERVICEABLE AIRCRAFT AT ${esc(activeTail.currentStation)}</span> <span class="muted">Maintenance Control could not find a dispatchable replacement. ACARS arming and fuel release are blocked.</span></div>` : ''}
-    <div id="ops-inbox-panel" class="card" style="margin-bottom:16px;"></div>
+    ${noServiceable ? `<div class="card u-mb-16 u-border-left-danger-4"><span class="badge badge-danger">NO SERVICEABLE AIRCRAFT AT ${esc(activeTail.currentStation)}</span> <span class="muted">Maintenance Control could not find a dispatchable replacement. ACARS arming and fuel release are blocked.</span></div>` : ''}
+    <div id="ops-inbox-panel" class="card u-mb-16"></div>
     ${tankerAdviceHtml}
-    <div id="maintenance-panel" class="card" style="margin-bottom:16px;"></div>
-    <div id="acars-live-panel" class="card" style="margin-bottom:16px;"></div>
-    <div id="fuel-release-panel" class="card" style="margin-bottom:16px;"></div>
-    <div id="cargo-doors-panel" class="card" style="margin-bottom:16px;"></div>
+    <div id="maintenance-panel" class="card u-mb-16"></div>
+    <div id="acars-live-panel" class="card u-mb-16"></div>
+    <div id="fuel-release-panel" class="card u-mb-16"></div>
+    <div id="cargo-doors-panel" class="card u-mb-16"></div>
 
     <div class="grid-2">
       <div class="card">
@@ -2176,13 +2176,13 @@ function renderDispatchTab() {
             <h3 class="card-title">Pricing &amp; Seasonal Demand Model</h3>
             <div class="muted">Estimated market yield &amp; revenue-managed passenger load</div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input id="dispatch-date-override" type="date" value="${effectiveDate}" class="input mono" style="width:auto;padding:5px 8px;font-size:12px;" title="Override date to test seasonal pricing & load shifts" />
+          <div class="u-flex u-gap-6 u-items-center">
+            <input id="dispatch-date-override" type="date" value="${effectiveDate}" class="input mono u-w-auto u-pad-5-8 u-fs-12" title="Override date to test seasonal pricing & load shifts" />
             <button id="btn-resim-market" type="button" class="btn btn-sm">Re-Simulate Market</button>
           </div>
         </div>
 
-        <div class="grid-3" style="gap:10px;margin-bottom:14px;">
+        <div class="grid-3 u-gap-10 u-mb-14">
           <div class="kpi-card">
             <div class="kpi-label">Est. Economy Fare</div>
             <div class="kpi-val mono">${fmtMoney(demand.estEconomyFare)}</div>
@@ -2200,8 +2200,8 @@ function renderDispatchTab() {
           </div>
         </div>
 
-        <div style="margin-bottom:12px;">
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+        <div class="u-mb-12">
+          <div class="u-flex u-justify-between u-fs-12 u-mb-4">
             <span><strong>Business Class (J)</strong> · ${demand.paxJ} / ${demand.seatsJ}</span>
             <span class="mono">${demand.lfJPct}%</span>
           </div>
@@ -2210,8 +2210,8 @@ function renderDispatchTab() {
           </div>
         </div>
 
-        <div style="margin-bottom:14px;">
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+        <div class="u-mb-14">
+          <div class="u-flex u-justify-between u-fs-12 u-mb-4">
             <span><strong>Economy Class (Y)</strong> · ${demand.paxY} / ${demand.seatsY}</span>
             <span class="mono">${demand.lfYPct}%</span>
           </div>
@@ -2220,14 +2220,14 @@ function renderDispatchTab() {
           </div>
         </div>
 
-        <div class="status-chip mono" style="width:100%;justify-content:space-between;margin-bottom:12px;">
+        <div class="status-chip mono u-w-full u-justify-between u-mb-12">
           <span>Inventory Pressure: ${demand.fareBuckets}</span>
           <span>Bags: ${demand.checkedBagsCount} pcs (${demand.avgBagKg} kg avg)</span>
         </div>
 
         <div>
           <span class="field-label">Active Market Drivers</span>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <div class="u-flex u-flex-wrap u-gap-6">
             ${demand.drivers.map((drv) => `<span class="badge badge-neutral">${drv}</span>`).join('')}
           </div>
         </div>
@@ -2239,52 +2239,52 @@ function renderDispatchTab() {
             <h3 class="card-title">Loadsheet &amp; Fuel Planner</h3>
             <div class="muted">Tail &amp; configuration selector + structural protection</div>
           </div>
-          <div style="min-width:210px;">
-            <select id="dispatch-tail-select" class="select" style="font-size:12px;padding:6px 8px;">${tailOptionsHtml}</select>
+          <div class="u-minw-210">
+            <select id="dispatch-tail-select" class="select u-fs-12 u-pad-6-8">${tailOptionsHtml}</select>
           </div>
         </div>
 
-        ${w.payloadRestricted ? `<div class="badge badge-warn" style="margin-bottom:10px;width:100%;padding:6px 10px;">${w.restrictionReason}</div>` : ''}
+        ${w.payloadRestricted ? `<div class="badge badge-warn u-mb-10 u-w-full u-pad-6-10">${w.restrictionReason}</div>` : ''}
 
-        <div class="grid-2" style="gap:14px;">
+        <div class="grid-2 u-gap-14">
           <div>
             <table class="data-table">
-              <thead><tr><th>Mass Item</th><th style="text-align:right;">Weight (kg)</th></tr></thead>
+              <thead><tr><th>Mass Item</th><th class="u-text-right">Weight (kg)</th></tr></thead>
               <tbody class="mono">
-                <tr><td>OEW (${release.variant.code})</td><td style="text-align:right;">${w.oewKg.toLocaleString()}</td></tr>
-                <tr><td>Passengers (${demand.totalPax} × ${profile.paxMassKg || 84})</td><td style="text-align:right;">${w.paxWeightKg.toLocaleString()}</td></tr>
-                <tr><td>Checked Baggage</td><td style="text-align:right;">${w.baggageKg.toLocaleString()}</td></tr>
-                <tr><td>Belly Freight (${demand.cargoCommodity.split('&')[0].trim()})</td><td style="text-align:right;">${w.freightKg.toLocaleString()}</td></tr>
-                <tr><td><strong>Est. ZFW / MZFW</strong></td><td style="text-align:right;"><strong>${w.zfwKg.toLocaleString()}</strong> / ${w.mzfwKg.toLocaleString()}</td></tr>
-                <tr><td><strong>Est. TOW / MTOW</strong></td><td style="text-align:right;"><strong>${w.towKg.toLocaleString()}</strong> / ${w.mtowKg.toLocaleString()}</td></tr>
-                <tr><td><strong>Est. LW / MLW</strong></td><td style="text-align:right;"><strong>${w.lwKg.toLocaleString()}</strong> / ${w.mlwKg.toLocaleString()}</td></tr>
-                <tr><td>ZFW CG / Stab Trim</td><td style="text-align:right;">${w.zfwMacPct}% MAC / ${w.stabTrim}</td></tr>
+                <tr><td>OEW (${release.variant.code})</td><td class="u-text-right">${w.oewKg.toLocaleString()}</td></tr>
+                <tr><td>Passengers (${demand.totalPax} × ${profile.paxMassKg || 84})</td><td class="u-text-right">${w.paxWeightKg.toLocaleString()}</td></tr>
+                <tr><td>Checked Baggage</td><td class="u-text-right">${w.baggageKg.toLocaleString()}</td></tr>
+                <tr><td>Belly Freight (${demand.cargoCommodity.split('&')[0].trim()})</td><td class="u-text-right">${w.freightKg.toLocaleString()}</td></tr>
+                <tr><td><strong>Est. ZFW / MZFW</strong></td><td class="u-text-right"><strong>${w.zfwKg.toLocaleString()}</strong> / ${w.mzfwKg.toLocaleString()}</td></tr>
+                <tr><td><strong>Est. TOW / MTOW</strong></td><td class="u-text-right"><strong>${w.towKg.toLocaleString()}</strong> / ${w.mtowKg.toLocaleString()}</td></tr>
+                <tr><td><strong>Est. LW / MLW</strong></td><td class="u-text-right"><strong>${w.lwKg.toLocaleString()}</strong> / ${w.mlwKg.toLocaleString()}</td></tr>
+                <tr><td>ZFW CG / Stab Trim</td><td class="u-text-right">${w.zfwMacPct}% MAC / ${w.stabTrim}</td></tr>
               </tbody>
             </table>
           </div>
 
           <div>
             <table class="data-table">
-              <thead><tr><th>Fuel Component</th><th style="text-align:right;">Mass (kg)</th></tr></thead>
+              <thead><tr><th>Fuel Component</th><th class="u-text-right">Mass (kg)</th></tr></thead>
               <tbody class="mono">
-                <tr><td>Trip Fuel (${release.airMin}m air)</td><td style="text-align:right;">${f.tripFuelKg.toLocaleString()}</td></tr>
-                <tr><td>Contingency (5%)</td><td style="text-align:right;">${f.contingencyFuelKg.toLocaleString()}</td></tr>
-                <tr><td>Alternate (${release.altnIcao})</td><td style="text-align:right;">${f.alternateFuelKg.toLocaleString()}</td></tr>
-                <tr><td>Final Reserve (30m)</td><td style="text-align:right;">${f.finalReserveKg.toLocaleString()}</td></tr>
-                <tr><td>Captain Extra Fuel</td><td style="text-align:right;">${f.extraFuelKg.toLocaleString()}</td></tr>
-                ${f.tankerFuelKg ? `<tr><td><strong>Tankering (IOC)</strong></td><td style="text-align:right;"><strong>${f.tankerFuelKg.toLocaleString()}</strong></td></tr>` : ''}
-                <tr><td>Taxi Fuel (${release.taxiOutMin}m)</td><td style="text-align:right;">${f.taxiFuelKg.toLocaleString()}</td></tr>
-                <tr><td><strong>Total Block Fuel</strong></td><td style="text-align:right;"><strong style="color:var(--jade-text);">${f.blockFuelKg.toLocaleString()}</strong></td></tr>
-                <tr><td>Tank Capacity</td><td style="text-align:right;">${f.maxFuelKg.toLocaleString()}</td></tr>
+                <tr><td>Trip Fuel (${release.airMin}m air)</td><td class="u-text-right">${f.tripFuelKg.toLocaleString()}</td></tr>
+                <tr><td>Contingency (5%)</td><td class="u-text-right">${f.contingencyFuelKg.toLocaleString()}</td></tr>
+                <tr><td>Alternate (${release.altnIcao})</td><td class="u-text-right">${f.alternateFuelKg.toLocaleString()}</td></tr>
+                <tr><td>Final Reserve (30m)</td><td class="u-text-right">${f.finalReserveKg.toLocaleString()}</td></tr>
+                <tr><td>Captain Extra Fuel</td><td class="u-text-right">${f.extraFuelKg.toLocaleString()}</td></tr>
+                ${f.tankerFuelKg ? `<tr><td><strong>Tankering (IOC)</strong></td><td class="u-text-right"><strong>${f.tankerFuelKg.toLocaleString()}</strong></td></tr>` : ''}
+                <tr><td>Taxi Fuel (${release.taxiOutMin}m)</td><td class="u-text-right">${f.taxiFuelKg.toLocaleString()}</td></tr>
+                <tr><td><strong>Total Block Fuel</strong></td><td class="u-text-right"><strong class="u-text-jade">${f.blockFuelKg.toLocaleString()}</strong></td></tr>
+                <tr><td>Tank Capacity</td><td class="u-text-right">${f.maxFuelKg.toLocaleString()}</td></tr>
               </tbody>
             </table>
 
-            <div style="margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span class="field-label" style="margin:0;">Captain Extra Fuel (kg)</span>
-                <span class="mono" style="font-weight:700;">+${ui.extraFuelKg} kg</span>
+            <div class="u-mt-12 u-p-10 u-boxed u-radius-8 u-bg-alt">
+              <div class="u-flex u-justify-between u-items-center u-mb-6">
+                <span class="field-label u-m-0">Captain Extra Fuel (kg)</span>
+                <span class="mono u-fw-700">+${ui.extraFuelKg} kg</span>
               </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <div class="u-flex u-gap-6 u-flex-wrap">
                 <button type="button" class="btn btn-sm" data-extra-fuel="0">0</button>
                 <button type="button" class="btn btn-sm" data-extra-fuel="300">+300</button>
                 <button type="button" class="btn btn-sm" data-extra-fuel="600">+600</button>
@@ -2466,13 +2466,13 @@ function renderNetworkTableRows() {
         </td>
         <td class="mono">
           ${flightNo(rot.outFlt)} / ${flightNo(rot.inFlt)}
-          <span class="badge ${srcBadge.cls}" style="margin-left:4px;">${srcBadge.label}</span>
+          <span class="badge ${srcBadge.cls} u-ml-4">${srcBadge.label}</span>
           <div class="muted">${rot.depHubLocal}L · ${rot.patternType.toUpperCase()}${gateNote}${liveNote}</div>
         </td>
         <td class="mono">${fmtMins(rot.outBlockMin)}<div class="muted">${variantCode} (${variantSpec.seats})</div></td>
         <td class="mono">${fmtMoney(demand.estEconomyFare)}<div class="muted">${demand.fareIndex}× baseline</div></td>
         <td><span class="badge ${getDemandBadgeClass(demand.demandTier)} mono">${demand.loadFactorPct}% · ${demand.demandTier}</span></td>
-        <td style="text-align:right;white-space:nowrap;">
+        <td class="u-text-right u-nowrap">
           <button type="button" class="btn btn-sm" data-preview-rot="${rot.id}">Preview Dispatch</button>
           <button type="button" class="btn btn-primary btn-sm" data-pickup-rot="${rot.id}">Pick Up Open Time</button>
         </td>
@@ -2522,20 +2522,20 @@ function renderNetworkTab() {
   const catalogBadge = formatScheduleSourceBadge(catalog[0]?.scheduleSource);
 
   root.innerHTML = `
-    <div class="card" style="margin-bottom:16px;">
+    <div class="card u-mb-16">
       <div class="card-header">
         <div>
           <h2 class="card-title">${getActiveFleet(profile).name} Route Network &amp; Open Time Board</h2>
           <div class="muted">${getOutstations(profile).length} outstations &amp; ${catalog.length} rotations · Live pricing &amp; load simulation for ${state.simDateStr}</div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+        <div class="u-flex u-flex-wrap u-items-center u-gap-8">
           <span class="badge ${catalogBadge.cls} mono">${catalogBadge.label}</span>
           <span id="network-count-badge" class="badge badge-jade mono">${catalog.length} Rotations Shown</span>
           <button id="net-sync-schedule-btn" type="button" class="btn btn-sm">${liveSchedule.status === 'syncing' ? 'Syncing...' : 'Sync Live Upcoming'}</button>
         </div>
       </div>
 
-      <div class="grid-4" style="gap:10px;">
+      <div class="grid-4 u-gap-10">
         <div>
           <label for="net-search" class="field-label">Search City / IATA / Flight</label>
           <input id="net-search" type="search" value="${f.search}" placeholder="e.g. ${profile.rotations[0].dest}, ${getOutstations(profile)[0]?.city || ''}, ${flightNo(profile.rotations[0].outFlt)}" class="input" />
@@ -2579,7 +2579,7 @@ function renderNetworkTab() {
               <th>Block &amp; Config</th>
               <th>Est. Economy Fare</th>
               <th>Projected Demand</th>
-              <th style="text-align:right;">Actions</th>
+              <th class="u-text-right">Actions</th>
             </tr>
           </thead>
           <tbody id="network-table-body"></tbody>
@@ -2631,13 +2631,13 @@ function renderLogbookTab() {
     const rankReady = s.totalHours >= fl.unlockHours;
     return `
       <div class="kpi-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="u-flex u-justify-between u-items-center">
           <strong>${fl.name}</strong>
           <span class="badge ${unlocked ? 'badge-success' : rankReady ? 'badge-gold' : 'badge-neutral'}">
             ${unlocked ? 'ACTIVE' : rankReady ? 'RANK READY' : `AT ${fl.unlockRank} (${fl.unlockHours}h)`}
           </span>
         </div>
-        <div class="muted" style="margin-top:4px;">${fl.icaoModel} · ${fl.engine}</div>
+        <div class="muted u-mt-4">${fl.icaoModel} · ${fl.engine}</div>
       </div>
     `;
   }).join('');
@@ -2646,8 +2646,8 @@ function renderLogbookTab() {
     const aps = outstations.filter((a) => a.region === reg).sort((a, b) => a.iata.localeCompare(b.iata));
     const visitedInReg = aps.filter((a) => state.visitedAirports.includes(a.iata)).length;
     return `
-      <div style="margin-bottom:14px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div class="u-mb-14">
+        <div class="u-flex u-justify-between u-items-center u-mb-8">
           <strong>${regionLabel(reg)}</strong>
           <span class="mono muted">${visitedInReg} / ${aps.length} Visited</span>
         </div>
@@ -2656,8 +2656,8 @@ function renderLogbookTab() {
             const vis = state.visitedAirports.includes(a.iata);
             return `
               <div class="stamp-box ${vis ? 'visited' : ''}">
-                <div class="mono" style="font-weight:700;">${a.iata}</div>
-                <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.city}</div>
+                <div class="mono u-fw-700">${a.iata}</div>
+                <div class="muted u-ellipsis">${a.city}</div>
               </div>
             `;
           }).join('')}
@@ -2681,7 +2681,7 @@ function renderLogbookTab() {
   `).join('');
 
   root.innerHTML = `
-    <div class="card" style="margin-bottom:16px;">
+    <div class="card u-mb-16">
       <div class="card-header">
         <div>
           <h2 class="card-title">${current.code} · ${current.title}</h2>
@@ -2689,20 +2689,20 @@ function renderLogbookTab() {
         </div>
         <span class="badge badge-jade mono">${s.totalHours.toFixed(1)} Total Hours</span>
       </div>
-      <div class="progress-track" style="height:10px;margin-bottom:14px;">
+      <div class="progress-track u-h-10 u-mb-14">
         <div class="progress-fill" style="width:${progressPct}%;"></div>
       </div>
-      <div class="grid-3" style="gap:10px;">${unlockCardsHtml}</div>
+      <div class="grid-3 u-gap-10">${unlockCardsHtml}</div>
     </div>
 
-    <div class="grid-4" style="margin-bottom:16px;">
+    <div class="grid-4 u-mb-16">
       <div class="kpi-card"><div class="kpi-label">Sectors Flown</div><div class="kpi-val mono">${s.sectorsFlown}</div></div>
       <div class="kpi-card"><div class="kpi-label">Passengers / Freight</div><div class="kpi-val mono">${s.paxCarried.toLocaleString()} / ${(s.cargoKgCarried / 1000).toFixed(1)}t</div></div>
       <div class="kpi-card"><div class="kpi-label">Avg LF / Touchdown</div><div class="kpi-val mono">${avgLf}% / ${avgRate} fpm</div></div>
       <div class="kpi-card"><div class="kpi-label">Network Stamps / OTP</div><div class="kpi-val mono">${state.visitedAirports.length} / ${outstations.length} (${onTimePct}%)</div></div>
     </div>
 
-    <div class="grid-4" style="margin-bottom:16px;">
+    <div class="grid-4 u-mb-16">
       <div class="kpi-card"><div class="kpi-label">FDM Flights Reviewed</div><div class="kpi-val mono">${fdmStats.flights}</div></div>
       <div class="kpi-card"><div class="kpi-label">Clean Flights</div><div class="kpi-val mono">${cleanPct == null ? '—' : `${cleanPct}%`}</div></div>
       <div class="kpi-card"><div class="kpi-label">FDM Points / 10 Flights</div><div class="kpi-val mono">${pointsPer10 ?? '—'}</div></div>
@@ -2767,19 +2767,19 @@ function renderFleetTab() {
   const stubFleets = Object.values(profile.fleets).filter((f) => !f.active);
   const stubCards = stubFleets.map((f) => `
     <div class="kpi-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div class="u-flex u-justify-between u-items-center">
         <strong>${f.code} · ${f.name}</strong>
         <span class="badge badge-neutral">Ready for Fleet Pack</span>
       </div>
-      <div class="muted" style="margin-top:4px;">${f.icaoModel} · ${f.engine} · Range ${(f.rangeNm || 0).toLocaleString()} NM</div>
-      <div class="muted" style="margin-top:4px;">${f.note || ''}</div>
+      <div class="muted u-mt-4">${f.icaoModel} · ${f.engine} · Range ${(f.rangeNm || 0).toLocaleString()} NM</div>
+      <div class="muted u-mt-4">${f.note || ''}</div>
     </div>
   `).join('');
 
   const legacyIcaoAirports = Object.values(profile.airports).filter((a) => a.legacyIcao);
   root.innerHTML = `
-    <div id="profile-panel" style="margin-bottom:16px;"></div>
-    <div class="grid-2" style="margin-bottom:16px;">
+    <div class="u-mb-16" id="profile-panel"></div>
+    <div class="grid-2 u-mb-16">
       <div class="card">
         <div class="card-header">
           <div>
@@ -2787,8 +2787,8 @@ function renderFleetTab() {
             <div class="muted">Saved locally in your browser · Optional custom airframe support</div>
           </div>
         </div>
-        <form id="settings-form" style="display:grid;gap:12px;">
-          <div class="grid-2" style="gap:10px;">
+        <form class="u-grid u-gap-12" id="settings-form">
+          <div class="grid-2 u-gap-10">
             <div>
               <label for="set-pilot-name" class="field-label">Captain / Pilot Name</label>
               <input id="set-pilot-name" type="text" value="${state.pilot.name}" class="input mono" required />
@@ -2817,34 +2817,34 @@ function renderFleetTab() {
 
           <div>
             <label for="set-defect-freq" class="field-label">Random technical defects</label>
-            <select id="set-defect-freq" class="select" style="max-width:320px;">
+            <select id="set-defect-freq" class="select u-maxw-320">
               ${Object.keys(DEFECT_FREQUENCIES).map((k) => `<option value="${k}" ${normalizeFrequency(state.pilot.defectFrequency) === k ? 'selected' : ''}>${{ off: 'Off', rare: 'Rare (about 1 flight in 33)', normal: 'Normal (about 1 flight in 14)', frequent: 'Frequent (about 1 flight in 7)' }[k]}</option>`).join('')}
             </select>
-            <div class="muted" style="font-size:12px;margin-top:4px;">Checked after every logged flight; a defect can limit or ground the aircraft on its next dispatch.</div>
+            <div class="muted u-fs-12 u-mt-4">Checked after every logged flight; a defect can limit or ground the aircraft on its next dispatch.</div>
           </div>
 
-          <div class="grid-2" style="gap:10px;">
+          <div class="grid-2 u-gap-10">
             <div>
               <label for="set-eng-mode" class="field-label">Engineering mode</label>
               <select id="set-eng-mode" class="select">
                 <option value="automatic" ${(state.pilot.engineeringMode || 'automatic') === 'automatic' ? 'selected' : ''}>Automatic — Maintenance Control (default)</option>
                 <option value="manual" ${state.pilot.engineeringMode === 'manual' ? 'selected' : ''}>Manual — fix / defer / sign myself</option>
               </select>
-              <div class="muted" style="font-size:12px;margin-top:4px;">Automatic rectifies, defers and signs releases without clicks, and swaps tails when needed.</div>
+              <div class="muted u-fs-12 u-mt-4">Automatic rectifies, defers and signs releases without clicks, and swaps tails when needed.</div>
             </div>
             <div>
               <label for="set-ioc-events" class="field-label">IOC events</label>
               <select id="set-ioc-events" class="select">
                 ${['off', 'realistic', 'normal', 'frequent'].map((k) => `<option value="${k}" ${normalizeIocEventFrequency(state.pilot.iocEvents) === k ? 'selected' : ''}>${ { off: 'Off', realistic: 'Realistic', normal: 'Normal (default)', frequent: 'Frequent' }[k] }</option>`).join('')}
               </select>
-              <div class="muted" style="font-size:12px;margin-top:4px;">Medical and fuel-leak events are scheduled once when the flight is armed.</div>
+              <div class="muted u-fs-12 u-mt-4">Medical and fuel-leak events are scheduled once when the flight is armed.</div>
             </div>
             <div>
               <label for="set-tanker-mode" class="field-label">Tankering</label>
               <select id="set-tanker-mode" class="select">
                 ${['auto', 'advise', 'off'].map((k) => `<option value="${k}" ${(state.pilot.tankerMode || 'auto') === k ? 'selected' : ''}>${ { auto: 'Auto (default)', advise: 'Advise only', off: 'Off' }[k] }</option>`).join('')}
               </select>
-              <div class="muted" style="font-size:12px;margin-top:4px;">Uses a dated price index, never live prices. Auto adds the recommendation to the release.</div>
+              <div class="muted u-fs-12 u-mt-4">Uses a dated price index, never live prices. Auto adds the recommendation to the release.</div>
             </div>
             <div>
               <label for="set-apply-leak" class="field-label">Apply fuel leak to simulator</label>
@@ -2852,7 +2852,7 @@ function renderFleetTab() {
                 <option value="off" ${state.pilot.applyFuelLeak ? '' : 'selected'}>Off (default)</option>
                 <option value="on" ${state.pilot.applyFuelLeak ? 'selected' : ''}>On (experimental)</option>
               </select>
-              <div class="muted" style="font-size:12px;margin-top:4px;">Unverified with MSFS 2024 add-on aircraft; never runs in demo mode. IOC advisories work with it off.</div>
+              <div class="muted u-fs-12 u-mt-4">Unverified with MSFS 2024 add-on aircraft; never runs in demo mode. IOC advisories work with it off.</div>
             </div>
           </div>
 
@@ -2864,36 +2864,36 @@ function renderFleetTab() {
           })}
 
 
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
             <input id="set-traffic-aware-ops" type="checkbox" ${state.pilot.trafficAwareOps !== false ? 'checked' : ''} />
             <span>Traffic-aware congestion events (gate, slot and holding odds follow the simulator's AI / injected traffic; no traffic = unchanged)</span>
           </label>
 
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
             <input id="set-weather-aware-ops" type="checkbox" ${state.pilot.weatherAwareOps !== false ? 'checked' : ''} />
             <span>Weather-aware events (fog, crosswind, storm and typhoon odds follow the simulator's own weather; no data = unchanged)</span>
           </label>
 
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
             <input id="set-allow-unknown-ops" type="checkbox" ${state.pilot.allowUnknownOps ? 'checked' : ''} />
             <span>Allow diversion candidates without runway/ARFF data (research data incomplete)</span>
           </label>
 
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
             <input id="set-auto-pirep" type="checkbox" ${state.pilot.autoFileAcarsPirep !== false ? 'checked' : ''} />
             <span>Automatically log PIREP when MSFS 2024 engines shut down at the arrival gate</span>
           </label>
 
           ${legacyIcaoAirports.length > 0 ? `
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
             <input id="set-legacy-kti" type="checkbox" ${state.pilot.useLegacyKti ? 'checked' : ''} />
             <span>Use legacy ICAO codes for older simulator AIRACs: ${legacyIcaoAirports.map((a) => `${a.city} <code class="mono">${a.legacyIcao}</code> instead of <code class="mono">${a.icao}</code>`).join(', ')}</span>
           </label>` : ''}
 
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <div class="u-flex u-flex-wrap u-gap-8">
             <button type="submit" class="btn btn-primary">Save Settings</button>
             <button id="btn-export-json" type="button" class="btn">Export Career JSON</button>
-            <label class="btn" style="cursor:pointer;">
+            <label class="btn u-cursor-pointer">
               Import Career JSON
               <input id="input-import-json" type="file" accept="application/json" class="hidden" />
             </label>
@@ -2902,7 +2902,7 @@ function renderFleetTab() {
         </form>
       </div>
 
-      <div style="display:grid;gap:16px;align-content:start;">
+      <div class="u-grid u-gap-16 u-align-content-start">
         <div class="card">
           <div class="card-header">
             <div>
@@ -2912,7 +2912,7 @@ function renderFleetTab() {
             <span class="badge ${formatScheduleSourceBadge(liveSchedule.provider || getStaticScheduleSource(profile)).cls} mono">${formatScheduleSourceBadge(liveSchedule.provider || getStaticScheduleSource(profile)).label}</span>
           </div>
 
-          <div class="grid-2" style="gap:10px;margin-bottom:10px;">
+          <div class="grid-2 u-gap-10 u-mb-10">
             <div>
               <label for="set-schedule-scope" class="field-label">Schedule Scope</label>
               <select id="set-schedule-scope" class="select">
@@ -2928,7 +2928,7 @@ function renderFleetTab() {
               <label for="set-adb-key" class="field-label">AeroDataBox API Key (Optional)</label>
               <input id="set-adb-key" type="password" value="${esc(state.pilot.aerodataboxKey || '')}" placeholder="Used only when you press sync" class="input mono" autocomplete="off" />
             </div>
-            <div class="grid-2" style="gap:10px;">
+            <div class="grid-2 u-gap-10">
               <div>
                 <label for="set-adb-market" class="field-label">AeroDataBox key from</label>
                 <select id="set-adb-market" class="select">
@@ -2943,11 +2943,11 @@ function renderFleetTab() {
             </div>
           </div>
 
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="u-flex u-flex-wrap u-justify-between u-items-center u-gap-8">
             <span class="muted mono">Live days: ${liveSchedule.liveDateCount} · DOW proj: ${liveSchedule.rollingDateCount} · Static: ${liveSchedule.staticDateCount}</span>
             <button id="btn-test-live-schedule" type="button" class="btn btn-primary btn-sm">Test &amp; Sync Live Schedule</button>
           </div>
-          ${liveSchedule.warnings?.length ? `<div class="muted" style="margin-top:6px;">${esc(liveSchedule.warnings[0])}</div>` : ''}
+          ${liveSchedule.warnings?.length ? `<div class="muted u-mt-6">${esc(liveSchedule.warnings[0])}</div>` : ''}
         </div>
 
         <div class="card">
@@ -2957,7 +2957,7 @@ function renderFleetTab() {
               <div class="muted">Modular fleet registry ready for future route packs</div>
             </div>
           </div>
-          <div style="display:grid;gap:10px;">${stubCards || '<div class="muted">This airline profile defines a single active fleet.</div>'}</div>
+          <div class="u-grid u-gap-10">${stubCards || '<div class="muted">This airline profile defines a single active fleet.</div>'}</div>
         </div>
       </div>
     </div>

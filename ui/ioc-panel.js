@@ -24,10 +24,10 @@ function decisionsHtml(m, meta) {
       ${chosen ? 'disabled' : ''} title="${esc(d.consequences || '')}">${esc(label)}</button>`;
   }).join(' ');
   return `
-    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-      <span class="field-label" style="margin:0;">Pilot decision:</span>
+    <div class="u-mt-8 u-flex u-flex-wrap u-gap-6 u-items-center">
+      <span class="field-label u-m-0">Pilot decision:</span>
       ${buttons}
-      ${chosen ? `<span class="muted mono" style="font-size:11px;">RECORDED: ${esc(chosen)}</span>` : ''}
+      ${chosen ? `<span class="muted mono u-fs-11">RECORDED: ${esc(chosen)}</span>` : ''}
     </div>`;
 }
 
@@ -64,16 +64,16 @@ function messageHtml(m, ctx) {
     : '';
   const aiText = meta.aiAssisted ? aiDetailText(meta.ai || meta.outcome) : '';
   const aiDetails = aiText
-    ? `<div class="mono muted" style="font-size:11px;margin-top:4px;">AI INPUT · ${esc(aiText)}</div>`
+    ? `<div class="mono muted u-fs-11 u-mt-4">AI INPUT · ${esc(aiText)}</div>`
     : '';
   const hide = m.hidden
     ? `<button type="button" class="btn btn-sm" data-ioc-unhide="${esc(m.id)}">Unhide</button>`
     : (critical && !m.read ? '' : `<button type="button" class="btn btn-sm" data-ioc-hide="${esc(m.id)}">Hide</button>`);
   return `
-    <div class="ioc-msg" data-ioc-id="${esc(m.id)}" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface-alt);${m.hidden ? 'opacity:0.65;' : ''}">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-          <span class="badge ${badge}" style="text-transform:uppercase;">${esc(m.severity)}</span>
+    <div class="ioc-msg u-boxed u-radius-8 u-pad-10-12 u-mb-8 u-bg-alt" data-ioc-id="${esc(m.id)}" style="${m.hidden ? 'opacity:0.65;' : ''}">
+      <div class="u-flex u-flex-wrap u-items-center u-gap-8 u-justify-between">
+        <div class="u-flex u-flex-wrap u-items-center u-gap-8">
+          <span class="badge ${badge} u-uppercase">${esc(m.severity)}</span>
           ${m.source ? `<span class="badge badge-neutral mono">${esc(m.source)}</span>` : ''}
           ${provenance}
           ${aiBadge}
@@ -81,11 +81,11 @@ function messageHtml(m, ctx) {
         </div>
         ${hide}
       </div>
-      <pre class="mono" style="white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface);font-size:12px;letter-spacing:0.02em;text-transform:uppercase;">${esc(formatTelex(m))}</pre>
+      <pre class="mono u-ws-prewrap u-break-word u-m-8-0-0 u-pad-8-10 u-border-left-3 u-bg-surface u-fs-12 u-ls-002 u-uppercase">${esc(formatTelex(m))}</pre>
       ${aiDetails}
       ${meta.fdm ? renderFdmEvents(meta.fdm) : ''}
       ${decisionsHtml(m, meta)}
-      ${ack ? `<div style="margin-top:8px;display:flex;justify-content:flex-end;">${ack}</div>` : ''}
+      ${ack ? `<div class="u-mt-8 u-flex u-justify-end">${ack}</div>` : ''}
     </div>`;
 }
 
@@ -106,12 +106,12 @@ export function renderIocPanel(root, ctx = {}) {
     : `<div class="muted">${hiddenCount ? 'All messages are hidden.' : 'No operations messages. IOC and Maintenance Control traffic appears here.'}</div>`;
 
   root.innerHTML = `
-    <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
+    <div class="card-header u-mb-10 u-pb-10">
       <div>
         <h3 class="card-title">Ops Control · IOC Inbox</h3>
         <div class="muted">Automatic engineering and operational scenarios · ACARS telex</div>
       </div>
-      <div style="display:flex;gap:6px;align-items:center;">
+      <div class="u-flex u-gap-6 u-items-center">
         ${critical ? `<span class="badge badge-danger">${critical} CRITICAL TO ACKNOWLEDGE</span>` : ''}
         <span class="badge ${unread ? 'badge-warn' : 'badge-neutral'} mono">${unread} UNREAD</span>
         ${hideable.length ? '<button type="button" class="btn btn-sm" data-ioc-hide-read>Hide all read</button>' : ''}
@@ -119,7 +119,7 @@ export function renderIocPanel(root, ctx = {}) {
       </div>
     </div>
     ${body}
-    ${listed.length > visible.length ? `<div class="muted" style="font-size:12px;margin-top:4px;">Showing the latest ${visible.length} of ${listed.length} messages.</div>` : ''}`;
+    ${listed.length > visible.length ? `<div class="muted u-fs-12 u-mt-4">Showing the latest ${visible.length} of ${listed.length} messages.</div>` : ''}`;
 
   root.querySelectorAll('[data-ioc-hide]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.onHide?.([btn.dataset.iocHide], true));

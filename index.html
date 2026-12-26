@@ -53,7 +53,7 @@
 
         <div class="pilot-bar">
           <span id="hdr-acars-pill" class="status-chip mono">ACARS: Offline</span>
-          <button id="hdr-ops-badge" type="button" class="status-chip mono" style="display:none;border:none;cursor:pointer;" title="Unread operations messages">OPS</button>
+          <button id="hdr-ops-badge" type="button" class="status-chip mono hidden u-border-none u-cursor-pointer" title="Unread operations messages">OPS</button>
           <span id="hdr-schedule-pill" class="badge badge-slate mono">Schedule: Verified CX NW26</span>
           <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
           <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
@@ -63,7 +63,7 @@
             <span>Sim Date:</span>
             <input id="global-sim-date" type="date" class="mono sim-date-input" />
           </label>
-          <button id="btn-sim-today" type="button" class="btn btn-sm" title="Follow today's date again" style="display:none;">Today</button>
+          <button id="btn-sim-today" type="button" class="btn btn-sm hidden" title="Follow today's date again">Today</button>
           <select id="global-profile-select" class="select hdr-select hdr-select-profile" aria-label="Active Airline Profile"></select>
           <select id="global-fleet-select" class="select hdr-select hdr-select-fleet" aria-label="Active Fleet Selection"></select>
           <button id="theme-toggle-btn" type="button" class="btn btn-sm hdr-theme-btn" aria-label="Toggle Light or Dark theme">Dark Mode</button>
@@ -108,13 +108,13 @@
 
   <div id="pirep-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pirep-modal-title">
     <div class="modal-card">
-      <div class="card-header" style="margin-bottom:10px;">
+      <div class="card-header u-mb-10">
         <h2 id="pirep-modal-title" class="card-title">Complete Sector &amp; File PIREP</h2>
         <button id="pirep-cancel-btn" type="button" class="btn btn-sm">Close</button>
       </div>
-      <form id="pirep-form" style="display:grid;gap:12px;">
-        <div id="pirep-flight-summary" class="status-chip jade" style="justify-content:space-between;"></div>
-        <div class="grid-2" style="gap:10px;">
+      <form class="u-grid u-gap-12" id="pirep-form">
+        <div id="pirep-flight-summary" class="status-chip jade u-justify-between"></div>
+        <div class="grid-2 u-gap-10">
           <div>
             <label for="pirep-actual-block" class="field-label">Actual Block Time (min)</label>
             <input id="pirep-actual-block" type="number" min="20" max="600" class="input mono" required />
@@ -139,7 +139,7 @@
           <label for="pirep-remarks" class="field-label">Captain / FO Debrief Remarks</label>
           <input id="pirep-remarks" type="text" placeholder="e.g. ILS RWY 07R CAT I, smooth turnaround" class="input" />
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <div class="u-flex u-justify-end u-gap-8 u-mt-4">
           <button id="pirep-submit-btn" type="submit" class="btn btn-primary">Log Completed Sector</button>
         </div>
       </form>

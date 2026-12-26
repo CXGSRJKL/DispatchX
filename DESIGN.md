@@ -142,6 +142,10 @@ Component sizes & states:
   every hover-only affordance also works on click/tap.
 - Inputs/selects: 8px 10px padding, 13px, `--border-strong`, focus
   outline 2px `--jade` offset 1px.
+- One-off layout values are token utilities (`.u-*`) at the end of
+  `styles.css`, not inline `style` attributes (Stage 3). Dynamic values
+  that cannot be classes (progress-bar widths, a conditional opacity)
+  stay inline.
 - Data tables (Carbon dense borrow): `th` 8px 10px 12px muted uppercase
   normal; `td` 9px 10px; row separation by `--border` only; horizontal
   scroll inside `.table-wrap`, never page-level sideways scroll.
