@@ -310,6 +310,16 @@ Switching modes keeps your data: moving to shared mode adopts the career of the 
 
 ---
 
+## Map (Stage 1 shell)
+
+The app is built around a world map: it fills the window, an icon rail on the left opens one sidebar panel at a time, and the panel can be closed to see the whole map (on a phone-width screen the rail is a bottom bar and the panel a bottom sheet). The map shows the active flight's departure, arrival and alternate airports (when known) and the aircraft from live ACARS telemetry (`lat`/`lon`/`hdgDeg`). No aircraft is drawn without telemetry; a position older than 10 seconds is marked "LAST KNOWN"/stale. The **Follow aircraft** switch is off by default, so the map does not move while you are looking elsewhere. **Fit flight** reframes the flight airports. If the map cannot load, a note says why and every panel still works.
+
+- Library: MapLibre GL JS 4.7.1, kept as a local copy (including its BSD licence) in `ui/vendor/maplibre-gl/`. No CDN.
+- Tiles/styles: OpenFreeMap light (`positron`) and dark styles, chosen to match the app theme. Attribution (OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors) stays visible at every screen size. Map tiles are the only thing the app loads from the web for the map.
+- **Privacy:** the map provider can see your IP address and the areas of the map you view (the tiles your browser requests). DispatchX sends it **no** callsign, username or flight data — airport codes and telemetry are drawn locally in the page only.
+
+---
+
 ## Bridge API & security
 
 `bridge/server.mjs` serves the UI and a small local API (SSE for live ACARS). Compared with earlier versions:

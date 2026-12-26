@@ -1022,8 +1022,44 @@ function switchTab(tabName) {
     const sec = document.getElementById(`view-${id}`);
     sec.classList.toggle('hidden', id !== tabName);
   });
+  // Map shell: switching from the rail always opens the sidebar panel.
+  document.body.classList.remove('panel-closed');
+  const shell = document.getElementById('app-shell');
+  if (shell) shell.dataset.activePanel = tabName;
+  const panelTitles = {
+    roster: ['My Roster', 'Bid, awards and your sectors'],
+    dispatch: ['Dispatch Release', 'Loadsheet, fuel, SimBrief and ACARS'],
+    network: ['Network & Open Time', 'Outstations, rotations and market'],
+    logbook: ['Logbook & Career', 'Hours, rank, stamps and history'],
+    flights: ['Real Flights', 'Search real routes and generate a profile'],
+    fleet: ['Fleet & Settings', 'Aircraft, profiles and preferences']
+  };
+  const panelTitle = document.getElementById('panel-title');
+  if (panelTitle && panelTitles[tabName]) panelTitle.textContent = panelTitles[tabName][0];
+  const panelSub = document.getElementById('panel-subtitle');
+  if (panelSub && panelTitles[tabName]) panelSub.textContent = panelTitles[tabName][1];
   renderCurrentTab();
 }
+
+/**
+ * Read-only snapshot for ui/map.js (Stage 1 map shell). Codes and telemetry
+ * only; the map module never sends any of this to the tile provider.
+ */
+window.dispatchxMapState = () => ({
+  profileId: profile?.id || null,
+  hub: profile?.hub || null,
+  airports: profile?.airports || {},
+  activeLeg: ui.activeLeg ? { orig: ui.activeLeg.orig || '', dest: ui.activeLeg.dest || '', flightNumber: ui.activeLeg.flightNumber || '' } : null,
+  armedFlight: acars.tracker?.armedFlight ? {
+    orig: acars.tracker.armedFlight.orig || '',
+    dest: acars.tracker.armedFlight.dest || '',
+    altnIcao: acars.tracker.armedFlight.altnIcao || '',
+    flightNumber: acars.tracker.armedFlight.flightNumber || ''
+  } : null,
+  phase: acars.tracker?.phase || 'IDLE',
+  telemetry: acars.tracker?.telemetry ? { ...acars.tracker.telemetry } : null,
+  simBrief: ui.pulledSimBrief ? { orig: ui.pulledSimBrief.orig || '', dest: ui.pulledSimBrief.dest || '', altn: ui.pulledSimBrief.altn || '' } : null
+});
 
 function renderCurrentTab() {
   updateHeader();

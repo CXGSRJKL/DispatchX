@@ -1,9 +1,33 @@
 /* Cathay CrewLink // Flight Dispatch Design System */
 
 :root {
+  /* Tokens: see DESIGN.md. Fluent 2 spacing ramp; colours meet WCAG AA. */
+  --space-0: 0;
+  --space-20: 2px;
+  --space-40: 4px;
+  --space-60: 6px;
+  --space-80: 8px;
+  --space-100: 10px;
+  --space-120: 12px;
+  --space-160: 16px;
+  --space-200: 20px;
+  --space-240: 24px;
+  --space-280: 28px;
+  --space-320: 32px;
+  --space-400: 40px;
+  --space-480: 48px;
+  --space-560: 56px;
+  --rail-width: 76px;
+  --rail-height: 60px;
+  --panel-width: 440px;
+  --panel-width-wide: 920px;
+  --topbar-h: 64px;
   --bg: #f4f6f5;
   --surface: #ffffff;
   --surface-alt: #eef2f0;
+  --surface-raised: #ffffff;
+  --header-bg: rgba(255, 255, 255, 0.96);
+  --map-chip-bg: #ffffff;
   --border: #d5deda;
   --border-strong: #b6c4be;
   --text: #111c1b;
@@ -12,16 +36,19 @@
   --jade-hover: #005150;
   --jade-soft: #e6f2f1;
   --jade-text: #005352;
-  --gold: #a68246;
+  --gold: #86681d;
   --gold-soft: #f7f2e8;
   --success: #16794c;
   --success-soft: #e7f6ee;
-  --warn: #b4690e;
+  --warn: #97560a;
   --warn-soft: #fdf3e3;
   --danger: #b42318;
   --danger-soft: #feeceb;
+  --map-line: #006564;
+  --map-line-planned: #005352;
   --shadow-sm: 0 1px 2px rgba(17, 28, 27, 0.05);
   --shadow-md: 0 6px 20px rgba(17, 28, 27, 0.08);
+  --shadow-map-chip: 0 1px 4px rgba(0, 0, 0, 0.35);
   --radius: 10px;
 }
 
@@ -29,12 +56,15 @@
   --bg: #0e1414;
   --surface: #151e1e;
   --surface-alt: #1b2625;
+  --surface-raised: #151e1e;
+  --header-bg: rgba(21, 30, 30, 0.96);
+  --map-chip-bg: #151e1e;
   --border: #263533;
   --border-strong: #374b49;
   --text: #e9f0ef;
   --muted: #98aba8;
-  --jade: #0f8a88;
-  --jade-hover: #14a19e;
+  --jade: #0a7371;
+  --jade-hover: #0d8380;
   --jade-soft: #142b2a;
   --jade-text: #65cfcd;
   --gold: #cca768;
@@ -45,6 +75,8 @@
   --warn-soft: #2e2212;
   --danger: #f0655a;
   --danger-soft: #311716;
+  --map-line: #4fd1c5;
+  --map-line-planned: #65cfcd;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 10px 26px rgba(0, 0, 0, 0.45);
 }
@@ -56,6 +88,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  height: 100%;
+  overflow: hidden;
   background-color: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -618,5 +652,653 @@ table.data-table tr:last-child td {
 @media (max-width: 560px) {
   .acars-telemetry-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* === Stage 1 map shell (DESIGN.md): map fills the window, rail + one sidebar panel === */
+
+.app-shell {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+#map {
+  position: absolute;
+  inset: 0;
+  background: var(--surface-alt);
+}
+
+#map canvas {
+  outline: none;
+}
+
+.map-error {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--space-80));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  max-width: min(560px, calc(100vw - var(--space-320)));
+  padding: var(--space-80) var(--space-120);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Icon rail (the old .nav-tab buttons keep their ids/data-tab/handlers) */
+.rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--rail-width);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-40);
+  padding: var(--space-80) var(--space-40) var(--space-120);
+  background: var(--surface-raised);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.rail-btn,
+.nav-tab.rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-40);
+  width: 100%;
+  min-height: var(--space-560);
+  padding: var(--space-100) var(--space-40);
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.rail-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.rail-btn.active,
+.nav-tab.rail-btn.active {
+  background: var(--jade-soft);
+  border-bottom-color: transparent;
+  border-left-color: var(--jade);
+  color: var(--jade-text);
+}
+
+.rail-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.rail-label {
+  white-space: nowrap;
+}
+
+/* Header overlays the map; nothing in it is removed by the shell */
+.topbar {
+  position: absolute;
+  top: 0;
+  left: var(--rail-width);
+  right: 0;
+  z-index: 40;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.topbar-inner {
+  max-width: none;
+  margin: 0;
+  padding: var(--space-80) var(--space-120);
+  gap: var(--space-80);
+}
+
+.brand-text {
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+.pilot-bar {
+  gap: var(--space-60);
+}
+
+.status-chip,
+.badge {
+  flex: none;
+}
+
+.hdr-select {
+  width: auto;
+  font-size: 12px;
+  padding: var(--space-60) var(--space-80);
+}
+
+.hdr-select-profile {
+  max-width: 280px;
+}
+
+.hdr-select-fleet {
+  max-width: 220px;
+}
+
+.sim-date-input {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  width: 118px;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.map-follow:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
+}
+
+/* Sidebar panel over the map */
+.sidebar {
+  position: absolute;
+  left: calc(var(--rail-width) + var(--space-80));
+  top: calc(var(--topbar-h) + var(--space-80));
+  bottom: var(--space-80);
+  z-index: 45;
+  width: var(--panel-width);
+  max-width: calc(100vw - var(--rail-width) - var(--space-240));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s;
+}
+
+#app-shell[data-active-panel="roster"] .sidebar,
+#app-shell[data-active-panel="network"] .sidebar,
+#app-shell[data-active-panel="logbook"] .sidebar,
+#app-shell[data-active-panel="flights"] .sidebar,
+#app-shell[data-active-panel="fleet"] .sidebar {
+  width: var(--panel-width-wide);
+}
+
+body.panel-closed .sidebar {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-6px);
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-120);
+  padding: var(--space-120) var(--space-160) var(--space-80);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.panel-subtitle {
+  margin: var(--space-20) 0 0;
+}
+
+.panel-close-btn {
+  flex: none;
+}
+
+.sidebar .panel-content,
+.container.panel-content {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-120) var(--space-120) var(--space-320);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Map chrome: opaque chips, never bare text on tiles */
+.map-toolbar {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--space-80));
+  right: var(--space-80);
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: var(--space-60);
+  padding: var(--space-60);
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.map-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-60);
+  padding: 0 var(--space-40);
+  min-height: 28px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-follow input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--jade);
+}
+
+.map-zoom-btn {
+  width: 32px;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.map-status {
+  position: absolute;
+  left: calc(var(--rail-width) + var(--space-80));
+  bottom: var(--space-80);
+  z-index: 44;
+  max-width: min(480px, calc(100vw - var(--space-320)));
+  padding: var(--space-60) var(--space-100);
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-attribution {
+  position: absolute;
+  right: var(--space-80);
+  bottom: var(--space-80);
+  z-index: 48;
+  max-width: min(420px, calc(100vw - var(--space-160)));
+}
+
+.maplibregl-ctrl-attrib {
+  background: var(--map-chip-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-map-chip);
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--jade-text);
+}
+
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-top-right,
+.maplibregl-ctrl-top-left,
+.maplibregl-ctrl-bottom-left {
+  pointer-events: none;
+}
+
+.maplibregl-popup-content {
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 10px 12px;
+}
+
+.maplibregl-popup-content .muted {
+  color: var(--muted);
+}
+
+/* Airport + aircraft markers (colour never carries meaning alone: text labels do) */
+.map-marker {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--jade);
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.map-marker--arr {
+  border-left-color: var(--gold);
+}
+
+.map-marker--altn {
+  border-left-color: var(--warn);
+}
+
+.map-marker--hub {
+  border-left-color: var(--muted);
+}
+
+.aircraft-marker {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.aircraft-glyph {
+  width: 28px;
+  height: 28px;
+  display: block;
+  color: var(--jade);
+  filter: drop-shadow(0 0 2px var(--map-chip-bg)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.aircraft-glyph svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.aircraft-marker.is-stale .aircraft-glyph {
+  color: var(--muted);
+}
+
+.aircraft-stale-badge {
+  display: none;
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--map-chip-bg);
+  border: 1px dashed var(--border-strong);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aircraft-marker.is-stale .aircraft-stale-badge {
+  display: block;
+}
+
+.aircraft-marker.is-stale::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 2px dashed var(--muted);
+  border-radius: 50%;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
+}
+
+/* Tablet: panel/ wide panel capped beside the rail */
+@media (max-width: 1024px) {
+  .sidebar {
+    max-width: calc(100vw - var(--rail-width) - var(--space-160));
+  }
+
+  #app-shell[data-active-panel="roster"] .sidebar,
+  #app-shell[data-active-panel="network"] .sidebar,
+  #app-shell[data-active-panel="logbook"] .sidebar,
+  #app-shell[data-active-panel="flights"] .sidebar,
+  #app-shell[data-active-panel="fleet"] .sidebar {
+    width: min(var(--panel-width-wide), calc(100vw - var(--rail-width) - var(--space-160)));
+  }
+
+  .brand-sub {
+    display: none;
+  }
+}
+
+/* Phone: rail becomes a bottom bar, panel a bottom sheet */
+@media (max-width: 640px) {
+  #map {
+    bottom: var(--rail-height);
+  }
+
+  .rail {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: var(--rail-height);
+    flex-direction: row;
+    align-items: stretch;
+    gap: var(--space-20);
+    padding: var(--space-40);
+    border-right: none;
+    border-top: 1px solid var(--border);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .rail-btn,
+  .nav-tab.rail-btn {
+    flex: 1 0 52px;
+    width: auto;
+    min-height: 0;
+    height: 100%;
+    padding: var(--space-60) var(--space-20);
+    border-left: none;
+    border-top: 3px solid transparent;
+    font-size: 10px;
+  }
+
+  .rail-btn.active,
+  .nav-tab.rail-btn.active {
+    border-left-color: transparent;
+    border-top-color: var(--jade);
+  }
+
+  .rail-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .topbar {
+    left: 0;
+  }
+
+  .topbar-inner {
+    padding: var(--space-60) var(--space-80);
+    flex-wrap: wrap;
+    row-gap: var(--space-40);
+  }
+
+  .brand {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    font-size: 12px;
+    flex: none;
+  }
+
+  .brand-title {
+    font-size: 14px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .pilot-bar {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: var(--space-40);
+  }
+
+  .pilot-bar .status-chip,
+  .pilot-bar .badge {
+    padding: 3px 7px;
+    font-size: 11px;
+    min-height: 28px;
+    align-items: center;
+  }
+
+  .hdr-select {
+    min-height: 36px;
+    padding: var(--space-40) var(--space-60);
+  }
+
+  .hdr-select-profile {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .hdr-select-fleet {
+    flex: 1 1 130px;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .sidebar,
+  #app-shell[data-active-panel="roster"] .sidebar,
+  #app-shell[data-active-panel="network"] .sidebar,
+  #app-shell[data-active-panel="logbook"] .sidebar,
+  #app-shell[data-active-panel="flights"] .sidebar,
+  #app-shell[data-active-panel="fleet"] .sidebar {
+    left: var(--space-80);
+    right: var(--space-80);
+    top: auto;
+    bottom: calc(var(--rail-height) + var(--space-80));
+    width: auto;
+    max-width: none;
+    height: min(72dvh, calc(100dvh - var(--topbar-h) - var(--rail-height) - var(--space-240)));
+    border-radius: 12px 12px var(--radius) var(--radius);
+  }
+
+  body.panel-closed .sidebar {
+    transform: translateY(8px);
+  }
+
+  .map-error {
+    left: var(--space-80);
+    right: var(--space-80);
+    transform: none;
+    max-width: none;
+  }
+
+  .map-status {
+    bottom: calc(var(--rail-height) + var(--space-80));
+    left: var(--space-80);
+    max-width: calc(100vw - var(--space-160));
+  }
+
+  .map-attribution {
+    bottom: calc(var(--rail-height) + var(--space-80));
+    right: var(--space-80);
+    max-width: calc(100vw - var(--space-160));
+  }
+
+  .map-toolbar {
+    top: calc(var(--topbar-h) + var(--space-80));
+    right: var(--space-80);
+    max-width: calc(100vw - var(--space-160));
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* Touch targets on phone-width screens */
+  .btn {
+    min-height: 40px;
+  }
+
+  .btn-sm,
+  .hdr-theme-btn {
+    min-height: 36px;
+  }
+
+  .chip-toggle {
+    min-height: 36px;
+    padding: var(--space-80) var(--space-120);
+  }
+
+  .panel-close-btn {
+    min-height: 40px;
+  }
+
+  .sidebar .panel-content,
+  .container.panel-content {
+    padding: var(--space-120) var(--space-80) var(--space-320);
   }
 }

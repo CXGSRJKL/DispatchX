@@ -5,58 +5,102 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DispatchX // Multi-Airline Flight Dispatch</title>
   <meta name="description" content="DispatchX multi-airline flight dispatch: switchable airline profiles, real-route search, seasonal pricing & load modeling, PBS crew rostering, FTL checks, loadsheets, MSFS 2024 ACARS, and one-click SimBrief dispatch." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23006564'/%3E%3Ctext x='16' y='21' font-size='12' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3ECX%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./ui/vendor/maplibre-gl/maplibre-gl.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="jade-strip"></div>
+  <div id="app-shell" class="app-shell" data-active-panel="roster">
+    <div id="map" class="map" role="application" aria-label="World map. Use the rail buttons to open a panel; the map shows the active flight airports and, when telemetry exists, the aircraft."></div>
+    <div id="map-error" class="map-error hidden" role="status"></div>
 
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <div id="brand-mark" class="brand-mark" aria-hidden="true">CX</div>
-        <div>
-          <h1 id="brand-title" class="brand-title">Cathay CrewLink // Flight Dispatch</h1>
-          <div id="brand-sub" class="brand-sub">VHHH Crew Base · Airbus A321neo (32Q / 32P) Line Operations</div>
+    <nav class="rail" aria-label="Primary sections">
+      <button id="tab-roster" type="button" class="nav-tab rail-btn active" data-tab="roster" title="My Roster" aria-label="My Roster">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span class="rail-label">Roster</span>
+      </button>
+      <button id="tab-dispatch" type="button" class="nav-tab rail-btn" data-tab="dispatch" title="Dispatch Release" aria-label="Dispatch Release">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <span class="rail-label">Dispatch</span>
+      </button>
+      <button id="tab-network" type="button" class="nav-tab rail-btn" data-tab="network" title="Network &amp; Open Time" aria-label="Network and Open Time">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2c3 3.6 3 16.4 0 20M12 2c-3 3.6-3 16.4 0 20"/></svg>
+        <span class="rail-label">Network</span>
+      </button>
+      <button id="tab-logbook" type="button" class="nav-tab rail-btn" data-tab="logbook" title="Logbook &amp; Career" aria-label="Logbook and Career">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span class="rail-label">Logbook</span>
+      </button>
+      <button id="tab-flights" type="button" class="nav-tab rail-btn" data-tab="flights" title="Real Flights" aria-label="Real Flights">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+        <span class="rail-label">Flights</span>
+      </button>
+      <button id="tab-fleet" type="button" class="nav-tab rail-btn" data-tab="fleet" title="Fleet &amp; Settings" aria-label="Fleet and Settings">
+        <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span class="rail-label">Fleet</span>
+      </button>
+    </nav>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div id="brand-mark" class="brand-mark" aria-hidden="true">CX</div>
+          <div class="brand-text">
+            <h1 id="brand-title" class="brand-title">Cathay CrewLink // Flight Dispatch</h1>
+            <div id="brand-sub" class="brand-sub">VHHH Crew Base · Airbus A321neo (32Q / 32P) Line Operations</div>
+          </div>
+        </div>
+
+        <div class="pilot-bar">
+          <span id="hdr-acars-pill" class="status-chip mono">ACARS: Offline</span>
+          <button id="hdr-ops-badge" type="button" class="status-chip mono" style="display:none;border:none;cursor:pointer;" title="Unread operations messages">OPS</button>
+          <span id="hdr-schedule-pill" class="badge badge-slate mono">Schedule: Verified CX NW26</span>
+          <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
+          <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
+          <span id="hdr-hours-chip" class="status-chip mono">0.0 HRS</span>
+          <span id="hdr-clock" class="status-chip mono" title="Current time: this PC, then UTC (Zulu)"></span>
+          <label class="status-chip" title="Simulation Date (drives seasonal pricing & loads)">
+            <span>Sim Date:</span>
+            <input id="global-sim-date" type="date" class="mono sim-date-input" />
+          </label>
+          <button id="btn-sim-today" type="button" class="btn btn-sm" title="Follow today's date again" style="display:none;">Today</button>
+          <select id="global-profile-select" class="select hdr-select hdr-select-profile" aria-label="Active Airline Profile"></select>
+          <select id="global-fleet-select" class="select hdr-select hdr-select-fleet" aria-label="Active Fleet Selection"></select>
+          <button id="theme-toggle-btn" type="button" class="btn btn-sm hdr-theme-btn" aria-label="Toggle Light or Dark theme">Dark Mode</button>
         </div>
       </div>
+    </header>
 
-      <div class="pilot-bar">
-        <span id="hdr-acars-pill" class="status-chip mono">ACARS: Offline</span>
-        <button id="hdr-ops-badge" type="button" class="status-chip mono" style="display:none;border:none;cursor:pointer;" title="Unread operations messages">OPS</button>
-        <span id="hdr-schedule-pill" class="badge badge-slate mono">Schedule: Verified CX NW26</span>
-        <span id="hdr-rank-badge" class="status-chip jade">SO · Second Officer</span>
-        <span id="hdr-pilot-info" class="status-chip mono">A. WONG (CX84210)</span>
-        <span id="hdr-hours-chip" class="status-chip mono">0.0 HRS</span>
-        <span id="hdr-clock" class="status-chip mono" title="Current time: this PC, then UTC (Zulu)"></span>
-        <label class="status-chip" title="Simulation Date (drives seasonal pricing & loads)">
-          <span>Sim Date:</span>
-          <input id="global-sim-date" type="date" class="mono" style="border:none;background:transparent;color:inherit;font-size:12px;font-weight:600;" />
-        </label>
-        <button id="btn-sim-today" type="button" class="btn btn-sm" title="Follow today's date again" style="display:none;">Today</button>
-        <select id="global-profile-select" class="select" style="width:auto;max-width:260px;padding:5px 8px;font-size:12px;" aria-label="Active Airline Profile"></select>
-        <select id="global-fleet-select" class="select" style="width:auto;padding:5px 8px;font-size:12px;" aria-label="Active Fleet Selection"></select>
-        <button id="theme-toggle-btn" type="button" class="btn btn-sm" aria-label="Toggle Light or Dark theme">Dark Mode</button>
-      </div>
+    <div class="map-toolbar" role="group" aria-label="Map controls">
+      <label class="map-follow" title="Move the map centre with the aircraft">
+        <input id="map-follow-toggle" type="checkbox" />
+        <span>Follow aircraft</span>
+      </label>
+      <button id="map-fit-btn" type="button" class="btn btn-sm">Fit flight</button>
+      <button id="map-zoom-in" type="button" class="btn btn-sm map-zoom-btn" aria-label="Zoom map in">+</button>
+      <button id="map-zoom-out" type="button" class="btn btn-sm map-zoom-btn" aria-label="Zoom map out">−</button>
     </div>
+    <div id="map-status" class="map-status mono" role="status">Map: waiting for aircraft telemetry</div>
+    <div id="map-attribution" class="map-attribution" aria-label="Map attribution"></div>
 
-    <nav class="nav-tabs" aria-label="Primary sections">
-      <button id="tab-roster" type="button" class="nav-tab active" data-tab="roster">My Roster</button>
-      <button id="tab-dispatch" type="button" class="nav-tab" data-tab="dispatch">Dispatch Release</button>
-      <button id="tab-network" type="button" class="nav-tab" data-tab="network">Network &amp; Open Time</button>
-      <button id="tab-logbook" type="button" class="nav-tab" data-tab="logbook">Logbook &amp; Career</button>
-      <button id="tab-flights" type="button" class="nav-tab" data-tab="flights">Real Flights</button>
-      <button id="tab-fleet" type="button" class="nav-tab" data-tab="fleet">Fleet &amp; Settings</button>
-    </nav>
-  </header>
-
-  <main class="container">
-    <section id="view-roster"></section>
-    <section id="view-dispatch" class="hidden"></section>
-    <section id="view-network" class="hidden"></section>
-    <section id="view-logbook" class="hidden"></section>
-    <section id="view-flights" class="hidden"></section>
-    <section id="view-fleet" class="hidden"></section>
-  </main>
+    <aside id="sidebar" class="sidebar" aria-label="Active panel">
+      <div class="panel-header">
+        <div class="panel-header-text">
+          <h2 id="panel-title" class="panel-title">My Roster</h2>
+          <p id="panel-subtitle" class="muted panel-subtitle">Bid, awards and your sectors</p>
+        </div>
+        <button id="panel-close-btn" type="button" class="btn btn-sm panel-close-btn" aria-label="Close panel and show the full map">Close panel</button>
+      </div>
+      <main class="container panel-content">
+        <section id="view-roster"></section>
+        <section id="view-dispatch" class="hidden"></section>
+        <section id="view-network" class="hidden"></section>
+        <section id="view-logbook" class="hidden"></section>
+        <section id="view-flights" class="hidden"></section>
+        <section id="view-fleet" class="hidden"></section>
+      </main>
+    </aside>
+  </div>
 
   <div id="pirep-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pirep-modal-title">
     <div class="modal-card">
@@ -100,6 +144,8 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="./ui/vendor/maplibre-gl/maplibre-gl.js"></script>
   <script type="module" src="./ui/app.js"></script>
+  <script type="module" src="./ui/map.js"></script>
 </body>
 </html>
