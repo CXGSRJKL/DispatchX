@@ -48,6 +48,7 @@ function noticeRow(n, atIso) {
         <span class="mono muted" style="font-size:11px;">${esc(n.id)} · ${esc(validity(n, atIso))}</span>
       </div>
       <div class="mono" style="font-size:12px;margin-top:4px;white-space:pre-line;overflow-wrap:anywhere;">${esc(n.text)}</div>
+      ${n.hold ? `<div class="muted" style="font-size:12px;margin-top:4px;">Not placed in the sim: ${esc(n.hold)}</div>` : ''}
     </div>`;
 }
 
@@ -86,13 +87,16 @@ export function renderNotamSceneControl(scene, { bridgeOnline = true } = {}) {
   const shown = scene.shown?.length
     ? `${scene.airport}: ${plural(scene.shown.length, 'notice')} shown with ${plural(scene.objects, 'object')} (${scene.shown.join(', ')}).`
     : (scene.airport ? `${scene.airport}: no objects placed.` : '');
-  const notShown = scene.enabled && scene.notShown?.length ? `
+  const reasons = (list, what) => (scene.enabled && list?.length ? `
     <details style="margin-top:6px;">
-      <summary class="muted" style="cursor:pointer;font-size:12px;">${esc(plural(scene.notShown.length, 'notice'))} not shown</summary>
-      ${scene.notShown.map((n) => `<div class="muted" style="font-size:12px;margin-top:4px;"><span class="mono">${esc(n.id)}</span>: ${esc(n.reason)}</div>`).join('')}
-    </details>` : '';
+      <summary class="muted" style="cursor:pointer;font-size:12px;">${esc(plural(list.length, 'notice'))} ${what}</summary>
+      ${list.map((n) => `<div class="muted" style="font-size:12px;margin-top:4px;"><span class="mono">${esc(n.id)}</span>: ${esc(n.reason)}</div>`).join('')}
+    </details>` : '');
   const missing = scene.enabled && scene.missingModels?.length
     ? `<div class="muted" style="font-size:12px;margin-top:4px;">Not found in the sim: ${esc(scene.missingModels.join(', '))}. Restart MSFS after an update of DispatchX.</div>`
+    : '';
+  const underground = scene.enabled && scene.underground?.length
+    ? `<div class="muted" style="font-size:12px;margin-top:4px;">Removed because they ended up underground: ${esc(scene.underground.join(', '))}.</div>`
     : '';
   return `
     <label style="display:flex;gap:8px;align-items:center;">
@@ -100,7 +104,7 @@ export function renderNotamSceneControl(scene, { bridgeOnline = true } = {}) {
       Show NOTAM closures and cranes in the sim (experimental)
     </label>
     <div class="muted" style="font-size:12px;margin-top:6px;">${esc([shown, scene.message].filter(Boolean).join(' ') || 'Uses models you already have. Switch it off at any time to remove them.')}</div>
-    ${missing}${notShown}`;
+    ${missing}${underground}${reasons(scene.partial, 'only partly shown')}${reasons(scene.notShown, 'not shown')}`;
 }
 
 /** `ofp` is the pulled SimBrief summary; `flight` holds the ICAO codes of the flight on screen. */

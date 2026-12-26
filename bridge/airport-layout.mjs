@@ -76,10 +76,10 @@ export function createLayoutReader(icao, types) {
       for (const [, reader, key] of section.fields) item[key] = message.data[reader]();
       layout[section.key][message.itemIndex] = item;
     },
-    /** The finished layout, or null when the sim sent nothing usable. */
+    /** The finished layout, or null without the airport's position. A small field may have no taxiways. */
     finish() {
       const { names, ...rest } = layout;
-      if (layout.lat === null || layout.paths.length === 0) return null;
+      if (layout.lat === null) return null;
       return {
         ...rest,
         runways: layout.runways.filter(Boolean).map((r) => ({

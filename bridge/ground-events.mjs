@@ -52,6 +52,11 @@ export function createGroundEventController({
   let working = false;
   let epoch = 0;
   let testCount = 0;
+  // Bumped on disconnect: ids from an earlier connection mean nothing on the next one.
+  let connection = 0;
+  let hasCreated = false;
+  // Creations the sim has not answered yet.
+  const outstanding = new Set();
   const placer = createObjectPlacer(sim);
 
   function removeObjects() {
@@ -136,15 +141,41 @@ export function createGroundEventController({
 
   async function place() {
     const startedAt = epoch;
+    const startedOn = connection;
     const target = active;
-    const ids = await placer.createAll(target.objects);
-    if (startedAt !== epoch || active !== target) {
-      for (const id of ids) sim.removeObject(id);
-      return;
+    const isCurrent = () => startedAt === epoch && active === target;
+    target.state = 'PLACING';
+    let created = 0;
+    const batch = placer.createAll(target.objects, {
+      mayAsk: () => isCurrent() && mayPlace(last),
+      // Each id is kept at once, so that ending the event or closing removes it without waiting for the rest.
+      onCreated: (id) => {
+        if (startedOn !== connection) return;
+        hasCreated = true;
+        created += 1;
+        // The aircraft may have come close while the sim was answering.
+        if (isCurrent() && mayPlace(last)) target.ids.push(id);
+        else sim.removeObject(id);
+      }
+    });
+    outstanding.add(batch);
+    try {
+      await batch;
+    } finally {
+      outstanding.delete(batch);
     }
-    target.ids = ids;
-    target.state = ids.length ? 'PLACED' : 'FAILED';
-    if (!ids.length) message = 'The sim refused the models.';
+    if (!isCurrent()) return;
+    if (target.ids.length) target.state = 'PLACED';
+    else if (!mayPlace(last)) target.state = 'WAITING';
+    else if (created && target.replaced < MAX_REPLACEMENTS) {
+      // The sim took them all away again while it was still answering.
+      target.replaced += 1;
+      target.state = 'WAITING';
+    }
+    else {
+      target.state = 'FAILED';
+      message = 'The sim refused the models.';
+    }
     onChange();
   }
 
@@ -177,6 +208,13 @@ export function createGroundEventController({
       }
     }
     if (active.state === 'WAITING' && mayPlace(s)) await place();
+  }
+
+  function stop() {
+    enabled = false;
+    plan = null;
+    removeObjects();
+    active = null;
   }
 
   return {
@@ -264,18 +302,28 @@ export function createGroundEventController({
     /** The connection is gone and the objects with it; the event itself goes on when it returns. */
     onDisconnect() {
       epoch += 1;
+      connection += 1;
+      hasCreated = false;
       placer.reset();
       last = null;
       if (active) {
         active.ids = [];
-        if (active.state === 'PLACED') active.state = 'WAITING';
+        if (active.state === 'PLACED' || active.state === 'PLACING') active.state = 'WAITING';
       }
     },
-    stop() {
-      enabled = false;
-      plan = null;
-      removeObjects();
-      active = null;
+    stop,
+    /** For closing the bridge: as NOTAM objects do it, see createNotamSceneController(). */
+    async shutdown(timeoutMs) {
+      stop();
+      if (outstanding.size) {
+        let timer;
+        await Promise.race([
+          Promise.allSettled([...outstanding]),
+          new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); })
+        ]);
+        clearTimeout(timer);
+      }
+      return hasCreated;
     },
     getSnapshot() {
       return {

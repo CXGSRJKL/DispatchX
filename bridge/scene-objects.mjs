@@ -21,28 +21,57 @@ export const SCENE_MODELS = {
   FOLLOW_ME: ['FSDT_FollowMe_class_B', 'DispatchX Airside Vehicle']
 };
 
-/** `sim` needs createObject(title, position) -> { id } | { refused } | null. */
+/**
+ * `sim` needs createObject(title, position, { onAssigned, stillWanted }) -> { id } | { refused } | { failed } | null. It
+ * should call onAssigned(id) in the very event that brings the id: a removal can follow before the promise
+ * is heard. `failed` (the sim's exception number) and null (no answer) say nothing about the model.
+ */
 export function createObjectPlacer(sim) {
   const refused = new Set();
+  // Models the sim creates and then drops below the ground. Kept for as long as the bridge runs.
+  const buried = new Set();
+  // An object may bring its own models, best first.
+  const titlesOf = (object) => object.titles || SCENE_MODELS[object.role] || [];
 
-  async function create(object) {
-    // An object may bring its own models, best first.
-    for (const title of object.titles || SCENE_MODELS[object.role] || []) {
-      if (refused.has(title)) continue;
-      const result = await sim.createObject(title, object);
-      if (result?.id !== undefined) return result.id;
-      if (!result?.refused) return null;
+  async function create(object, { onCreated, mayAsk, onNoAnswer }) {
+    for (const title of titlesOf(object)) {
+      if (refused.has(title) || buried.has(title)) continue;
+      // Asked before every request: the answer to the one before may have taken a while.
+      if (mayAsk && !mayAsk(object)) return null;
+      let reported = false;
+      const report = (id) => {
+        if (!reported) onCreated?.(id, object, title);
+        reported = true;
+      };
+      // A creation that has to wait in the client asks again before it is sent.
+      const result = await sim.createObject(title, object, { onAssigned: report, ...(mayAsk && { stillWanted: () => mayAsk(object) }) });
+      if (result?.id !== undefined) {
+        report(result.id);
+        return result.id;
+      }
+      if (!result?.refused) {
+        onNoAnswer?.(object, result?.failed);
+        return null;
+      }
       refused.add(title);
     }
     return null;
   }
 
   return {
-    /** Ids of everything the sim created. */
-    async createAll(objects) {
-      return (await Promise.all(objects.map(create))).filter((id) => id !== null);
+    /**
+     * Ids of everything the sim created. `onCreated(id, object, title)` hears of each one as soon as the sim
+     * answers; `mayAsk(object)` can hold an object back before each model is asked for; `onNoAnswer(object)`
+     * hears of one the sim did not answer for or could not create, with the exception number.
+     */
+    async createAll(objects, options = {}) {
+      return (await Promise.all(objects.map((object) => create(object, options)))).filter((id) => id !== null);
     },
     missing: () => [...refused],
+    bury: (title) => buried.add(title),
+    underground: () => [...buried],
+    /** Whether one of this object's models has been found below the ground. */
+    isBuried: (object) => titlesOf(object).some((title) => buried.has(title)),
     reset: () => refused.clear()
   };
 }

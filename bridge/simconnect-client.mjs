@@ -47,6 +47,13 @@ const LAYOUT_REQUEST_BASE = 3000;
 const OBJECT_REQUEST_BASE = 10000;
 const AIRCRAFT_LIST_REQUEST_ID = 11;
 const EVENT_OBJECT_REMOVED_ID = 2;
+// Height of a placed object. Both ids count up with every request, so they start far above all others.
+const HEIGHT_DEFINITION_BASE = 1000000;
+const HEIGHT_REQUEST_BASE = 1000000;
+// Nothing says a removal worked (no ObjectRemoved is documented for our own), only an exception that it did not.
+const REMOVE_RETRIES = 3;
+const REMOVALS_KEPT = 1000;
+const placeOf = ({ lat, lon }) => `${lat.toFixed(6)},${lon.toFixed(6)}`;
 const KG_PER_GALLON_JETA1 = 3.039;
 export const GSX_LVARS = {
   refuelState: 'L:FSDT_GSX_REFUELING_STATE',
@@ -83,7 +90,7 @@ export function readNoiseFields(buf) {
 }
 
 export class SimConnectClient {
-  constructor({ onStatus, onTelemetry, onGsx, onObjectRemoved, reconnectMs = 4000, gsxMenuFile = null, loadSimConnect = () => import('node-simconnect') } = {}) {
+  constructor({ onStatus, onTelemetry, onGsx, onObjectRemoved, reconnectMs = 4000, removeRetryMs = 500, gsxMenuFile = null, loadSimConnect = () => import('node-simconnect') } = {}) {
     this._loadSimConnect = loadSimConnect;
     this.gsxMenuFile = gsxMenuFile;
     this.onStatus = onStatus || (() => {});
@@ -92,7 +99,14 @@ export class SimConnectClient {
     this.onObjectRemoved = onObjectRemoved || (() => {});
     this._layoutRequests = new Map();
     this._objectRequests = new Map();
+    this._heightRequests = new Map();
+    this._heightDefinitionId = null;
     this._sceneSeq = 0;
+    this.removeRetryMs = removeRetryMs;
+    this._requestPlaces = new Map(); // Creation request id to where it was asked for.
+    this._places = new Map(); // Object id to where it stands.
+    this._removals = new Map(); // Send id of a removal to { objectId, tries }.
+    this._refused = new Map(); // Object id of a refused removal to { place, timer, done, resolve }.
     this._layoutDefinitionId = null;
     this._gsxState = null;
     this._tankGallons = null;
@@ -159,8 +173,11 @@ export class SimConnectClient {
     this._emitStatus('DISCONNECTED');
   }
 
+  // Every handler first checks that its connection is still the current one: a retired connection can
+  // still report, and its object ids may by then belong to new objects.
   _registerScene(handle, sc) {
     handle.on('facilityData', (recv) => {
+      if (this._handle !== handle) return;
       const pending = this._layoutRequests.get(recv.userRequestId);
       if (!pending) return;
       try {
@@ -171,28 +188,60 @@ export class SimConnectClient {
       }
     });
     handle.on('facilityDataEnd', (recv) => {
+      if (this._handle !== handle) return;
       const pending = this._layoutRequests.get(recv.userRequestId);
       if (pending) this._finishLayout(recv.userRequestId, pending.reader.finish());
     });
     handle.on('enumerateSimobjectAndLiveryList', (recv) => {
-      if (recv.requestID === AIRCRAFT_LIST_REQUEST_ID) this._finishAircraftList?.(recv);
+      if (this._handle === handle && recv.requestID === AIRCRAFT_LIST_REQUEST_ID) this._finishAircraftList?.(recv);
     });
     handle.on('assignedObjectID', (recv) => {
-      if (this._objectRequests.has(recv.requestID)) this._finishObject(recv.requestID, { id: recv.objectID });
-      else if (recv.requestID >= OBJECT_REQUEST_BASE) this.removeObject(recv.objectID); // Answered after the timeout.
+      if (this._handle !== handle) return;
+      const pending = this._objectRequests.get(recv.requestID);
+      if (recv.requestID >= OBJECT_REQUEST_BASE) {
+        this._forgetObject(recv.objectID); // The sim uses the id again, so the old one is gone.
+        const place = this._requestPlaces.get(recv.requestID);
+        if (place) this._places.set(recv.objectID, place);
+        this._requestPlaces.delete(recv.requestID);
+      }
+      if (pending) {
+        this._finishObject(recv.requestID, { id: recv.objectID });
+        // Told now, not when the promise is heard: a removal of this object may be the very next message.
+        pending.onAssigned?.(recv.objectID);
+      } else if (recv.requestID >= OBJECT_REQUEST_BASE) this.removeObject(recv.objectID); // Answered after the timeout.
     });
     handle.on('exception', (recv) => {
+      if (this._handle !== handle) return;
+      this._removalRefused(recv.sendId);
       for (const [requestId, pending] of this._layoutRequests) {
         if (recv.sendId >= pending.firstSendId && recv.sendId <= pending.sendId) this._finishLayout(requestId, null);
       }
       for (const [requestId, pending] of this._objectRequests) {
-        if (pending.sendId === recv.sendId) this._finishObject(requestId, { refused: true });
+        // Only this one says the model is the trouble; others, such as too many objects, pass.
+        if (pending.sendId === recv.sendId) this._finishObject(requestId, recv.exception === sc.SimConnectException.CREATE_OBJECT_FAILED ? { refused: true } : { failed: recv.exception });
       }
+      for (const [requestId, pending] of this._heightRequests) {
+        if (recv.sendId >= pending.firstSendId && recv.sendId <= pending.sendId) this._finishHeight(requestId, null);
+      }
+    });
+    handle.on('simObjectData', (recv) => {
+      if (this._handle !== handle || !this._heightRequests.has(recv.requestID)) return;
+      let feet = null;
+      try {
+        // With its definition lost the answer holds no value, and whatever follows must not be read as one.
+        if (recv.defineCount === 1) feet = recv.data.readFloat64();
+      } catch {
+        // A short packet is no answer.
+      }
+      this._finishHeight(recv.requestID, Number.isFinite(feet) ? feet : null);
     });
     try {
       handle.subscribeToSystemEvent(EVENT_OBJECT_REMOVED_ID, 'ObjectRemoved');
       handle.on('eventAddRemove', (recv) => {
-        if (recv.clientEventId === EVENT_OBJECT_REMOVED_ID) this.onObjectRemoved(recv.data);
+        if (this._handle !== handle) return;
+        if (recv.clientEventId !== EVENT_OBJECT_REMOVED_ID) return;
+        this._forgetObject(recv.data);
+        this.onObjectRemoved(recv.data);
       });
     } catch {
       // Without this event a restarted flight simply stays without the objects.
@@ -217,12 +266,54 @@ export class SimConnectClient {
     pending.resolve(result);
   }
 
+  _finishHeight(requestId, feet) {
+    const pending = this._heightRequests.get(requestId);
+    if (!pending) return;
+    this._heightRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    // As for layouts: a definition sent while the sim is still loading can be lost for good.
+    if (feet === null) this._heightDefinitionId = null;
+    pending.resolve(feet);
+  }
+
   _failSceneRequests() {
+    for (const objectId of [...this._refused.keys()]) this._settleRemoval(objectId);
+    this._removals.clear();
+    this._places.clear();
+    this._requestPlaces.clear();
+    this._heightDefinitionId = null;
+    for (const [requestId] of this._heightRequests) this._finishHeight(requestId, null);
     this._layoutDefinitionId = null;
     this._finishAircraftList?.(null);
     this._aircraftList = null;
     for (const [requestId] of this._layoutRequests) this._finishLayout(requestId, null);
     for (const [requestId] of this._objectRequests) this._finishObject(requestId, null);
+  }
+
+  /**
+   * How high an object this client created is above the ground, in feet; negative when it is below.
+   * Resolves null when not connected, gone, or not answered by the timeout. Never rejects.
+   */
+  readHeight(objectId, { timeoutMs = 5000 } = {}) {
+    if (!this._handle) return Promise.resolve(null);
+    this._sceneSeq += 1;
+    const requestId = HEIGHT_REQUEST_BASE + this._sceneSeq;
+    return new Promise((resolve) => {
+      const pending = { resolve, firstSendId: Infinity, sendId: -1 };
+      pending.timer = setTimeout(() => this._finishHeight(requestId, null), timeoutMs);
+      this._heightRequests.set(requestId, pending);
+      try {
+        let firstSendId = null;
+        if (this._heightDefinitionId === null) {
+          this._heightDefinitionId = HEIGHT_DEFINITION_BASE + this._sceneSeq;
+          firstSendId = this._handle.addToDataDefinition(this._heightDefinitionId, 'PLANE ALT ABOVE GROUND', 'feet', this._sc.SimConnectDataType.FLOAT64);
+        }
+        pending.sendId = this._handle.requestDataOnSimObject(requestId, this._heightDefinitionId, objectId, this._sc.SimConnectPeriod.ONCE);
+        pending.firstSendId = firstSendId ?? pending.sendId;
+      } catch {
+        this._finishHeight(requestId, null);
+      }
+    });
   }
 
   /**
@@ -277,28 +368,41 @@ export class SimConnectClient {
   }
 
   /**
-   * Place one parked object, or an aircraft without a pilot, on the ground.
-   * @returns {Promise<{id:number}|{refused:true}|null>} refused when the sim does not have the model.
+   * Place one parked object, or an aircraft without a pilot, on the ground. `onAssigned(id)` is called while the sim's answer is being
+   * handled, before any message that follows it. Where a removal was refused it first waits until that is
+   * settled, and then sends nothing if `stillWanted()` says no.
+   * @returns {Promise<{id:number}|{refused:true}|{failed:number}|null>} refused when the sim does not have
+   * the model, failed with the sim's exception number for any other error.
    */
-  createObject(title, { lat, lon, heading = 0, aircraft = false }, { timeoutMs = 10000 } = {}) {
+  createObject(title, position, options = {}) {
+    const { lat, lon, heading = 0, aircraft = false } = position;
+    const { timeoutMs = 10000, onAssigned, stillWanted } = options;
     if (!this._handle) return Promise.resolve(null);
+    const place = placeOf(position);
+    const inTheWay = [...this._refused.values()].filter((r) => r.place === place);
+    if (inTheWay.length) {
+      const handle = this._handle;
+      return Promise.all(inTheWay.map((r) => r.done))
+        .then(() => (this._handle === handle && (stillWanted?.() ?? true) ? this.createObject(title, position, options) : null));
+    }
     this._sceneSeq += 1;
     const requestId = OBJECT_REQUEST_BASE + this._sceneSeq;
     return new Promise((resolve) => {
-      const pending = { resolve, sendId: null };
+      const pending = { resolve, sendId: null, onAssigned };
       pending.timer = setTimeout(() => this._finishObject(requestId, null), timeoutMs);
       this._objectRequests.set(requestId, pending);
+      this._requestPlaces.set(requestId, place);
       try {
-        const position = Object.assign(new this._sc.InitPosition(), { latitude: lat, longitude: lon, heading, onGround: true });
+        const initial = Object.assign(new this._sc.InitPosition(), { latitude: lat, longitude: lon, heading, onGround: true });
         const h = this._handle;
         try {
           pending.sendId = aircraft
-            ? h.aICreateNonATCAircraftEx1(title, '', 'DISPX', position, requestId)
-            : h.aICreateSimulatedObjectEx1(title, '', position, requestId);
+            ? h.aICreateNonATCAircraftEx1(title, '', 'DISPX', initial, requestId)
+            : h.aICreateSimulatedObjectEx1(title, '', initial, requestId);
         } catch { // MSFS 2020
           pending.sendId = aircraft
-            ? h.aICreateNonATCAircraft(title, 'DISPX', position, requestId)
-            : h.aICreateSimulatedObject(title, position, requestId);
+            ? h.aICreateNonATCAircraft(title, 'DISPX', initial, requestId)
+            : h.aICreateSimulatedObject(title, initial, requestId);
         }
       } catch {
         this._finishObject(requestId, null);
@@ -306,14 +410,62 @@ export class SimConnectClient {
     });
   }
 
-  /** Remove an object this client created. */
+  /** Remove an object this client created. A removal the sim refuses is tried again a few times. */
   removeObject(objectId) {
+    this._sendRemoval(objectId, 0);
+  }
+
+  /** Resolves when no refused removal is waiting to be tried again. */
+  removalsSettled() {
+    return Promise.all([...this._refused.values()].map((r) => r.done));
+  }
+
+  _sendRemoval(objectId, tries) {
     try {
       this._sceneSeq += 1;
-      this._handle?.aIRemoveObject(objectId, OBJECT_REQUEST_BASE + this._sceneSeq);
+      const sendId = this._handle?.aIRemoveObject(objectId, OBJECT_REQUEST_BASE + this._sceneSeq);
+      if (sendId === undefined) return;
+      this._removals.set(sendId, { objectId, tries });
+      if (this._removals.size > REMOVALS_KEPT) this._removals.delete(this._removals.keys().next().value);
     } catch {
       // The connection is closing; the object goes with it.
     }
+  }
+
+  _removalRefused(sendId) {
+    const removal = this._removals.get(sendId);
+    if (!removal) return;
+    this._removals.delete(sendId);
+    const { objectId, tries } = removal;
+    let refused = this._refused.get(objectId);
+    if (!refused) {
+      refused = { place: this._places.get(objectId) };
+      refused.done = new Promise((resolve) => { refused.resolve = resolve; });
+      this._refused.set(objectId, refused);
+    }
+    clearTimeout(refused.timer);
+    // Given up after the last try: a new object must not be kept away for ever.
+    if (tries >= REMOVE_RETRIES) return this._settleRemoval(objectId);
+    refused.timer = setTimeout(() => {
+      this._sendRemoval(objectId, tries + 1);
+      // Not refused again by then: taken as gone.
+      refused.timer = setTimeout(() => this._settleRemoval(objectId), this.removeRetryMs);
+    }, this.removeRetryMs);
+  }
+
+  _settleRemoval(objectId) {
+    const refused = this._refused.get(objectId);
+    if (!refused) return;
+    this._refused.delete(objectId);
+    clearTimeout(refused.timer);
+    refused.resolve();
+  }
+
+  /** The object is gone, or its id now means another. */
+  _forgetObject(objectId) {
+    this._settleRemoval(objectId);
+    this._places.delete(objectId);
+    for (const [sendId, removal] of this._removals) if (removal.objectId === objectId) this._removals.delete(sendId);
   }
 
   _registerGsx(handle, sc) {
@@ -647,6 +799,31 @@ export class SimConnectClient {
     }
   }
 
+  /** Retires the current connection, if `handle` is it, and plans the next attempt. */
+  _disconnect(handle, reason) {
+    // One closing connection reports several times, sometimes after the next one is already open.
+    if (this._handle !== handle) return;
+    this._handle = null;
+    try {
+      handle.close();
+    } catch {
+      // Already gone.
+    }
+    this._clearGsxTimers();
+    this._gsxState = null;
+    this._tankGallons = null;
+    this._trafficReady = false;
+    this._fdm = null;
+    this._noise = null;
+    this._failTrafficRequests();
+    this._failSceneRequests();
+    this._simName = '';
+    if (this._running) {
+      this._emitStatus('WAITING_FOR_SIM', reason);
+      this._scheduleReconnect();
+    }
+  }
+
   _scheduleReconnect() {
     if (!this._running || this._reconnectTimer) return;
     this._reconnectTimer = setTimeout(() => {
@@ -682,7 +859,19 @@ export class SimConnectClient {
 
     let opened = null;
     let lastErr = null;
-    const connect = (proto) => open('DispatchX ACARS', proto.val, options);
+    // Every connection is watched from the moment it opens: one may die while newer protocols are tried.
+    const connect = async (proto) => {
+      const { recvOpen, handle } = await open('DispatchX ACARS', proto.val, options);
+      const connection = { recvOpen, handle, lost: '' };
+      const lose = (reason) => {
+        connection.lost ||= reason;
+        this._disconnect(handle, reason);
+      };
+      handle.on('quit', () => lose('Simulator closed'));
+      handle.on('close', () => lose('SimConnect connection closed'));
+      handle.on('error', (err) => lose(`SimConnect error: ${err?.message || 'unknown'}`));
+      return connection;
+    };
     for (const [i, proto] of protocols.entries()) {
       if (!this._running) return;
       try {
@@ -707,6 +896,12 @@ export class SimConnectClient {
     if (!this._running) {
       opened?.handle.close();
       return;
+    }
+    // A connection that has already died is not kept: try again.
+    if (opened?.lost) {
+      opened.handle.close();
+      lastErr = new Error(opened.lost);
+      opened = null;
     }
     if (!opened) {
       this._emitStatus('WAITING_FOR_SIM', lastErr ? `SimConnect waiting (${lastErr.message || lastErr.code})` : 'SimConnect waiting');
@@ -753,17 +948,20 @@ export class SimConnectClient {
     this._registerNoise(handle, sc);
     this._registerWeather(handle, sc);
     this._registerScene(handle, sc);
-    handle.on('simObjectDataByType', (recvData) => this._handleTrafficData(recvData));
+    handle.on('simObjectDataByType', (recvData) => {
+      if (this._handle === handle) this._handleTrafficData(recvData);
+    });
 
     handle.subscribeToSystemEvent(EVENT_PAUSE_ID, 'Pause');
 
     handle.on('event', (recvEvent) => {
-      if (recvEvent.clientEventId === EVENT_PAUSE_ID) {
+      if (this._handle === handle && recvEvent.clientEventId === EVENT_PAUSE_ID) {
         this._paused = recvEvent.data === 1;
       }
     });
 
     handle.on('simObjectData', (recvData) => {
+      if (this._handle !== handle) return;
       if (recvData.requestID === GSX_BOARDING_REQUEST_ID) {
         try {
           this.onGsx({ boardingState: Math.round(recvData.data.readFloat64()) });
@@ -845,28 +1043,5 @@ export class SimConnectClient {
         // Ignore malformed frame packets
       }
     });
-
-    const handleDisconnect = (reason) => {
-      // One closing connection reports several times, sometimes after the next one is already open.
-      if (this._handle !== handle) return;
-      this._handle = null;
-      this._clearGsxTimers();
-      this._gsxState = null;
-      this._tankGallons = null;
-      this._trafficReady = false;
-      this._fdm = null;
-      this._noise = null;
-      this._failTrafficRequests();
-      this._failSceneRequests();
-      this._simName = '';
-      if (this._running) {
-        this._emitStatus('WAITING_FOR_SIM', reason);
-        this._scheduleReconnect();
-      }
-    };
-
-    handle.on('quit', () => handleDisconnect('Simulator closed'));
-    handle.on('close', () => handleDisconnect('SimConnect connection closed'));
-    handle.on('error', (err) => handleDisconnect(`SimConnect error: ${err?.message || 'unknown'}`));
   }
 }

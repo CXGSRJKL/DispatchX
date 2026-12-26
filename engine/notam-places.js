@@ -1,72 +1,76 @@
 /**
  * Reads where a highlighted NOTAM applies: a taxiway section, a runway, a stand or a point.
  *
- * The rules are strict on purpose. A closure that is only half understood could put barriers on an
- * open taxiway, so wording that does not match a known pattern returns no place at all.
+ * Closures come from the same reading that sorts the list (statedClosures() in engine/notams.js): only a
+ * closure of which every word is understood has a place. A crane or works given by position has one only
+ * when the whole notice says, in words understood, that it is there now.
  */
+import { cleanNotice, readsWhole, runwayId, statedClosures } from './notams.js';
 
-const TWY = '(?:TWYS?|TXLS?|TAXIWAYS?|TAXILANES?)';
+export { runwayId };
+
 const RWY = '(?:RWYS?|RUNWAYS?)';
-const NAME = '(?:[A-Z]{1,2}\\d{1,3}[A-Z]?|[A-Z]{1,2}|\\d{1,3}[A-Z]?)';
 const RUNWAY_ID = '\\d{1,2}[LRC]?';
-const STAND_ID = '[A-Z]{0,2}\\d{1,3}[A-Z]?';
-const AND = '(?:\\s*,\\s*(?:AND\\s+)?|\\s+AND\\s+)';
-const CLOSED = '(?:(?:IS|ARE|WILL\\s+BE)\\s+)?(?:CLSD|CLOSED)\\b';
-// What may follow "CLSD" for the whole thing to be closed. "CLSD NORTH OF..." or "CLSD BTN..." is not in it.
-const WHOLE = '(?=\\s*(?:$|[.,;:]|(?:DUE|FOR|TIL|TILL|UNTIL|H24|WIP)\\b|TO\\s+ALL\\b|\\d{10}))';
-
-const END_REF = `(?:(${TWY}|${RWY})\\s*)?(${RUNWAY_ID}(?:\\s*/\\s*${RUNWAY_ID})?|${NAME})\\b`;
-const SECTION = new RegExp(`\\b${TWY}\\s+(${NAME})\\s+(?:${CLOSED}\\s+)?(?:BTN|BETWEEN)\\s+${END_REF}\\s+(?:AND|TO)\\s+${END_REF}`, 'g');
-const WHOLE_TAXIWAY = new RegExp(
-  `(?<!\\b(?:OF|TO|FROM|FM|VIA|AND|NEAR|ABM|BEHIND|ON|AT|WITH|ADJ)\\s)\\b${TWY}\\s+(${NAME}(?:${AND}(?:${TWY}\\s+)?${NAME})*)\\s+${CLOSED}${WHOLE}`, 'g'
-);
-const WHOLE_RUNWAY = new RegExp(`\\b${RWY}\\s*(${RUNWAY_ID})(?:\\s*/\\s*(${RUNWAY_ID}))?\\s+${CLOSED}(?:${WHOLE}|(?=\\s+EXC))`, 'g');
-const WHOLE_STAND = new RegExp(`\\b(?:STANDS?|GATES?|(?:(?:PRKG|PARKING)\\s+)?BAYS?)\\s+(${STAND_ID}(?:${AND}${STAND_ID})*)\\s+${CLOSED}${WHOLE}`, 'g');
-const ONLY_PART = /\b(?:PORTION|PART|SECTION|INTERSECTIONS?|JUNCTION|ACCESS|ENTRY|EXIT|BTN|BETWEEN)\b/;
-
+const LAT_LON_TEXT = '\\d{6}(?:\\.\\d+)?\\s*[NS]\\s*[/,]?\\s*\\d{7}(?:\\.\\d+)?\\s*[EW]';
 const LAT_LON = /(\d{2})(\d{2})(\d{2}(?:\.\d+)?)\s*([NS])\s*[/,]?\s*(\d{3})(\d{2})(\d{2}(?:\.\d+)?)\s*([EW])/g;
+const THRESHOLD_TEXT = `\\d+\\s*M\\s+(?:BEYOND|BEFORE|PRIOR\\s+TO)\\s+(?:THR\\s+(?:OF\\s+)?(?:${RWY}\\s*)?${RUNWAY_ID}|${RWY}\\s*${RUNWAY_ID}\\s+THR)\\s+AND\\s+\\d+\\s*M\\s+(?:LEFT|RIGHT|L|R)\\s+OF\\s+(?:RCL|${RWY}\\s+(?:CL|C/L|CENT(?:RE|ER)LINE))`;
 const THRESHOLD = new RegExp(
   `(\\d+)\\s*M\\s+(BEYOND|BEFORE|PRIOR\\s+TO)\\s+(?:THR\\s+(?:OF\\s+)?(?:${RWY}\\s*)?(${RUNWAY_ID})|${RWY}\\s*(${RUNWAY_ID})\\s+THR)\\s+AND\\s+(\\d+)\\s*M\\s+(LEFT|RIGHT|L|R)\\s+OF\\s+(?:RCL|${RWY}\\s+(?:CL|C/L|CENT(?:RE|ER)LINE))`
 );
 
-/** "4L" -> "04L", so names compare equal however the notice writes them. */
-export function runwayId(value) {
-  const m = /^(\d{1,2})([LRC]?)$/.exec(String(value || '').trim().toUpperCase());
-  return m ? `${m[1].padStart(2, '0')}${m[2]}` : '';
-}
+// ---------- "It is there now" ----------
 
-function endRef(kind, name) {
-  const isRunway = /^(?:RWY|RUNWAY)/.test(kind || '');
-  return isRunway ? { runway: runwayId(name.split('/')[0]) } : { taxiway: name };
-}
+const CRANE = '(?:(?:MOBILE|TOWER|CRAWLER|TEMPORARY|TEMPO)\\s+){0,2}CRANES?(?:\\s*\\(\\s*S\\s*\\))?';
+const OBSTACLE_SUBJECT = `(?:(?:OBST|OBSTACLE)\\s*:?\\s+)?${CRANE}(?:\\s*\\(\\s*ASN\\s+[A-Z0-9-]{1,40}\\s*\\))?`;
+const WORKS_SUBJECT = '(?:WIP|WORKS?\\s+IN\\s+PROGRESS|(?:(?:PAVEMENT|PVMT|CIVIL)\\s+)?(?:CONSTRUCTION|CONST|MAINT|MAINTENANCE|RESURFACING|REPAIR)(?:\\s+WORKS?)?(?:\\s+IN\\s+PROGRESS)?|WORKS)';
+const PRESENT = '(?:\\s+(?:IS|ARE))?(?:\\s+(?:ERECTED|INSTALLED|OPR|OPERATING|IN\\s+OPERATION|PRESENT|ACTIVE|IN\\s+PROGRESS|LOCATED))?';
+const AT_PSN = '(?:\\s+(?:AT|ON))?(?:\\s+(?:PSN|POSITION)\\s*:?)?';
+const RADIUS = '(?:RADIUS\\s+(?:OF\\s+)?\\d+(?:\\.\\d+)?\\s*(?:NM|M|FT)|\\d+(?:\\.\\d+)?\\s*(?:NM|M|FT)\\s+RADIUS)';
+const WHERE = [
+  `(?:${AT_PSN}|\\s+(?:WI|WITHIN)\\s+(?:A\\s+)?${RADIUS}\\s+(?:OF|CENTRED\\s+ON|CENTERED\\s+ON)(?:\\s+PSN)?)\\s*${LAT_LON_TEXT}`,
+  `(?:\\s+(?:IN|WI|WITHIN))?(?:\\s+THE)?\\s+AREA\\s+BOUNDED\\s+BY(?:\\s+PSN)?(?:\\s*(?:,|-|TO(?![A-Z]))?\\s*(?:PSN\\s*)?${LAT_LON_TEXT}){3,12}`,
+  `(?:\\s+(?:AT|ON))?\\s+${THRESHOLD_TEXT}`
+].join('|');
+const AMOUNT = '\\d+(?:\\.\\d+)?\\s*(?:FT|M)(?![A-Z])(?:\\s*(?:AGL|AMSL))?';
+const DETAIL = [
+  `(?:(?:WITH\\s+)?(?:MAX(?:IMUM)?\\s+)?(?:HGT|HEIGHT|ELEV|ELEVATION)\\s*:?\\s*)?${AMOUNT}(?:\\s*(?:/\\s*)?\\(?\\s*${AMOUNT}\\s*\\)?)?`,
+  // One word at a time: a repetition inside a repetition takes minutes to fail.
+  '(?:(?:DAY\\s+AND\\s+NIGHT|NOT)\\s+)?(?:MARKED|FLAGGED|LGTD|LIT|LIGHTED)',
+  '(?:AND\\s+|&\\s*)(?:MARKED|FLAGGED|LGTD|LIT|LIGHTED)',
+  RADIUS,
+  '\\(\\s*\\d+(?:\\.\\d+)?\\s*NM\\s+[NSEW]{1,3}\\s+[A-Z0-9 ]{2,30}\\)',
+  '(?:DUE(?:\\s+TO)?|FOR)\\s+(?:WIP|WORKS?|CONSTRUCTION|MAINT)',
+  '(?:DLY\\s+)?\\d{4}-\\d{4}(?:\\s+DLY)?|H24|AT\\s+ALL\\s+TIMES',
+  '(?:WEF\\s+|FM\\s+)?\\d{10}(?:\\s*(?:-|TO|TIL)\\s*(?:\\d{10}|PERM|UFN))?(?:\\s*EST)?'
+].join('|');
+const statement = (subject) => new RegExp(`(?:${subject})${PRESENT}(?:${WHERE})`, 'y');
+const STATEMENT = { OBSTACLE: statement(OBSTACLE_SUBJECT), WORKS: statement(WORKS_SUBJECT) };
+const NEXT_DETAIL = new RegExp(`\\s*[,:]?\\s*(?:${DETAIL})`, 'y');
 
-function taxiwayPlaces(words) {
-  const places = [];
-  const rest = words.replace(SECTION, (match, name, fromKind, from, toKind, to, offset) => {
-    const before = words.slice(0, offset);
-    const after = words.slice(offset + match.length).split(/\.(?:\s|$)/)[0];
-    const closedInside = /\b(?:CLSD|CLOSED)\b/.test(match);
-    const closedAfter = /\b(?:CLSD|CLOSED)\b/.test(after) && !/\b(?:AVBL|OPEN|USABLE)\b/.test(after);
-    // "THE FLW TWY CLSD: TWY E BTN ..." announces the closure before the list.
-    const closedBefore = /\b(?:CLSD|CLOSED)\b[^.]*:/.test(before);
-    if (closedInside || closedAfter || closedBefore) {
-      places.push({ type: 'TAXIWAY', name, from: endRef(fromKind, from), to: endRef(toKind, to) });
-    }
-    return ' ; ';
-  });
-  if (!ONLY_PART.test(rest)) {
-    for (const m of rest.matchAll(WHOLE_TAXIWAY)) {
-      for (const name of splitList(m[1])) places.push({ type: 'TAXIWAY', name, from: null, to: null });
-    }
+/** Whether nothing but details follows `from`. They are read one at a time and never gone back over. */
+function detailsOnly(sentence, from) {
+  for (let at = from; at < sentence.length; at = NEXT_DETAIL.lastIndex) {
+    NEXT_DETAIL.lastIndex = at;
+    if (!NEXT_DETAIL.test(sentence) || NEXT_DETAIL.lastIndex === at) return false;
   }
-  return places;
+  return true;
 }
 
-function splitList(list) {
-  return list
-    .split(/\s*,\s*(?:AND\s+)?|\s+AND\s+/)
-    .map((item) => item.replace(new RegExp(`^${TWY}\\s+`), '').trim())
-    .filter(Boolean);
+/** A statement that it is there: subject, position, and then details only. */
+function isStatement(kind, sentence) {
+  STATEMENT[kind].lastIndex = 0;
+  return STATEMENT[kind].test(sentence) && detailsOnly(sentence, STATEMENT[kind].lastIndex);
+}
+
+/**
+ * Whether the whole notice says that it is there: one statement of presence at a position, and nothing
+ * else but details and sentences that are understood. "REMOVED", "NOT ERECTED" and the like are not.
+ */
+function saysPresent(kind, words) {
+  // "PSN 512833.5N": a full stop inside a number ends nothing.
+  const sentences = words.replace(/\s+/g, ' ').split(/[.;!?]+(?=\s|$)/).map((s) => s.trim()).filter(Boolean);
+  const stated = new Set(sentences.filter((s) => isStatement(kind, s)));
+  return stated.size > 0 && sentences.every((s) => stated.has(s) || detailsOnly(s, 0) || readsWhole(s));
 }
 
 function points(words) {
@@ -93,28 +97,47 @@ function thresholdPlace(words) {
   }];
 }
 
+/** One understood surface as a place; aprons and the whole aerodrome have none. */
+function closurePlace({ type, id, from, to }) {
+  if (type === 'TAXIWAY') return [{ type, name: id, from, to }];
+  if (type === 'RUNWAY') return [{ type, ends: id.split('/').map((end) => runwayId(end.trim())) }];
+  return type === 'STAND' ? [{ type, id }] : [];
+}
+
+const namesOfKind = (names, kind) => names.filter((name) => name.startsWith(`${kind} `)).map((name) => name.slice(kind.length + 1));
+
+const NOTHING = 'the exact place could not be read from the text';
+const MAX_NOTICE = 5000;
+
 /**
- * @returns {{places: object[], reason: string}} `reason` says why nothing can be shown.
+ * @returns {{places: object[], reason: string, open?: string[]}} `reason` says why nothing, or not
+ *   everything, can be shown; `open` names the surfaces the notice gives as usable or does not close.
  */
 export function readNotamPlaces({ kind = '', text = '' } = {}) {
-  const words = String(text)
-    .toUpperCase()
-    .replace(/\(\s*(?:INCLUDED|EXCLUDED|INCL|EXCL|INC|EXC)\s*\)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  let places = [];
-  if (kind === 'TAXIWAY_CLOSED') places = taxiwayPlaces(words);
-  else if (kind === 'RUNWAY_CLOSED') {
-    if (!ONLY_PART.test(words)) {
-      places = [...words.matchAll(WHOLE_RUNWAY)].map((m) => ({ type: 'RUNWAY', ends: [runwayId(m[1]), runwayId(m[2])].filter(Boolean) }));
-    }
-  } else if (kind === 'STAND_CLOSED') {
-    places = [...words.matchAll(WHOLE_STAND)].flatMap((m) => splitList(m[1]).map((id) => ({ type: 'STAND', id })));
-  } else if (kind === 'OBSTACLE') {
-    if (!/\bCRANES?\b/.test(words)) return { places: [], reason: 'no matching model for this obstacle' };
-    places = points(words);
-    if (places.length === 0) places = thresholdPlace(words);
-  } else if (kind === 'WORKS') places = points(words);
-  else return { places: [], reason: 'nothing to place for this kind of notice' };
-  return { places, reason: places.length ? '' : 'the exact place could not be read from the text' };
+  if (kind.endsWith('_CLOSED') || kind === 'RESTRICTED') {
+    const read = statedClosures(text);
+    if (kind === 'RESTRICTED') return { places: [], reason: read.reason || 'nothing to place for this kind of notice' };
+    // A surface named twice is closed once.
+    const runways = namesOfKind(read.open, 'RUNWAY');
+    const stands = namesOfKind(read.open, 'STAND');
+    const places = [...new Map(read.closures.flatMap((c) => c.items.flatMap(closurePlace)).map((p) => [JSON.stringify(p), p])).values()]
+      .map((p) => {
+        if (p.type === 'RUNWAY' && runways.length) return { ...p, open: runways };
+        return p.type === 'STAND' && stands.length ? { ...p, open: stands } : p;
+      });
+    // Aprons and the whole aerodrome have nothing to put there.
+    const flat = read.closures.some((c) => c.items.some((i) => !closurePlace(i).length));
+    const reason = [read.reason, places.length && flat ? 'an apron or aerodrome closure has nothing to show' : ''].filter(Boolean).join('; ');
+    return { places, reason: places.length ? reason : reason || NOTHING, open: read.open };
+  }
+  if (kind !== 'OBSTACLE' && kind !== 'WORKS') return { places: [], reason: 'nothing to place for this kind of notice' };
+  const words = cleanNotice(String(text).slice(0, MAX_NOTICE + 1));
+  if (kind === 'OBSTACLE' && !/\bCRANES?\b/.test(words)) return { places: [], reason: 'no matching model for this obstacle' };
+  let places = points(words);
+  if (kind === 'OBSTACLE' && places.length === 0) places = thresholdPlace(words);
+  if (places.length === 0) return { places, reason: NOTHING };
+  if (words.length > MAX_NOTICE || !saysPresent(kind, words)) {
+    return { places: [], reason: `the text does not clearly say that the ${kind === 'OBSTACLE' ? 'crane is' : 'works are'} there now, so nothing is placed` };
+  }
+  return { places, reason: '' };
 }

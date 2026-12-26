@@ -271,6 +271,66 @@ test('the test button starts an event at your airport, and clearing takes it awa
   assert.equal(h.control.getSnapshot().active, null);
 });
 
+/** The blocked runway with a sim that answers only when told to. */
+async function slowRunway() {
+  const h = harness(RUNWAY);
+  const waiting = [];
+  const create = h.sim.createObject;
+  h.sim.createObject = (title, o) => new Promise((resolve) => waiting.push(async () => resolve(await create(title, o))));
+  await h.feed(-60000, 0, { phase: 'DESCENT', aglFt: 15000 });
+  const placing = h.feed(-11000, 0);
+  await new Promise(setImmediate);
+  assert.equal(waiting.length, 6);
+  const answer = async (count) => { for (const go of waiting.splice(0, count)) await go(); await new Promise(setImmediate); };
+  return { ...h, placing, answer };
+}
+
+test('objects are removed at once when an event ends while the sim is still answering', async () => {
+  const h = await slowRunway();
+  await h.answer(2);
+  assert.equal(h.control.getSnapshot().active.objects, 2);
+  h.control.clearNow();
+  assert.equal(h.live.size, 0, 'without waiting for the rest');
+  await h.answer(6);
+  await h.placing;
+  assert.equal(h.live.size, 0, 'late ones are removed as they arrive');
+});
+
+test('closing waits for objects the sim still owes, but not for ever', async () => {
+  const h = await slowRunway();
+  await h.answer(1);
+  const closing = h.control.shutdown(2000);
+  await h.answer(6);
+  assert.equal(await closing, true);
+  assert.equal(h.live.size, 0);
+
+  const silent = await slowRunway();
+  assert.equal(await silent.control.shutdown(20), false, 'nothing was ever created');
+});
+
+test('nothing appears when the aircraft has come close while the sim was answering', async () => {
+  const h = await slowRunway();
+  await h.feed(-3000, 0);
+  await h.answer(6);
+  await h.placing;
+  assert.equal(h.live.size, 0);
+  assert.equal(h.control.getSnapshot().active.state, 'WAITING');
+});
+
+test('objects the sim takes away while still answering are placed again', async () => {
+  const h = await slowRunway();
+  await h.answer(3);
+  for (const id of [...h.live.keys()]) { h.live.delete(id); h.control.onObjectRemoved(id); }
+  await h.answer(3);
+  await h.placing;
+  for (const id of [...h.live.keys()]) { h.live.delete(id); h.control.onObjectRemoved(id); }
+  const again = h.feed(-11000, 0);
+  await new Promise(setImmediate);
+  await h.answer(6);
+  await again;
+  assert.equal(h.live.size, 6);
+});
+
 // ---------- Message, page and bridge ----------
 
 test('without another runway the message says hold or divert', () => {

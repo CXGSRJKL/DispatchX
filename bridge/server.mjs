@@ -184,6 +184,12 @@ export function normalizeSimBriefPayload(data) {
   };
 }
 
+// Closing: how long to wait for answers the sim still owes, then for it to carry out the removals.
+// Together they stay under the 5 seconds Windows gives a closing console window.
+const SETTLE_TIMEOUT_MS = 2500;
+const REMOVAL_GRACE_MS = 250;
+const CLOSE_LIMIT_MS = 3500;
+
 const SCHEDULE_CACHE_TTL_MS = 15 * 60 * 1000;
 
 export function createAcarsServer({
@@ -197,6 +203,8 @@ export function createAcarsServer({
   defaultProfileId = 'cathay-a321neo',
   allowedOrigins = (process.env.DISPATCHX_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
   enableSimConnect = true,
+  simClientOptions = {}, // These two let tests run against a stand-in sim.
+  notamSceneOptions = {},
   simbriefFetcher = null,
   scheduleFetcher = fetch,
   jevFetch = null,
@@ -463,11 +471,13 @@ export function createAcarsServer({
   });
 
   const notamScene = createNotamSceneController({
+    ...notamSceneOptions,
     sim: {
       isConnected: () => simStatus.status === 'CONNECTED',
       requestAirportLayout: async (icao) => (scClient ? scClient.requestAirportLayout(icao) : null),
-      createObject: async (title, position) => (scClient ? scClient.createObject(title, position) : null),
-      removeObject: (id) => scClient?.removeObject(id)
+      createObject: async (title, position, options) => (scClient ? scClient.createObject(title, position, options) : null),
+      removeObject: (id) => scClient?.removeObject(id),
+      readHeight: async (id) => (scClient ? scClient.readHeight(id) : null)
     },
     onChange: () => broadcastEvent('state', buildPayload())
   });
@@ -477,7 +487,7 @@ export function createAcarsServer({
       isConnected: () => simStatus.status === 'CONNECTED',
       requestAirportLayout: async (icao) => (scClient ? scClient.requestAirportLayout(icao) : null),
       listAircraft: async () => (scClient ? scClient.listAircraft() : []),
-      createObject: async (title, position) => (scClient ? scClient.createObject(title, position) : null),
+      createObject: async (title, position, options) => (scClient ? scClient.createObject(title, position, options) : null),
       removeObject: (id) => scClient?.removeObject(id)
     },
     post: (message) => {
@@ -491,7 +501,17 @@ export function createAcarsServer({
 
   /** The OFP's notices and planned runways, for the NOTAM objects and the ground events alike. */
   let briefingAirports = [];
+  // Counts every new briefing and every request for one, so a slow SimBrief answer never replaces something newer.
+  let briefingSeq = 0;
+  let closing = false;
+
+  /** Once closing has started nothing may switch the objects on again. */
+  function refuseWhileClosing() {
+    if (closing) throw Object.assign(new Error('DispatchX is closing.'), { statusCode: 503 });
+  }
+
   function setNotamBriefing(notams) {
+    briefingSeq += 1;
     briefingAirports = Array.isArray(notams) ? notams : [];
     notamScene.setBriefing(briefingAirports);
     groundEvents.setBriefing(briefingAirports);
@@ -970,6 +990,7 @@ export function createAcarsServer({
 
   const scClient = enableSimConnect
     ? new SimConnectClient({
+        ...simClientOptions,
         onStatus: (st) => {
           simStatus = st;
           if (st.status !== 'CONNECTED') {
@@ -1120,12 +1141,13 @@ export function createAcarsServer({
       try {
         const body = await readJsonBody(req);
         if (typeof body.enabled !== 'boolean') throw new Error('Send { "enabled": true } or { "enabled": false }.');
+        refuseWhileClosing();
         // The page may still show an OFP pulled before this bridge was started.
         if (body.enabled && Array.isArray(body.notams)) setNotamBriefing(body.notams);
         notamScene.setEnabled(body.enabled);
         sendJson(res, 200, buildPayload());
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        sendJson(res, err.statusCode || 400, { error: err.message });
       }
       return;
     }
@@ -1134,6 +1156,7 @@ export function createAcarsServer({
     if (pathname === '/api/ground-events' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
+        refuseWhileClosing();
         if (Array.isArray(body.notams)) setNotamBriefing(body.notams);
         if (typeof body.enabled === 'boolean') groundEvents.setEnabled(body.enabled);
         if (body.clear) groundEvents.clearNow();
@@ -1145,7 +1168,7 @@ export function createAcarsServer({
         }
         sendJson(res, 200, buildPayload());
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        sendJson(res, err.statusCode || 400, { error: err.message });
       }
       return;
     }
@@ -1413,10 +1436,12 @@ export function createAcarsServer({
         sendJson(res, 400, { error: 'Provide SimBrief username or userid in Settings.' });
         return;
       }
+      briefingSeq += 1;
+      const mine = briefingSeq;
       try {
         if (simbriefFetcher) {
           const customData = await simbriefFetcher({ username, userid });
-          setNotamBriefing(customData?.notams);
+          if (mine === briefingSeq) setNotamBriefing(customData?.notams);
           sendJson(res, 200, customData);
           return;
         }
@@ -1425,6 +1450,7 @@ export function createAcarsServer({
         else qs.set('userid', userid);
 
         const upstream = await fetch(`https://www.simbrief.com/api/xml.fetcher.php?${qs.toString()}`, {
+          redirect: 'error', // One request to SimBrief only, wherever it would send us.
           signal: AbortSignal.timeout(10000)
         });
         const text = await upstream.text();
@@ -1440,7 +1466,7 @@ export function createAcarsServer({
           return;
         }
         const ofp = normalizeSimBriefPayload(parsed);
-        setNotamBriefing(ofp.notams);
+        if (mine === briefingSeq) setNotamBriefing(ofp.notams);
         sendJson(res, 200, ofp);
       } catch (err) {
         sendJson(res, 502, { error: `SimBrief fetch failed: ${err.message}` });
@@ -1698,15 +1724,21 @@ export function createAcarsServer({
     fuelRelease,
     ioc,
     async close() {
+      closing = true;
+      const started = Date.now();
       clearInterval(keepaliveTimer);
       if (trafficPollTimer) clearInterval(trafficPollTimer);
       stopFuelSim();
       cargoDoors.stop();
-      const hadObjects = notamScene.getSnapshot().objects > 0 || groundEvents.getSnapshot().active?.objects > 0;
-      notamScene.stop();
-      groundEvents.stop();
       // Give the sim a moment to take the objects away before the connection closes.
-      if (hadObjects) await new Promise((resolve) => setTimeout(resolve, 250));
+      const hadObjects = await Promise.all([notamScene.shutdown(SETTLE_TIMEOUT_MS), groundEvents.shutdown(SETTLE_TIMEOUT_MS)]);
+      if (hadObjects.some(Boolean)) {
+        await new Promise((resolve) => setTimeout(resolve, REMOVAL_GRACE_MS));
+        // A removal the sim refused is tried again, while there is time.
+        let timer;
+        await Promise.race([scClient?.removalsSettled(), new Promise((resolve) => { timer = setTimeout(resolve, CLOSE_LIMIT_MS - (Date.now() - started)); })]);
+        clearTimeout(timer);
+      }
       if (demoRunner) {
         demoRunner.stop();
         demoRunner = null;

@@ -11,7 +11,7 @@ import { createNotamSceneController } from '../bridge/notam-scene.mjs';
 import { createLayoutReader, defineAirportLayout } from '../bridge/airport-layout.mjs';
 import { SimConnectClient } from '../bridge/simconnect-client.mjs';
 import { createAcarsServer } from '../bridge/server.mjs';
-import { renderNotamSceneControl } from '../ui/notam-view.js';
+import { renderNotamBriefing, renderNotamSceneControl } from '../ui/notam-view.js';
 
 const places = (kind, text) => readNotamPlaces({ kind, text }).places;
 const section = (name, from, to) => ({ type: 'TAXIWAY', name, from, to });
@@ -495,4 +495,14 @@ test('the control shows the state and escapes outside text', () => {
   assert.match(html, /checked/);
   assert.match(html, /RCTP: 1 notice shown with 10 objects \(A1\/26\)/);
   assert.doesNotMatch(html, /<b>/);
+});
+
+test('the page says why a notice is held, only partly shown or sunken', () => {
+  const html = renderNotamSceneControl({ enabled: true, airport: 'RCTP', objects: 4, shown: ['A1/26'], partial: [{ id: 'A1/26', reason: 'D <crosses>' }], notShown: [], missingModels: [], underground: ['Truck <b>'], message: '' });
+  assert.match(html, /1 notice only partly shown/);
+  assert.match(html, /D &lt;crosses&gt;/);
+  assert.match(html, /underground: Truck &lt;b&gt;/);
+  const notice = { id: 'A2/26', kind: 'TAXIWAY_CLOSED', text: 'TWY A CLSD', timing: 'ACTIVE', hold: 'a later <notice> opens it' };
+  const list = renderNotamBriefing({ notams: [{ role: 'Departure', icao: 'RCTP', highlights: [notice], others: [] }] });
+  assert.match(list, /Not placed in the sim: a later &lt;notice&gt; opens it/);
 });
