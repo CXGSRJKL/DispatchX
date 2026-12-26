@@ -55,6 +55,7 @@ import {
 import { getDecisionOutcomes } from '../data/ops-decision-outcomes.js';
 import { renderProfilePanel } from './profile-panel.js';
 import { renderAiSettings } from './ai-settings.js';
+import { createCareerSync } from './career-sync.js';
 
 const DEFAULT_PROFILE_ID = 'cathay-a321neo';
 const DEFAULT_SIM_DATE = '2026-12-06';
@@ -276,18 +277,11 @@ function storeWithoutSecrets(source) {
   }
 }
 
-// Career revision (PC + iPad both open): the bridge hashes the saved career
-// file and rejects a save made from a stale revision with 409, so two devices
-// can neither overwrite each other nor log the same flight twice. A rejected
-// save is never silently dropped: the latest career is loaded, any finished
-// flight from this device is re-applied to it (unless already logged there),
-// and the result is saved again. Saves are serialized here too, and nothing
-// is saved before the first server load has finished.
-let careerRev = null;
-let careerSaveChain = Promise.resolve();
-let careerConflictReloading = false;
-let careerSaveInFlight = false;
-let pendingPirepApplies = []; // { pirep, profileId, label } finished flights not yet known saved
+// Career revision + two-device sync: see ui/career-sync.js (unit-tested there).
+// The bridge hashes the saved career file and rejects stale-revision saves
+// with 409. Snapshot building, conflict reload + finished-flight re-apply,
+// and dropping stale queued saves live in createCareerSync; this block wires
+// it to the app (store/state/profile/toasts).
 let careerLoaded = false;
 let resolveCareerLoaded = null;
 const careerLoadedPromise = new Promise((resolve) => { resolveCareerLoaded = resolve; });
@@ -303,128 +297,95 @@ function snapshotCompletedLegIds(snapshot, profileId) {
   return snapshot?.careers?.[profileId]?.completedLegIds || [];
 }
 
-function pruneSavedPireps(snapshot) {
-  pendingPirepApplies = pendingPirepApplies.filter(
-    (item) => !snapshotCompletedLegIds(snapshot, item.profileId).includes(item.pirep.legId)
-  );
-}
+const careerSync = createCareerSync({
+  ready: careerLoadedPromise,
+  buildSnapshot: () => {
+    store = putCareer(store, profile.id, state);
+    saveStore(store);
+    return storeWithoutSecrets(store);
+  },
+  postSnapshot: async (snapshot, rev) => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (rev) headers['X-DispatchX-Career-Rev'] = rev;
+    const resp = await fetch(`${getBridgeBaseUrl()}/api/career`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(snapshot)
+    });
+    return { status: resp.status, rev: resp.headers.get('x-dispatchx-career-rev') };
+  },
+  fetchLatest: async () => {
+    const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
+    if (!resp.ok) return { exists: false };
+    const data = await resp.json().catch(() => null);
+    return { rev: resp.headers.get('x-dispatchx-career-rev'), exists: Boolean(data?.exists && data.state), state: data?.state };
+  },
+  adoptRemote: async (rawState) => {
+    const remote = normalizeStore(rawState, profile);
+    await adoptCareerOnly(remote);
+    markCareerLoaded();
+  },
+  applyPendingPireps: async (items) => {
+    const reappliedItems = [];
+    const alreadyLoggedItems = [];
+    for (const item of items) {
+      try {
+        const targetProfile = item.profileId === profile.id ? profile : await fetchProfile(item.profileId);
+        let career = getCareer(store, targetProfile, state?.simDateStr || DEFAULT_SIM_DATE);
+        if ((career.completedLegIds || []).includes(item.pirep.legId)) { alreadyLoggedItems.push(item); continue; }
+        career = recordCompletedFlight(career, item.pirep, targetProfile);
+        store = putCareer(store, targetProfile.id, career);
+        if (targetProfile.id === profile.id || store.mode === 'shared') {
+          state = getCareer(store, profile, state.simDateStr);
+        }
+        reappliedItems.push(item);
+      } catch { /* stays pending; next conflict/retry will try again */ }
+    }
+    if (reappliedItems.length) {
+      saveStore(store);
+      const finishedLegId = reappliedItems[0].pirep.legId;
+      if (ui.activeLeg?.legId === finishedLegId) {
+        const nextLeg = findFirstPendingLeg();
+        if (nextLeg) setActiveLeg(nextLeg);
+      }
+    }
+    return { reappliedItems, alreadyLoggedItems };
+  },
+  snapshotHasPirep: (snapshot, item) => snapshotCompletedLegIds(snapshot, item.profileId).includes(item.pirep.legId),
+  onOutcome: ({ type, label, items }) => {
+    if (type === 'reapplied') {
+      showToast(`Another device saved first — loaded the latest career and re-applied ${items.map((r) => r.label).join(', ')}. Nothing was lost.`);
+    } else if (type === 'already-logged') {
+      showToast('That flight was already logged on another device — loaded the latest career, nothing was logged twice.');
+    } else if (type === 'failed') {
+      showToast(`Your change (${label}) could not be saved after several tries because other devices kept saving first. The finished flight is kept in this browser — reload the page to retry.`);
+    } else {
+      showToast(`Your change (${label}) was not saved because another device saved first. Loaded the latest saved career — please redo that change (${label}) if it still applies.`);
+    }
+  },
+  onDropped: (label) => {
+    // A queued save was dropped because a reload made it stale. It was NOT
+    // sent, so say so; if it carried a finished flight, re-apply that now.
+    if (careerSync.pendingCount() > 0) {
+      careerSync.reloadAndReapply(label);
+    } else {
+      showToast(`Your change (${label}) was not saved because another device saved first. Loaded the latest saved career — please redo that change (${label}) if it still applies.`);
+    }
+  }
+});
 
 function queuePendingPirep(pirep, label) {
-  if (!pirep?.legId) return;
-  const profileId = pirep.profileId || profile.id;
-  if (pendingPirepApplies.some((p) => p.pirep.legId === pirep.legId && p.profileId === profileId)) return;
-  pendingPirepApplies.push({ pirep: { ...pirep }, profileId, label: label || `PIREP ${pirep.flightNumber || ''}`.trim() });
-}
-
-/** One raw POST of a career snapshot. Returns { status, rev }. */
-async function postCareerSnapshot(snapshot) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (careerRev) headers['X-DispatchX-Career-Rev'] = careerRev;
-  const resp = await fetch(`${getBridgeBaseUrl()}/api/career`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(snapshot)
-  });
-  const rev = resp.headers.get('x-dispatchx-career-rev');
-  if (resp.ok && rev) careerRev = rev;
-  return { status: resp.status, rev };
-}
-
-async function saveCareerSnapshot(snapshot, label) {
-  await careerLoadedPromise; // never save before the first load has finished
-  careerSaveInFlight = true;
-  try {
-    const { status } = await postCareerSnapshot(snapshot);
-    if (status === 409) {
-      await handleCareerConflict(label);
-      return;
-    }
-    if (status >= 200 && status < 300) pruneSavedPireps(snapshot);
-  } catch { /* bridge offline — localStorage remains the copy */ } finally {
-    careerSaveInFlight = false;
-  }
-}
-
-async function handleCareerConflict(changeLabel) {
-  if (careerConflictReloading) return;
-  careerConflictReloading = true;
-  const pendingAtConflict = [...pendingPirepApplies];
-  try {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
-      const rev = resp.headers.get('x-dispatchx-career-rev');
-      if (!resp.ok) return;
-      const data = await resp.json().catch(() => null);
-      if (!(data?.exists && data.state)) return;
-      if (rev) careerRev = rev;
-      const remote = normalizeStore(data.state, profile);
-      await adoptStore(remote, { persist: false });
-      markCareerLoaded();
-      // Re-apply finished flights from this device onto the latest career,
-      // unless that leg is already logged there (the other device logged it).
-      const stillPending = [];
-      const reapplied = [];
-      let alreadyLogged = 0;
-      for (const item of pendingAtConflict) {
-        try {
-          const targetProfile = item.profileId === profile.id ? profile : await fetchProfile(item.profileId);
-          let career = getCareer(store, targetProfile, state?.simDateStr || DEFAULT_SIM_DATE);
-          if ((career.completedLegIds || []).includes(item.pirep.legId)) { alreadyLogged += 1; continue; }
-          career = recordCompletedFlight(career, item.pirep, targetProfile);
-          store = putCareer(store, targetProfile.id, career);
-          if (targetProfile.id === profile.id || store.mode === 'shared') {
-            state = getCareer(store, profile, state.simDateStr);
-          }
-          reapplied.push(item);
-          stillPending.push(item); // cleared by pruneSavedPireps once the retry save succeeds
-        } catch {
-          stillPending.push(item);
-        }
-      }
-      pendingPirepApplies = stillPending;
-      saveStore(store);
-      const nextLeg = findFirstPendingLeg();
-      if (nextLeg) setActiveLeg(nextLeg);
-      if (!reapplied.length && !stillPending.length) {
-        if (pendingAtConflict.length && alreadyLogged === pendingAtConflict.length) {
-          showToast('That flight was already logged on another device — loaded the latest career, nothing was logged twice.');
-        } else {
-          showToast(`Your change (${changeLabel || 'a career change'}) was not saved because another device saved first. Loaded the latest saved career — please redo that change (${changeLabel || 'the change'}) if it still applies.`);
-        }
-        renderCurrentTab();
-        return;
-      }
-      const retryLabel = `re-applied ${reapplied.map((r) => r.label).join(', ')}`;
-      const { status } = await postCareerSnapshot(storeWithoutSecrets(store));
-      if (status >= 200 && status < 300) {
-        pruneSavedPireps(storeWithoutSecrets(store));
-        showToast(`Another device saved first — loaded the latest career and re-applied ${reapplied.map((r) => r.label).join(', ')}. Nothing was lost.`);
-        renderCurrentTab();
-        return;
-      }
-      // 409 again (a third save raced us): loop, reload latest and re-apply again.
-    }
-    showToast(`Your change (${changeLabel || 'a career change'}) could not be saved after several tries because other devices kept saving first. The finished flight is kept in this browser — reload the page to retry.`);
-  } catch { /* bridge gone; localStorage copy stays as-is */ } finally {
-    careerConflictReloading = false;
-  }
+  careerSync.queuePendingPirep({ pirep: { ...pirep }, profileId: pirep.profileId || profile.id, label });
 }
 
 /** Another device saved: reload the latest career unless we have unsaved work of our own in flight. */
 async function handleRemoteCareerSaved(rev) {
-  if (!rev || rev === careerRev || careerConflictReloading) return;
-  if (careerSaveInFlight || pendingPirepApplies.length) return; // our 409 path will sort it out
   try {
-    const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
-    const latestRev = resp.headers.get('x-dispatchx-career-rev');
-    if (!resp.ok || !latestRev || latestRev === careerRev) return;
-    const data = await resp.json().catch(() => null);
-    if (!(data?.exists && data.state)) return;
-    careerRev = latestRev;
-    const remote = normalizeStore(data.state, profile);
-    await adoptStore(remote, { persist: false });
-    markCareerLoaded();
-    showToast('Career updated on another device — loaded the latest saved career.');
+    const adopted = await careerSync.adoptExternal(rev);
+    if (adopted) {
+      markCareerLoaded();
+      showToast('Career updated on another device — loaded the latest saved career. Your place was kept.');
+    }
   } catch { /* bridge gone; localStorage copy stays as-is */ }
 }
 
@@ -432,9 +393,7 @@ function persistState(label) {
   store = putCareer(store, profile.id, state);
   saveStore(store);
   if (!acars.bridgeOnline) return;
-  const snapshot = storeWithoutSecrets(store);
-  const changeLabel = label || 'a career change';
-  careerSaveChain = careerSaveChain.catch(() => {}).then(() => saveCareerSnapshot(snapshot, changeLabel));
+  careerSync.persist(label);
 }
 
 /** Save after an API key was edited in Settings, so every airline gets it. */
@@ -1652,7 +1611,7 @@ function renderNotamScene(root) {
   root.innerHTML = renderNotamSceneControl(scene, { bridgeOnline: acars.bridgeOnline });
   root.querySelector('#notam-scene-enabled').addEventListener('change', (e) => {
     state.pilot.notamScene = e.target.checked;
-    persistState();
+    persistState('NOTAM closures in sim toggle');
     postToBridge('/api/notam-scene', { enabled: e.target.checked, notams: ui.pulledSimBrief?.notams }).catch((err) => showToast(err.message));
   });
 }
@@ -1672,7 +1631,7 @@ function renderGroundEvents(root) {
   const send = (body) => postToBridge('/api/ground-events', { ...body, notams: ui.pulledSimBrief?.notams }).catch((err) => showToast(err.message));
   root.querySelector('#ground-events-enabled').addEventListener('change', (e) => {
     state.pilot.groundEvents = e.target.checked;
-    persistState();
+    persistState('Random ground events toggle');
     send({ enabled: e.target.checked });
   });
   root.querySelector('#btn-ground-event-test')?.addEventListener('click', () => send({ trigger: root.querySelector('#ground-event-kind').value }));
@@ -3363,6 +3322,56 @@ async function switchProfile(id) {
 }
 
 /** Replace the whole career store (import / server sync) and re-open the store's active profile. */
+/**
+ * Reload the career from another device WITHOUT resetting the user's place:
+ * keep the selected leg, pulled OFP, tail/date overrides, extra fuel, delay,
+ * filters and open panel. The selection only moves if that leg is now logged
+ * in the adopted career. (adoptStore/resetForProfile is for profile switches
+ * and imports, where a reset is correct.)
+ */
+async function adoptCareerOnly(nextStore) {
+  const preserved = {
+    activeLeg: ui.activeLeg ? { ...ui.activeLeg } : null,
+    activeRotation: ui.activeRotation,
+    pulledSimBrief: ui.pulledSimBrief,
+    overrideTailReg: ui.overrideTailReg,
+    dispatchDateOverride: ui.dispatchDateOverride,
+    extraFuelKg: ui.extraFuelKg,
+    opsDelayMin: ui.opsDelayMin,
+    networkFilters: ui.networkFilters,
+    selectedPairingId: ui.selectedPairingId,
+    bidPanelExpandedMobile: ui.bidPanelExpandedMobile
+  };
+  store = setActiveProfile(keepBrowserKeys(nextStore, store), profile.id);
+  state = getCareer(store, profile, state?.simDateStr || DEFAULT_SIM_DATE);
+  applyToday(state);
+  saveStore(store);
+  roster = buildRoster();
+  ui.networkFilters = preserved.networkFilters;
+  ui.bidPanelExpandedMobile = preserved.bidPanelExpandedMobile;
+  const currentLeg = preserved.activeLeg
+    ? roster.pairings.flatMap((p) => p.legs).find((l) => l.legId === preserved.activeLeg.legId)
+    : null;
+  // Keep the selected leg itself (even if a date change on the other device
+  // rebuilt the roster without it); only move if that leg is now logged.
+  if (preserved.activeLeg && !(state.completedLegIds || []).includes(preserved.activeLeg.legId)) {
+    ui.activeLeg = currentLeg ? { ...currentLeg } : preserved.activeLeg;
+    ui.activeRotation = (currentLeg && findRotationById(currentLeg.rotationId, currentLeg.dateStr)) || preserved.activeRotation;
+    ui.pulledSimBrief = preserved.pulledSimBrief;
+    ui.overrideTailReg = preserved.overrideTailReg;
+    ui.dispatchDateOverride = preserved.dispatchDateOverride;
+    ui.extraFuelKg = preserved.extraFuelKg;
+    ui.opsDelayMin = preserved.opsDelayMin;
+  } else {
+    const nextLeg = findFirstPendingLeg();
+    if (nextLeg) setActiveLeg(nextLeg);
+  }
+  if (preserved.selectedPairingId && roster.pairings.some((p) => p.id === preserved.selectedPairingId)) {
+    ui.selectedPairingId = preserved.selectedPairingId;
+  }
+  renderCurrentTab();
+}
+
 async function adoptStore(nextStore, { persist = true } = {}) {
   const known = new Set(profileList.map((p) => p.id));
   let activeId = nextStore.activeProfileId;
@@ -3458,8 +3467,8 @@ async function syncCareerFromServer() {
     const resp = await fetch(`${getBridgeBaseUrl()}/api/career`);
     if (!resp.ok) return;
     const rev = resp.headers.get('x-dispatchx-career-rev');
-    const revChanged = Boolean(rev && careerRev && rev !== careerRev);
-    if (rev) careerRev = rev;
+    const revChanged = Boolean(rev && careerSync.getRev() && rev !== careerSync.getRev());
+    if (rev) careerSync.setRev(rev);
     const data = await resp.json();
     if (data.exists && data.state) {
       let remote = null;
@@ -3471,8 +3480,9 @@ async function syncCareerFromServer() {
       // Adopt the server copy when it has at least as many flights, or when its
       // revision moved on while this device was away/asleep and we hold no
       // finished flight of our own that the server copy lacks.
-      if (remote && (countLogbook(remote) >= countLogbook(store) || (revChanged && !pendingPirepApplies.length))) {
-        await adoptStore(remote, { persist: false });
+      if (remote && (countLogbook(remote) >= countLogbook(store) || (revChanged && !careerSync.pendingCount()))) {
+        await adoptCareerOnly(remote);
+        careerSync.noteExternalReload();
       } else {
         persistState('initial career sync');
       }
