@@ -29,7 +29,7 @@ function defectRow(d, ctx) {
       <td><strong>${esc(d.title)}</strong>${d.repeat ? ' <span class="badge badge-warn">REPEAT</span>' : ''}
         <div class="muted mono">ATA ${esc(d.ata)} · ${esc(d.system)} · raised ${esc(d.openedDate)}${d.attempts ? ` · ${d.attempts} failed attempt${d.attempts === 1 ? '' : 's'}` : ''}</div></td>
       <td>${state}</td>
-      <td style="text-align:right;white-space:nowrap;">${actions.join(' ')}</td>
+      <td class="u-text-right u-nowrap">${actions.join(' ')}</td>
     </tr>`;
 }
 
@@ -57,7 +57,7 @@ function renderAutomatic(root, ctx) {
       <tr>
         <td><strong>${esc(d.title)}</strong>${d.repeat ? ' <span class="badge badge-warn">REPEAT</span>' : ''}
           <div class="muted mono">ATA ${esc(d.ata)} · ${esc(d.system)} · raised ${esc(d.openedDate)}${d.attempts ? ` · ${d.attempts} attempt${d.attempts === 1 ? '' : 's'}` : ''}</div>
-          ${restrictions.length ? `<div class="mono muted" style="font-size:11px;margin-top:2px;">${restrictions.map(esc).join(' · ')}</div>` : ''}</td>
+          ${restrictions.length ? `<div class="mono muted u-fs-11 u-mt-2">${restrictions.map(esc).join(' · ')}</div>` : ''}</td>
         <td>${state}</td>
       </tr>`;
   }).join('');
@@ -73,30 +73,30 @@ function renderAutomatic(root, ctx) {
   if (fx.maxFlightLevel) impacts.push(`Max FL${fx.maxFlightLevel}`);
 
   root.innerHTML = `
-    <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
+    <div class="card-header u-mb-10 u-pb-10">
       <div>
         <h3 class="card-title">Maintenance Control · ${esc(ac.reg)}</h3>
         <div class="muted">Automatic engineering — no action required from the pilot</div>
       </div>
       <span class="badge ${badgeClass}">${badgeText}</span>
     </div>
-    ${ac.aogUntilDate && ev.status === 'AOG' ? `<div class="badge badge-danger" style="width:100%;padding:6px 10px;margin-bottom:10px;">Awaiting parts until ${esc(ac.aogUntilDate)}${ctx.noReplacement ? ' — no serviceable aircraft at this station.' : '.'}</div>` : ''}
-    ${ctx.noReplacement ? '<div class="badge badge-danger" style="width:100%;padding:6px 10px;margin-bottom:10px;">No serviceable aircraft at this station. Maintenance Control cannot release this tail before the flight.</div>' : ''}
+    ${ac.aogUntilDate && ev.status === 'AOG' ? `<div class="badge badge-danger u-w-full u-pad-6-10 u-mb-10">Awaiting parts until ${esc(ac.aogUntilDate)}${ctx.noReplacement ? ' — no serviceable aircraft at this station.' : '.'}</div>` : ''}
+    ${ctx.noReplacement ? '<div class="badge badge-danger u-w-full u-pad-6-10 u-mb-10">No serviceable aircraft at this station. Maintenance Control cannot release this tail before the flight.</div>' : ''}
     ${ev.defects.length === 0
       ? `<div class="muted">No open tech log items on ${esc(ac.reg)}.${ac.watch?.length ? ` ${ac.watch.length} recently rectified item${ac.watch.length === 1 ? '' : 's'} on watch.` : ''}</div>`
       : `<table class="data-table"><tbody>${rows}</tbody></table>`}
     ${impacts.length || fx.restrictions.length ? `
-      <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);font-size:12px;">
+      <div class="u-mt-10 u-pad-10-12 u-boxed u-radius-8 u-bg-alt u-fs-12">
         <strong>Operational impact of deferred defects</strong>
-        ${impacts.length ? `<div class="mono" style="margin-top:4px;">${impacts.map(esc).join(' · ')}</div>` : ''}
-        <ul style="margin:6px 0 0 16px;padding:0;">${fx.restrictions.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+        ${impacts.length ? `<div class="mono u-mt-4">${impacts.map(esc).join(' · ')}</div>` : ''}
+        <ul class="u-list">${fx.restrictions.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
       </div>` : ''}
-    ${ev.techDelayMin ? `<div class="muted mono" style="margin-top:8px;">Technical delay added by engineering: +${ev.techDelayMin} min.</div>` : ''}
-    ${ev.release ? `<div class="mono muted" style="margin-top:8px;">Released by ${esc(ev.release.signedBy)} · ${esc(ev.release.signedDate)}</div>` : ''}
+    ${ev.techDelayMin ? `<div class="muted mono u-mt-8">Technical delay added by engineering: +${ev.techDelayMin} min.</div>` : ''}
+    ${ev.release ? `<div class="mono muted u-mt-8">Released by ${esc(ev.release.signedBy)} · ${esc(ev.release.signedDate)}</div>` : ''}
     ${messages.length ? `
-      <div style="margin-top:12px;">
+      <div class="u-mt-12">
         <span class="field-label">Recent Maintenance Control messages</span>
-        <ul class="mono muted" style="margin:4px 0 0 16px;padding:0;font-size:12px;">
+        <ul class="mono muted u-list-4 u-fs-12">
           ${messages.map((m) => `<li>${esc(m.dateStr)} — ${esc(m.title)}</li>`).join('')}
         </ul>
       </div>` : ''}`;
@@ -126,20 +126,20 @@ export function renderMaintenancePanel(root, ctx) {
   } else {
     body = `
       <table class="data-table"><tbody>${ev.defects.map((d) => defectRow(d, ctx)).join('')}</tbody></table>
-      ${ev.blockers.length ? `<div class="badge badge-danger" style="width:100%;padding:6px 10px;margin-top:10px;">${ev.blockers.map((b) => esc(b.reason)).join(' ')} Select another tail or have an engineer rectify it.</div>` : ''}
+      ${ev.blockers.length ? `<div class="badge badge-danger u-w-full u-pad-6-10 u-mt-10">${ev.blockers.map((b) => esc(b.reason)).join(' ')} Select another tail or have an engineer rectify it.</div>` : ''}
       ${impacts.length || fx.restrictions.length ? `
-        <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);font-size:12px;">
+        <div class="u-mt-10 u-pad-10-12 u-boxed u-radius-8 u-bg-alt u-fs-12">
           <strong>Operational impact of deferred defects</strong>
-          ${impacts.length ? `<div class="mono" style="margin-top:4px;">${impacts.map(esc).join(' · ')}</div>` : ''}
-          <ul style="margin:6px 0 0 16px;padding:0;">${fx.restrictions.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+          ${impacts.length ? `<div class="mono u-mt-4">${impacts.map(esc).join(' · ')}</div>` : ''}
+          <ul class="u-list">${fx.restrictions.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
         </div>` : ''}
-      ${ev.techDelayMin ? `<div class="muted mono" style="margin-top:8px;">Engineering time on this aircraft: +${ev.techDelayMin} min technical delay to departure.</div>` : ''}`;
+      ${ev.techDelayMin ? `<div class="muted mono u-mt-8">Engineering time on this aircraft: +${ev.techDelayMin} min technical delay to departure.</div>` : ''}`;
   }
 
   const release = ev.release;
   const canSign = ev.status === 'RELEASE_REQUIRED';
   const footer = `
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;">
+    <div class="u-flex u-flex-wrap u-gap-8 u-items-center u-mt-12">
       ${canSign ? '<button type="button" id="mx-sign" class="btn btn-primary">Sign Maintenance Release</button>' : ''}
       ${release ? `<span class="mono muted">Released by ${esc(release.signedBy)} · ${esc(release.signedDate)}</span>` : ''}
       ${ev.status === 'ACTION_REQUIRED' ? '<span class="muted">Rectify or defer every open item to get a maintenance release.</span>' : ''}
@@ -147,7 +147,7 @@ export function renderMaintenancePanel(root, ctx) {
 
   const log = (ac.techLog || []).slice(0, 4);
   root.innerHTML = `
-    <div class="card-header" style="margin-bottom:10px;padding-bottom:10px;">
+    <div class="card-header u-mb-10 u-pb-10">
       <div>
         <h3 class="card-title">Tech Log · ${esc(ac.reg)}</h3>
         <div class="muted">Defects, deferrals and maintenance release</div>
@@ -156,7 +156,7 @@ export function renderMaintenancePanel(root, ctx) {
     </div>
     ${body}
     ${footer}
-    ${log.length ? `<ul class="mono muted" style="margin:12px 0 0 16px;padding:0;font-size:12px;">${log.map((l) => `<li>${esc(l.date)} — ${esc(l.text)}</li>`).join('')}</ul>` : ''}`;
+    ${log.length ? `<ul class="mono muted u-list-12 u-fs-12">${log.map((l) => `<li>${esc(l.date)} — ${esc(l.text)}</li>`).join('')}</ul>` : ''}`;
 
   root.querySelectorAll('[data-mx-fix]').forEach((b) => b.addEventListener('click', () => ctx.onFix(b.dataset.mxFix)));
   root.querySelectorAll('[data-mx-defer]').forEach((b) => b.addEventListener('click', () => ctx.onDefer(b.dataset.mxDefer)));

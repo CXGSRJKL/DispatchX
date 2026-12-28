@@ -48,7 +48,7 @@ export function renderFdmEvents(fdm) {
   // Missed rules that cost a point are among the events already.
   const noise = renderNoiseChecks((Array.isArray(fdm?.noise) ? fdm.noise : []).filter((c) => !(c.scored && c.result === 'MISSED')));
   if (events.length === 0) {
-    return `<div class="mono muted" style="font-size:11px;margin-top:6px;">No flight-data events. Clean flight.</div>${noise}`;
+    return `<div class="mono muted u-fs-11 u-mt-6">No flight-data events. Clean flight.</div>${noise}`;
   }
   const rows = events.map((e) => {
     const badge = e.status === 'VALID' ? (LEVEL_BADGE[e.level] || 'badge-neutral') : 'badge-neutral';
@@ -60,14 +60,14 @@ export function renderFdmEvents(fdm) {
       Number.isFinite(Number(e.aglFt)) && e.aglFt > 0 ? `${e.aglFt} ft AGL` : ''
     ].filter(Boolean).join(' · ');
     return `
-      <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
-        <span class="badge ${badge} mono" style="min-width:74px;text-align:center;">${esc(status)}</span>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:12px;"><strong>${esc(e.label)}</strong>${Number(e.points) > 0 ? ` <span class="mono muted">+${esc(e.points)} pts</span>` : ''}</div>
-          <div class="mono muted" style="font-size:11px;">${esc(detail)}</div>
+      <div class="u-flex u-items-center u-gap-10 u-mt-6">
+        <span class="badge ${badge} mono u-minw-74 u-text-center">${esc(status)}</span>
+        <div class="u-flex-1 u-minw-0">
+          <div class="u-fs-12"><strong>${esc(e.label)}</strong>${Number(e.points) > 0 ? ` <span class="mono muted">+${esc(e.points)} pts</span>` : ''}</div>
+          <div class="mono muted u-fs-11">${esc(detail)}</div>
         </div>
         <span class="muted">${e.trace ? fdmSparkline(e.trace, e.limit) : ''}</span>
       </div>`;
   }).join('');
-  return `<div style="margin-top:6px;">${rows}</div>${noise}`;
+  return `<div class="u-mt-6">${rows}</div>${noise}`;
 }

@@ -1,9 +1,33 @@
 /* Cathay CrewLink // Flight Dispatch Design System */
 
 :root {
+  color-scheme: light;
+  /* Tokens: see DESIGN.md. Fluent 2 spacing ramp; colours meet WCAG AA. */
+  --space-0: 0;
+  --space-20: 2px;
+  --space-40: 4px;
+  --space-60: 6px;
+  --space-80: 8px;
+  --space-100: 10px;
+  --space-120: 12px;
+  --space-160: 16px;
+  --space-200: 20px;
+  --space-240: 24px;
+  --space-280: 28px;
+  --space-320: 32px;
+  --space-400: 40px;
+  --space-480: 48px;
+  --space-560: 56px;
+  --rail-width: 76px;
+  --panel-width: 440px;
+  --panel-width-wide: 920px;
+  --topbar-h: 64px;
   --bg: #f4f6f5;
   --surface: #ffffff;
   --surface-alt: #eef2f0;
+  --surface-raised: #ffffff;
+  --header-bg: rgba(255, 255, 255, 0.96);
+  --map-chip-bg: #ffffff;
   --border: #d5deda;
   --border-strong: #b6c4be;
   --text: #111c1b;
@@ -12,29 +36,36 @@
   --jade-hover: #005150;
   --jade-soft: #e6f2f1;
   --jade-text: #005352;
-  --gold: #a68246;
+  --gold: #86681d;
   --gold-soft: #f7f2e8;
   --success: #16794c;
   --success-soft: #e7f6ee;
-  --warn: #b4690e;
+  --warn: #97560a;
   --warn-soft: #fdf3e3;
   --danger: #b42318;
   --danger-soft: #feeceb;
+  --map-line: #006564;
+  --map-line-planned: #005352;
   --shadow-sm: 0 1px 2px rgba(17, 28, 27, 0.05);
   --shadow-md: 0 6px 20px rgba(17, 28, 27, 0.08);
+  --shadow-map-chip: 0 1px 4px rgba(0, 0, 0, 0.35);
   --radius: 10px;
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0e1414;
   --surface: #151e1e;
   --surface-alt: #1b2625;
+  --surface-raised: #151e1e;
+  --header-bg: rgba(21, 30, 30, 0.96);
+  --map-chip-bg: #151e1e;
   --border: #263533;
   --border-strong: #374b49;
   --text: #e9f0ef;
   --muted: #98aba8;
-  --jade: #0f8a88;
-  --jade-hover: #14a19e;
+  --jade: #0a7371;
+  --jade-hover: #0d8380;
   --jade-soft: #142b2a;
   --jade-text: #65cfcd;
   --gold: #cca768;
@@ -45,6 +76,8 @@
   --warn-soft: #2e2212;
   --danger: #f0655a;
   --danger-soft: #311716;
+  --map-line: #4fd1c5;
+  --map-line-planned: #65cfcd;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 10px 26px rgba(0, 0, 0, 0.45);
 }
@@ -56,6 +89,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  height: 100%;
+  overflow: hidden;
   background-color: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -224,13 +259,10 @@ html, body {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 743px) {
+  /* Below the narrowest supported width (744px, iPad portrait): in-panel grids stack. */
   .grid-3, .grid-4 {
     grid-template-columns: 1fr;
-  }
-  .topbar-inner, .container {
-    padding-left: 12px;
-    padding-right: 12px;
   }
 }
 
@@ -619,4 +651,1125 @@ table.data-table tr:last-child td {
   .acars-telemetry-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* === Stage 1 map shell (DESIGN.md): map fills the window, rail + one sidebar panel === */
+
+.app-shell {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+#map {
+  position: absolute;
+  inset: 0;
+  background: var(--surface-alt);
+}
+
+#map canvas {
+  outline: none;
+}
+
+.map-error {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--space-80));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  max-width: min(560px, calc(100vw - var(--space-320)));
+  padding: var(--space-80) var(--space-120);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Icon rail (the old .nav-tab buttons keep their ids/data-tab/handlers) */
+.rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--rail-width);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-40);
+  padding: var(--space-80) var(--space-40) var(--space-120);
+  background: var(--surface-raised);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.rail-btn,
+.nav-tab.rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-40);
+  width: 100%;
+  min-height: var(--space-560);
+  padding: var(--space-100) var(--space-40);
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.rail-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.rail-btn.active,
+.nav-tab.rail-btn.active {
+  background: var(--jade-soft);
+  border-bottom-color: transparent;
+  border-left-color: var(--jade);
+  color: var(--jade-text);
+}
+
+.rail-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.rail-label {
+  white-space: nowrap;
+}
+
+/* Header overlays the map; nothing in it is removed by the shell */
+.topbar {
+  position: absolute;
+  top: 0;
+  left: var(--rail-width);
+  right: 0;
+  z-index: 40;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.topbar-inner {
+  max-width: none;
+  margin: 0;
+  padding: var(--space-80) var(--space-120);
+  gap: var(--space-80);
+}
+
+.brand-text {
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-sub {
+  white-space: nowrap;
+}
+
+.pilot-bar {
+  gap: var(--space-60);
+}
+
+.status-chip,
+.badge {
+  flex: none;
+}
+
+.hdr-select {
+  width: auto;
+  font-size: 12px;
+  padding: var(--space-60) var(--space-80);
+}
+
+.hdr-select-profile {
+  max-width: 280px;
+}
+
+.hdr-select-fleet {
+  max-width: 220px;
+}
+
+.sim-date-input {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  width: 118px;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.map-follow:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
+}
+
+/* Sidebar panel over the map */
+.sidebar {
+  position: absolute;
+  left: calc(var(--rail-width) + var(--space-80));
+  top: calc(var(--topbar-h) + var(--space-80));
+  bottom: var(--space-80);
+  z-index: 45;
+  width: var(--panel-width);
+  max-width: calc(100vw - var(--rail-width) - var(--space-240));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s;
+}
+
+#app-shell[data-active-panel="roster"] .sidebar,
+#app-shell[data-active-panel="network"] .sidebar,
+#app-shell[data-active-panel="logbook"] .sidebar,
+#app-shell[data-active-panel="flights"] .sidebar,
+#app-shell[data-active-panel="fleet"] .sidebar {
+  width: var(--panel-width-wide);
+}
+
+body.panel-closed .sidebar {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-6px);
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-120);
+  padding: var(--space-120) var(--space-160) var(--space-80);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.panel-subtitle {
+  margin: var(--space-20) 0 0;
+}
+
+.panel-close-btn {
+  flex: none;
+}
+
+.sidebar .panel-content,
+.container.panel-content {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-120) var(--space-120) var(--space-320);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Map chrome: opaque chips, never bare text on tiles */
+.map-toolbar {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--space-80));
+  right: var(--space-80);
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: var(--space-60);
+  padding: var(--space-60);
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.map-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-60);
+  padding: 0 var(--space-40);
+  min-height: 28px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-follow input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--jade);
+}
+
+.map-zoom-btn {
+  width: 32px;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.map-status {
+  position: absolute;
+  left: calc(var(--rail-width) + var(--space-80));
+  bottom: var(--space-80);
+  z-index: 44;
+  max-width: min(480px, calc(100vw - var(--space-320)));
+  padding: var(--space-60) var(--space-100);
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-attribution {
+  position: absolute;
+  right: var(--space-80);
+  bottom: var(--space-80);
+  z-index: 48;
+  max-width: min(420px, calc(100vw - var(--space-160)));
+}
+
+.maplibregl-ctrl-attrib {
+  background: var(--map-chip-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-map-chip);
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--jade-text);
+}
+
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-top-right,
+.maplibregl-ctrl-top-left,
+.maplibregl-ctrl-bottom-left {
+  pointer-events: none;
+}
+
+.maplibregl-popup-content {
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 10px 12px;
+}
+
+.maplibregl-popup-content .muted {
+  color: var(--muted);
+}
+
+/* Airport + aircraft markers (colour never carries meaning alone: text labels do).
+   Airport labels are square boxes (no pills) with a pinpoint dot at the exact
+   airport, where the route line ends. */
+.map-marker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+}
+
+.map-marker-box {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--map-chip-bg);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--jade);
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.map-marker--arr .map-marker-box {
+  border-left-color: var(--gold);
+}
+
+.map-marker--altn .map-marker-box {
+  border-left-color: var(--warn);
+}
+
+.map-marker--hub .map-marker-box {
+  border-left-color: var(--muted);
+}
+
+.map-marker-pin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--jade);
+  border: 2px solid var(--map-chip-bg);
+  box-shadow: var(--shadow-map-chip);
+  flex: none;
+}
+
+.map-marker--arr .map-marker-pin {
+  background: var(--gold);
+}
+
+.map-marker--altn .map-marker-pin {
+  background: var(--warn);
+}
+
+/* Alternate box sits east of its pin so it doesn't collide with a nearby arrival (e.g. SIN vs KUL). */
+.map-marker--altn {
+  align-items: flex-start;
+}
+
+.map-marker--altn .map-marker-pin {
+  margin-left: 5px;
+}
+
+.map-marker--hub .map-marker-pin {
+  background: var(--muted);
+}
+
+/* Roster leg numbers: square boxes, not pills/circles. */
+.roster-box {
+  min-width: 26px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--map-chip-bg);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-map-chip);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.roster-box.is-next {
+  background: var(--jade);
+  border-color: var(--jade);
+  color: #ffffff;
+}
+
+.roster-box.is-logged {
+  opacity: 0.75;
+}
+
+.roster-box.is-dispatch {
+  outline: 2px dashed var(--gold);
+  outline-offset: 2px;
+}
+
+.aircraft-marker {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.aircraft-glyph {
+  width: 28px;
+  height: 28px;
+  display: block;
+  color: var(--jade);
+  filter: drop-shadow(0 0 2px var(--map-chip-bg)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.aircraft-glyph svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.aircraft-marker.is-stale .aircraft-glyph {
+  color: var(--muted);
+}
+
+.aircraft-stale-badge {
+  display: none;
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--map-chip-bg);
+  border: 1px dashed var(--border-strong);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aircraft-marker.is-stale .aircraft-stale-badge {
+  display: block;
+}
+
+.aircraft-marker.is-stale::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 2px dashed var(--muted);
+  border-radius: 50%;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
+}
+
+/* Tablet: panel/ wide panel capped beside the rail */
+@media (max-width: 1024px) {
+  .sidebar {
+    max-width: calc(100vw - var(--rail-width) - var(--space-160));
+  }
+
+  #app-shell[data-active-panel="roster"] .sidebar,
+  #app-shell[data-active-panel="network"] .sidebar,
+  #app-shell[data-active-panel="logbook"] .sidebar,
+  #app-shell[data-active-panel="flights"] .sidebar,
+  #app-shell[data-active-panel="fleet"] .sidebar {
+    width: min(var(--panel-width-wide), calc(100vw - var(--rail-width) - var(--space-160)));
+  }
+
+  .brand-sub {
+    display: none;
+  }
+}
+/* === Stage 2 devices: desktop browser + iPad (portrait/landscape), narrowest 744px. No phone layout. === */
+
+/* Header: two rows total on desktop at 1440px (brand beside a wrapping pilot bar), still nothing removed. */
+.topbar-inner {
+  flex-wrap: nowrap;
+  align-items: center;
+  padding-top: calc(var(--space-80) + env(safe-area-inset-top, 0px));
+  padding-right: calc(var(--space-120) + env(safe-area-inset-right, 0px));
+}
+
+.brand {
+  flex: none;
+}
+
+.pilot-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.topbar .status-chip,
+.topbar .badge {
+  padding: var(--space-40) var(--space-80);
+  font-size: 11px;
+}
+
+.brand-title {
+  font-size: 14px;
+}
+
+.brand-sub {
+  font-size: 11px;
+}
+
+.hdr-select {
+  font-size: 11px;
+  padding: var(--space-40) var(--space-60);
+}
+
+.hdr-select-profile {
+  max-width: 240px;
+}
+
+.hdr-select-fleet {
+  max-width: 200px;
+}
+
+.rail {
+  padding-left: calc(var(--space-40) + env(safe-area-inset-left, 0px));
+  padding-top: calc(var(--space-80) + env(safe-area-inset-top, 0px));
+}
+
+.sidebar {
+  left: calc(var(--rail-width) + var(--space-80) + env(safe-area-inset-left, 0px));
+}
+
+.map-toolbar {
+  top: calc(var(--topbar-h) + var(--space-80) + env(safe-area-inset-top, 0px));
+  right: calc(var(--space-80) + env(safe-area-inset-right, 0px));
+  flex-wrap: wrap;
+  max-width: min(560px, calc(100vw - var(--rail-width) - var(--space-240)));
+}
+
+.map-status {
+  left: calc(var(--rail-width) + var(--space-80) + env(safe-area-inset-left, 0px));
+  bottom: calc(var(--space-80) + env(safe-area-inset-bottom, 0px));
+}
+
+.map-attribution {
+  right: calc(var(--space-80) + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--space-80) + env(safe-area-inset-bottom, 0px));
+}
+
+.app-shell {
+  width: 100dvw;
+  height: 100dvh;
+}
+
+/* Narrower desktop/iPad-landscape: header reflows under the brand row instead of squeezing. */
+@media (max-width: 1024px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+    row-gap: var(--space-40);
+  }
+
+  .brand {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .pilot-bar {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  /* Keep map controls in the visible map strip beside the panel at iPad widths. */
+  .map-toolbar {
+    width: 184px;
+    max-width: calc(100vw - var(--rail-width) - var(--space-160));
+  }
+
+  .map-toolbar .map-follow {
+    flex: 1 1 auto;
+  }
+}
+
+/* Touch targets (iPad incl. landscape, touchscreen laptops): at least 44px, nothing needs hover. */
+@media (pointer: coarse) {
+  .btn,
+  .btn-sm,
+  .hdr-theme-btn,
+  .panel-close-btn {
+    min-height: 44px;
+  }
+
+  .chip-toggle {
+    min-height: 44px;
+    padding: var(--space-80) var(--space-120);
+  }
+
+  .input,
+  .select,
+  .textarea {
+    min-height: 44px;
+  }
+
+  button.status-chip {
+    min-height: 44px;
+  }
+
+  .map-follow {
+    min-height: 44px;
+  }
+
+  .map-follow input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .map-zoom-btn {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .pairing-tile {
+    min-height: 44px;
+  }
+}
+
+/* iPad widths: table action buttons stack instead of forcing sideways scroll. */
+@media (max-width: 1180px) {
+  .panel-content table.data-table {
+    font-size: 12px;
+  }
+
+  .panel-content table.data-table th,
+  .panel-content table.data-table td {
+    padding: var(--space-60);
+  }
+
+  .panel-content table.data-table td .btn {
+    display: block;
+    width: 100%;
+    margin: var(--space-20) 0;
+    white-space: normal;
+  }
+}
+
+/* === Stage 3 utilities: token-based replacements for former inline styles.
+   Every declaration is !important so they beat any component selector
+   (table.data-table th, .status-chip.jade, .progress-fill.warn, ...)
+   exactly as the inline styles they replace did. Never put a display
+   utility on the same element as .hidden (both !important; last wins). === */
+.u-flex {
+  display: flex !important;
+}
+.u-grid {
+  display: grid !important;
+}
+.u-block {
+  display: block !important;
+}
+.u-inline-flex {
+  display: inline-flex !important;
+}
+.u-inline-block {
+  display: inline-block !important;
+}
+.u-flex-wrap {
+  flex-wrap: wrap !important;
+}
+.u-items-center {
+  align-items: center !important;
+}
+.u-items-start {
+  align-items: flex-start !important;
+}
+.u-items-end {
+  align-items: flex-end !important;
+}
+.u-justify-between {
+  justify-content: space-between !important;
+}
+.u-justify-center {
+  justify-content: center !important;
+}
+.u-justify-end {
+  justify-content: flex-end !important;
+}
+.u-justify-start {
+  justify-content: flex-start !important;
+}
+.u-w-full {
+  width: 100% !important;
+}
+.u-w-auto {
+  width: auto !important;
+}
+.u-maxw-full {
+  max-width: 100% !important;
+}
+.u-text-right {
+  text-align: right !important;
+}
+.u-text-center {
+  text-align: center !important;
+}
+.u-text-left {
+  text-align: left !important;
+}
+.u-nowrap {
+  white-space: nowrap !important;
+}
+.u-ws-normal {
+  white-space: normal !important;
+}
+.u-ws-prewrap {
+  white-space: pre-wrap !important;
+}
+.u-ws-preline {
+  white-space: pre-line !important;
+}
+.u-fw-600 {
+  font-weight: 600 !important;
+}
+.u-fw-700 {
+  font-weight: 700 !important;
+}
+.u-border-none {
+  border: none !important;
+}
+.u-bg-transparent {
+  background: transparent !important;
+}
+.u-bg-surface {
+  background: var(--surface) !important;
+}
+.u-bg-alt {
+  background: var(--surface-alt) !important;
+}
+.u-color-inherit {
+  color: inherit !important;
+}
+.u-text-jade {
+  color: var(--jade-text) !important;
+}
+.u-text-warn {
+  color: var(--warn) !important;
+}
+.u-text-danger {
+  color: var(--danger) !important;
+}
+.u-text-success {
+  color: var(--success) !important;
+}
+.u-color-muted {
+  color: var(--muted) !important;
+}
+.u-cursor-pointer {
+  cursor: pointer !important;
+}
+.u-boxed {
+  border: 1px solid var(--border) !important;
+}
+.u-radius-8 {
+  border-radius: 8px !important;
+}
+.u-border-top {
+  border-top: 1px solid var(--border) !important;
+}
+.u-border-left-3 {
+  border-left: 3px solid var(--border) !important;
+}
+.u-border-left-gold-4 {
+  border-left: 4px solid var(--gold) !important;
+}
+.u-border-left-danger-4 {
+  border-left: 4px solid var(--danger) !important;
+}
+.u-uppercase {
+  text-transform: uppercase !important;
+}
+.u-ls-002 {
+  letter-spacing: 0.02em !important;
+}
+.u-break-word {
+  word-break: break-word !important;
+}
+.u-overflow-wrap-anywhere {
+  overflow-wrap: anywhere !important;
+}
+.u-flex-1 {
+  flex: 1 !important;
+}
+.u-flex-none {
+  flex: none !important;
+}
+.u-minw-0 {
+  min-width: 0 !important;
+}
+.u-minw-74 {
+  min-width: 74px !important;
+}
+.u-minw-210 {
+  min-width: 210px !important;
+}
+.u-h-6 {
+  height: 6px !important;
+}
+.u-h-8 {
+  height: 8px !important;
+}
+.u-p-0 {
+  padding: 0 !important;
+}
+.u-pad-6-10 {
+  padding: 6px 10px !important;
+}
+.u-pad-8-10 {
+  padding: 8px 10px !important;
+}
+.u-pad-8-12 {
+  padding: 8px 12px !important;
+}
+.u-pad-10-12 {
+  padding: 10px 12px !important;
+}
+.u-pad-5-8 {
+  padding: 5px 8px !important;
+}
+.u-pad-6-8 {
+  padding: 6px 8px !important;
+}
+.u-pad-12-0 {
+  padding: 12px 0 !important;
+}
+.u-pad-8-0 {
+  padding: 8px 0 !important;
+}
+.u-pl-18 {
+  padding-left: 18px !important;
+}
+.u-pt-8 {
+  padding-top: 8px !important;
+}
+.u-pb-10 {
+  padding-bottom: 10px !important;
+}
+.u-my-10 {
+  margin: 10px 0 !important;
+}
+.u-m-0 {
+  margin: 0 !important;
+}
+.u-m-8-0-0 {
+  margin: 8px 0 0 !important;
+}
+.u-m-6-0-0 {
+  margin: 6px 0 0 !important;
+}
+.u-m-6-0-2 {
+  margin: 6px 0 2px !important;
+}
+.u-list {
+  margin: 6px 0 0 16px !important;
+  padding: 0 !important;
+}
+.u-list-flush {
+  margin: 0 0 10px 16px !important;
+  padding: 0 !important;
+}
+.u-list-4 {
+  margin: 4px 0 0 16px !important;
+  padding: 0 !important;
+}
+.u-list-12 {
+  margin: 12px 0 0 16px !important;
+  padding: 0 !important;
+}
+.u-gap-2 {
+  gap: var(--space-20) !important;
+}
+.u-gap-4 {
+  gap: var(--space-40) !important;
+}
+.u-gap-5 {
+  gap: 5px !important;
+}
+.u-gap-6 {
+  gap: var(--space-60) !important;
+}
+.u-gap-8 {
+  gap: var(--space-80) !important;
+}
+.u-gap-10 {
+  gap: var(--space-100) !important;
+}
+.u-gap-12 {
+  gap: var(--space-120) !important;
+}
+.u-gap-14 {
+  gap: 14px !important;
+}
+.u-gap-16 {
+  gap: var(--space-160) !important;
+}
+.u-gap-20 {
+  gap: var(--space-200) !important;
+}
+.u-gap-24 {
+  gap: var(--space-240) !important;
+}
+.u-mt-0 {
+  margin-top: 0 !important;
+}
+.u-mt-2 {
+  margin-top: var(--space-20) !important;
+}
+.u-mt-3 {
+  margin-top: 3px !important;
+}
+.u-mt-4 {
+  margin-top: var(--space-40) !important;
+}
+.u-mt-6 {
+  margin-top: var(--space-60) !important;
+}
+.u-mt-8 {
+  margin-top: var(--space-80) !important;
+}
+.u-mt-10 {
+  margin-top: var(--space-100) !important;
+}
+.u-mt-12 {
+  margin-top: var(--space-120) !important;
+}
+.u-mt-14 {
+  margin-top: 14px !important;
+}
+.u-mt-16 {
+  margin-top: var(--space-160) !important;
+}
+.u-mt-20 {
+  margin-top: var(--space-200) !important;
+}
+.u-mb-0 {
+  margin-bottom: 0 !important;
+}
+.u-mb-2 {
+  margin-bottom: var(--space-20) !important;
+}
+.u-mb-4 {
+  margin-bottom: var(--space-40) !important;
+}
+.u-mb-6 {
+  margin-bottom: var(--space-60) !important;
+}
+.u-mb-8 {
+  margin-bottom: var(--space-80) !important;
+}
+.u-mb-10 {
+  margin-bottom: var(--space-100) !important;
+}
+.u-mb-12 {
+  margin-bottom: var(--space-120) !important;
+}
+.u-mb-14 {
+  margin-bottom: 14px !important;
+}
+.u-mb-16 {
+  margin-bottom: var(--space-160) !important;
+}
+.u-mb-20 {
+  margin-bottom: var(--space-200) !important;
+}
+.u-ml-4 {
+  margin-left: var(--space-40) !important;
+}
+.u-ml-6 {
+  margin-left: var(--space-60) !important;
+}
+.u-ml-8 {
+  margin-left: var(--space-80) !important;
+}
+.u-mr-8 {
+  margin-right: var(--space-80) !important;
+}
+.u-fs-11 {
+  font-size: 11px !important;
+}
+.u-fs-12 {
+  font-size: 12px !important;
+}
+.u-fs-13 {
+  font-size: 13px !important;
+}
+.u-fs-14 {
+  font-size: 14px !important;
+}
+.u-fs-15 {
+  font-size: 15px !important;
+}
+.u-fs-20 {
+  font-size: 20px !important;
+}
+.u-p-8 {
+  padding: var(--space-80) !important;
+}
+.u-p-10 {
+  padding: var(--space-100) !important;
+}
+.u-p-12 {
+  padding: var(--space-120) !important;
+}
+.u-btn-reset {
+  border: none !important;
+  background: transparent !important;
+  color: inherit !important;
+  cursor: pointer !important;
+  font-weight: 700 !important;
+}
+.u-w-60 {
+  width: 60px !important;
+}
+.u-w-70 {
+  width: 70px !important;
+}
+.u-maxw-320 {
+  max-width: 320px !important;
+}
+.u-ellipsis {
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.u-h-10 {
+  height: 10px !important;
+}
+.u-grid-span-all {
+  grid-column: 1 / -1 !important;
+}
+.u-maxh-260 {
+  max-height: 260px !important;
+}
+.u-maxh-380 {
+  max-height: 380px !important;
+}
+.u-overflow-auto {
+  overflow: auto !important;
+}
+.u-align-content-start {
+  align-content: start !important;
+}
+.u-pt-10 {
+  padding-top: var(--space-100) !important;
+}
+.u-pt-12 {
+  padding-top: var(--space-120) !important;
+}
+.u-m-10-0-0 {
+  margin: 10px 0 0 !important;
+}
+.u-boxsizing {
+  box-sizing: border-box !important;
 }

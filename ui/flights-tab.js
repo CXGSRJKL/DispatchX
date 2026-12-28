@@ -75,27 +75,27 @@ function statusCard() {
       ${view.statusError ? `<span class="muted">${esc(view.statusError)}</span>` : ''}`;
   }
   return `
-    <div class="card" style="margin-bottom:16px;">
+    <div class="card u-mb-16">
       <div class="card-header">
         <div>
           <h2 class="card-title">Real-World Flight Search</h2>
           <div class="muted">Browse real airline route networks, then turn any airline into a playable profile.</div>
         </div>
       </div>
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">${body}</div>
-      <p class="muted" style="margin:10px 0 0;font-size:12px;">
+      <div class="u-flex u-flex-wrap u-items-center u-gap-10">${body}</div>
+      <p class="muted u-m-10-0-0 u-fs-12">
         Source: <a href="https://openflights.org/data" target="_blank" rel="noopener noreferrer">OpenFlights</a> (Open Database License), downloaded to this PC only when you click the button.
         The dataset has no timetables or flight numbers and dates from 2017, so schedules, fares and tail numbers in generated profiles are simulated; the route network and aircraft types are real.
       </p>
-      ${view.message ? `<div class="badge badge-neutral" style="margin-top:8px;">${esc(view.message)}</div>` : ''}
+      ${view.message ? `<div class="badge badge-neutral u-mt-8">${esc(view.message)}</div>` : ''}
     </div>`;
 }
 
 function searchCard() {
   const disabled = !view.status?.available;
   const airlineRows = view.airlines.map((a) => `
-    <button type="button" class="pairing-tile ${view.selected?.id === a.id ? 'selected' : ''}" data-flights-pick-airline="${esc(a.id)}" style="text-align:left;">
-      <div style="font-weight:700;">${esc(a.name)}</div>
+    <button type="button" class="pairing-tile u-text-left ${view.selected?.id === a.id ? 'selected' : ''}" data-flights-pick-airline="${esc(a.id)}">
+      <div class="u-fw-700">${esc(a.name)}</div>
       <div class="muted mono">${esc(a.iata || '--')} / ${esc(a.icao || '---')} · ${esc(a.country)} · ${a.routeCount.toLocaleString()} routes</div>
     </button>`).join('');
 
@@ -111,34 +111,34 @@ function searchCard() {
       </tr>`).join(''));
 
   return `
-    <div class="card" style="margin-bottom:16px;">
-      <div class="grid-2" style="gap:14px;align-items:start;">
+    <div class="card u-mb-16">
+      <div class="grid-2 u-gap-14 u-items-start">
         <div>
           <label for="flights-airline-q" class="field-label">1 · Find an airline</label>
-          <form id="flights-airline-form" style="display:flex;gap:6px;margin-bottom:8px;">
+          <form class="u-flex u-gap-6 u-mb-8" id="flights-airline-form">
             <input id="flights-airline-q" type="search" class="input" placeholder="e.g. Cathay, BA, Lufthansa" value="${esc(view.airlineQuery)}" ${disabled ? 'disabled' : ''} />
             <button type="submit" class="btn btn-primary" ${disabled ? 'disabled' : ''}>Search</button>
           </form>
-          <div style="display:grid;gap:6px;max-height:260px;overflow:auto;">${airlineRows || '<div class="muted">Search for an airline to see its route count.</div>'}</div>
+          <div class="u-grid u-gap-6 u-maxh-260 u-overflow-auto">${airlineRows || '<div class="muted">Search for an airline to see its route count.</div>'}</div>
         </div>
         <div>
           <span class="field-label">2 · Search routes ${view.selected ? `<span class="badge badge-jade">${esc(view.selected.name)}</span> <button type="button" class="btn btn-sm" data-flights-clear-airline>Any airline</button>` : '(all airlines)'}</span>
-          <form id="flights-route-form" class="grid-3" style="gap:8px;">
+          <form id="flights-route-form" class="grid-3 u-gap-8">
             <div><label for="flights-from" class="field-label">From (IATA)</label><input id="flights-from" class="input mono" maxlength="4" value="${esc(view.filters.from)}" placeholder="HKG" ${disabled ? 'disabled' : ''} /></div>
             <div><label for="flights-to" class="field-label">To (IATA)</label><input id="flights-to" class="input mono" maxlength="4" value="${esc(view.filters.to)}" placeholder="TPE" ${disabled ? 'disabled' : ''} /></div>
             <div><label for="flights-equip" class="field-label">Aircraft (IATA code)</label><input id="flights-equip" class="input mono" maxlength="4" value="${esc(view.filters.equipment)}" placeholder="32Q" ${disabled ? 'disabled' : ''} /></div>
-            <div style="grid-column:1 / -1;"><button type="submit" class="btn btn-primary" ${disabled ? 'disabled' : ''}>Search routes</button></div>
+            <div class="u-grid-span-all"><button type="submit" class="btn btn-primary" ${disabled ? 'disabled' : ''}>Search routes</button></div>
           </form>
         </div>
       </div>
       ${view.routes === null ? '' : `
-      <div class="table-wrap" style="margin-top:14px;max-height:380px;overflow:auto;">
+      <div class="table-wrap u-mt-14 u-maxh-380 u-overflow-auto">
         <table class="data-table">
           <thead><tr><th>Airline</th><th>From</th><th>To</th><th>Distance</th><th>Equipment</th></tr></thead>
           <tbody>${routeRows}</tbody>
         </table>
       </div>
-      <div class="muted" style="margin-top:6px;font-size:12px;">Showing up to 200 nonstop route records.</div>`}
+      <div class="muted u-mt-6 u-fs-12">Showing up to 200 nonstop route records.</div>`}
     </div>`;
 }
 
@@ -153,11 +153,11 @@ function generatorCard() {
 
   const pv = view.preview;
   const previewHtml = pv ? `
-    <div class="status-chip" style="display:block;margin-top:12px;padding:10px 12px;">
+    <div class="status-chip u-block u-mt-12 u-pad-10-12">
       <strong>${esc(pv.name)}</strong> · ${pv.rotations.length} rotations from ${esc(pv.hub)} · ${esc(pv.fleets[pv.activeFleet].name)} × ${pv.fleets[pv.activeFleet].aircraft.length}
       · FTL ${esc(pv.ftl)} · ${esc(pv.currency.code)}
-      ${info && !suggestedIds.has(pv.activeFleet) && !suggestedIds.has(g.fleetTypeId) ? '<div style="margin-top:4px;">The route data never shows this type here, so these are the airline’s destinations within its range.</div>' : ''}
-      <div class="mono muted" style="margin-top:4px;word-break:break-word;">${pv.rotations.map((r) => esc(r.dest)).join(' · ')}</div>
+      ${info && !suggestedIds.has(pv.activeFleet) && !suggestedIds.has(g.fleetTypeId) ? '<div class="u-mt-4">The route data never shows this type here, so these are the airline’s destinations within its range.</div>' : ''}
+      <div class="mono muted u-mt-4 u-break-word">${pv.rotations.map((r) => esc(r.dest)).join(' · ')}</div>
     </div>` : '';
 
   return `
@@ -168,8 +168,8 @@ function generatorCard() {
           <div class="muted">Builds airports, a synthetic fleet and rotations from the airline's real nonstop routes${info?.hubs?.length ? '' : ' — no hub data found'}.</div>
         </div>
       </div>
-      <form id="flights-generate-form" style="display:grid;gap:12px;">
-        <div class="grid-3" style="gap:10px;">
+      <form class="u-grid u-gap-12" id="flights-generate-form">
+        <div class="grid-3 u-gap-10">
           <div><label for="gen-hub" class="field-label">Hub</label><select id="gen-hub" class="select">${hubOptions}</select></div>
           <div><label for="gen-fleet" class="field-label">Aircraft type</label>
             <select id="gen-fleet" class="select">
@@ -181,9 +181,9 @@ function generatorCard() {
           <div><label for="gen-size" class="field-label">Fleet size</label><input id="gen-size" type="number" min="1" max="676" class="input mono" value="${g.fleetSize}" /></div>
           <div><label for="gen-dests" class="field-label">Max destinations</label><input id="gen-dests" type="number" min="1" max="120" class="input mono" value="${g.maxDestinations}" /></div>
           <div><label for="gen-cur" class="field-label">Currency (code · symbol · per USD)</label>
-            <div style="display:flex;gap:6px;">
-              <input id="gen-cur-code" class="input mono" maxlength="3" value="${esc(g.currencyCode)}" style="width:70px;" />
-              <input id="gen-cur-sym" class="input mono" maxlength="4" value="${esc(g.currencySymbol)}" style="width:60px;" />
+            <div class="u-flex u-gap-6">
+              <input id="gen-cur-code" class="input mono u-w-70" maxlength="3" value="${esc(g.currencyCode)}" />
+              <input id="gen-cur-sym" class="input mono u-w-60" maxlength="4" value="${esc(g.currencySymbol)}" />
               <input id="gen-cur-rate" type="number" step="0.0001" min="0.0001" class="input mono" value="${g.perUsd}" />
             </div>
           </div>
@@ -191,18 +191,18 @@ function generatorCard() {
         <div>
           <label for="gen-regs" class="field-label">Real registrations (optional)</label>
           <textarea id="gen-regs" class="input mono" rows="3" placeholder="VH-VXA, VH-VXB, VH-VXC …">${esc(g.registrations)}</textarea>
-          <div class="muted" style="font-size:12px;margin-top:4px;">For the aircraft type above, separated by spaces, commas or new lines. When filled in, these are your tails and Fleet size is ignored.</div>
+          <div class="muted u-fs-12 u-mt-4">For the aircraft type above, separated by spaces, commas or new lines. When filled in, these are your tails and Fleet size is ignored.</div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+        <label class="u-flex u-items-center u-gap-8 u-fs-13 u-cursor-pointer">
           <input id="gen-overwrite" type="checkbox" ${g.overwrite ? 'checked' : ''} />
           <span>Overwrite an existing generated profile with the same id</span>
         </label>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <div class="u-flex u-flex-wrap u-gap-8">
           <button type="button" class="btn" data-flights-preview ${view.busy ? 'disabled' : ''}>${view.busy === 'preview' ? 'Building…' : 'Preview'}</button>
           <button type="submit" class="btn btn-primary" ${view.busy ? 'disabled' : ''}>${view.busy === 'create' ? 'Creating…' : 'Create profile & switch'}</button>
         </div>
       </form>
-      ${view.message ? `<div class="status-chip" role="alert" style="display:block;margin-top:12px;padding:10px 12px;">${esc(view.message)}</div>` : ''}
+      ${view.message ? `<div class="status-chip u-block u-mt-12 u-pad-10-12" role="alert">${esc(view.message)}</div>` : ''}
       ${previewHtml}
     </div>`;
 }

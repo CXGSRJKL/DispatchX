@@ -42,13 +42,13 @@ function noticeRow(n, atIso) {
   const badge = n.kind ? `<span class="badge ${applies ? KIND_BADGE[n.kind] : 'badge-neutral'}">${esc(NOTAM_KINDS[n.kind].label)}</span>` : '';
   const timing = TIMING_TEXT[n.timing] ? `<span class="badge badge-neutral">${esc(TIMING_TEXT[n.timing])}</span>` : '';
   return `
-    <div style="padding:8px 0;border-top:1px solid var(--border);">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+    <div class="u-pad-8-0 u-border-top">
+      <div class="u-flex u-flex-wrap u-items-center u-gap-6">
         ${badge}${timing}
-        <span class="mono muted" style="font-size:11px;">${esc(n.id)} · ${esc(validity(n, atIso))}</span>
+        <span class="mono muted u-fs-11">${esc(n.id)} · ${esc(validity(n, atIso))}</span>
       </div>
-      <div class="mono" style="font-size:12px;margin-top:4px;white-space:pre-line;overflow-wrap:anywhere;">${esc(n.text)}</div>
-      ${n.hold ? `<div class="muted" style="font-size:12px;margin-top:4px;">Not placed in the sim: ${esc(n.hold)}</div>` : ''}
+      <div class="mono u-fs-12 u-mt-4 u-ws-preline u-overflow-wrap-anywhere">${esc(n.text)}</div>
+      ${n.hold ? `<div class="muted u-fs-12 u-mt-4">Not placed in the sim: ${esc(n.hold)}</div>` : ''}
     </div>`;
 }
 
@@ -58,8 +58,8 @@ function othersBlock(airport) {
   for (const n of airport.others) counts.set(n.subject, (counts.get(n.subject) || 0) + 1);
   const summary = [...counts].sort((a, b) => b[1] - a[1]).map(([subject, count]) => `${count} ${subject.toLowerCase()}`).join(', ');
   return `
-    <details style="border-top:1px solid var(--border);padding-top:8px;">
-      <summary class="muted" style="cursor:pointer;font-size:12px;">Other notices: ${esc(summary)}</summary>
+    <details class="u-border-top u-pt-8">
+      <summary class="muted u-cursor-pointer u-fs-12">Other notices: ${esc(summary)}</summary>
       ${airport.others.map((n) => noticeRow(n, airport.at)).join('')}
     </details>`;
 }
@@ -71,10 +71,10 @@ function airportBlock(airport) {
     ? 'No NOTAMs in this OFP'
     : `${active} to note${airport.at ? ` around ${shortTime(airport.at, airport.at)}` : ''} · ${total} in total`;
   return `
-    <section style="margin-top:14px;">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:6px;">
+    <section class="u-mt-14">
+      <div class="u-flex u-flex-wrap u-justify-between u-gap-8 u-mb-6">
         <strong>${esc(airport.role)} <span class="mono">${esc(airport.icao)}</span></strong>
-        <span class="muted" style="font-size:12px;">${esc(status)}</span>
+        <span class="muted u-fs-12">${esc(status)}</span>
       </div>
       ${airport.highlights.map((n) => noticeRow(n, airport.at)).join('')}
       ${othersBlock(airport)}
@@ -88,22 +88,22 @@ export function renderNotamSceneControl(scene, { bridgeOnline = true } = {}) {
     ? `${scene.airport}: ${plural(scene.shown.length, 'notice')} shown with ${plural(scene.objects, 'object')} (${scene.shown.join(', ')}).`
     : (scene.airport ? `${scene.airport}: no objects placed.` : '');
   const reasons = (list, what) => (scene.enabled && list?.length ? `
-    <details style="margin-top:6px;">
-      <summary class="muted" style="cursor:pointer;font-size:12px;">${esc(plural(list.length, 'notice'))} ${what}</summary>
-      ${list.map((n) => `<div class="muted" style="font-size:12px;margin-top:4px;"><span class="mono">${esc(n.id)}</span>: ${esc(n.reason)}</div>`).join('')}
+    <details class="u-mt-6">
+      <summary class="muted u-cursor-pointer u-fs-12">${esc(plural(list.length, 'notice'))} ${what}</summary>
+      ${list.map((n) => `<div class="muted u-fs-12 u-mt-4"><span class="mono">${esc(n.id)}</span>: ${esc(n.reason)}</div>`).join('')}
     </details>` : '');
   const missing = scene.enabled && scene.missingModels?.length
-    ? `<div class="muted" style="font-size:12px;margin-top:4px;">Not found in the sim: ${esc(scene.missingModels.join(', '))}. Restart MSFS after an update of DispatchX.</div>`
+    ? `<div class="muted u-fs-12 u-mt-4">Not found in the sim: ${esc(scene.missingModels.join(', '))}. Restart MSFS after an update of DispatchX.</div>`
     : '';
   const underground = scene.enabled && scene.underground?.length
-    ? `<div class="muted" style="font-size:12px;margin-top:4px;">Removed because they ended up underground: ${esc(scene.underground.join(', '))}.</div>`
+    ? `<div class="muted u-fs-12 u-mt-4">Removed because they ended up underground: ${esc(scene.underground.join(', '))}.</div>`
     : '';
   return `
-    <label style="display:flex;gap:8px;align-items:center;">
+    <label class="u-flex u-gap-8 u-items-center">
       <input id="notam-scene-enabled" type="checkbox" ${scene.enabled ? 'checked' : ''} ${bridgeOnline ? '' : 'disabled'} />
       Show NOTAM closures and cranes in the sim (experimental)
     </label>
-    <div class="muted" style="font-size:12px;margin-top:6px;">${esc([shown, scene.message].filter(Boolean).join(' ') || 'Uses models you already have. Switch it off at any time to remove them.')}</div>
+    <div class="muted u-fs-12 u-mt-6">${esc([shown, scene.message].filter(Boolean).join(' ') || 'Uses models you already have. Switch it off at any time to remove them.')}</div>
     ${missing}${underground}${reasons(scene.partial, 'only partly shown')}${reasons(scene.notShown, 'not shown')}`;
 }
 
@@ -114,14 +114,14 @@ export function renderNotamBriefing(ofp, flight = {}) {
   const otherFlight = (flight.orig && ofp.orig && flight.orig !== ofp.orig) || (flight.dest && ofp.dest && flight.dest !== ofp.dest);
   const issued = ofp.ofpTime ? ` · OFP made ${shortTime(ofp.ofpTime, ofp.ofpTime)}` : '';
   return `
-    <div id="notam-panel" class="card" style="margin-bottom:16px;">
+    <div id="notam-panel" class="card u-mb-16">
       <div class="card-header">
         <div>
           <h3 class="card-title">NOTAMs</h3>
           <div class="muted">Closures, cranes, works and restrictions from your SimBrief OFP${esc(issued)} · simulation only</div>
         </div>
       </div>
-      ${otherFlight ? `<div class="badge badge-warn" style="white-space:normal;">This OFP is for ${esc(ofp.orig)} → ${esc(ofp.dest)}, not the flight on this page.</div>` : ''}
+      ${otherFlight ? `<div class="badge badge-warn u-ws-normal">This OFP is for ${esc(ofp.orig)} → ${esc(ofp.dest)}, not the flight on this page.</div>` : ''}
       ${airports.map(airportBlock).join('')}
     </div>`;
 }

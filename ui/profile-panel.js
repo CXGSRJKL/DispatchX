@@ -31,7 +31,7 @@ export function renderProfilePanel(root, ctx) {
     <tr>
       <td><strong>${esc(p.name)}</strong>${p.builtin ? ' <span class="badge badge-gold">built-in</span>' : ''}${p.id === profile.id ? ' <span class="badge badge-jade">active</span>' : ''}
         <div class="muted mono">${esc(p.airline.iata)} / ${esc(p.airline.icao)} · hub ${esc(p.hub)} · ${esc(p.fleetName)} × ${p.aircraftCount} · ${p.rotationCount} rotations · ${esc(p.ftl)}${p.sourceType === 'openflights' ? ' · OpenFlights' : ''}</div></td>
-      <td style="text-align:right;white-space:nowrap;">
+      <td class="u-text-right u-nowrap">
         ${p.id === profile.id ? '' : `<button type="button" class="btn btn-sm" data-profile-switch="${esc(p.id)}">Switch</button>`}
         ${p.builtin ? '' : `<button type="button" class="btn btn-sm btn-danger" data-profile-delete="${esc(p.id)}">Delete</button>`}
       </td>
@@ -47,18 +47,18 @@ export function renderProfilePanel(root, ctx) {
           </div>
         </div>
         <div class="table-wrap"><table class="data-table"><tbody>${rows}</tbody></table></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+        <div class="u-flex u-flex-wrap u-gap-8 u-mt-12">
           <button type="button" id="profile-export" class="btn">Export active profile</button>
-          <label class="btn" style="cursor:pointer;">Import profile JSON<input id="profile-import" type="file" accept="application/json" class="hidden" /></label>
+          <label class="btn u-cursor-pointer">Import profile JSON<input id="profile-import" type="file" accept="application/json" class="hidden" /></label>
         </div>
 
-        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+        <div class="u-mt-16 u-pt-12 u-border-top">
           <span class="field-label">Career mode</span>
-          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;margin-bottom:6px;">
+          <label class="u-flex u-items-start u-gap-8 u-fs-13 u-cursor-pointer u-mb-6">
             <input type="radio" name="career-mode" value="per-profile" ${mode === 'per-profile' ? 'checked' : ''} />
             <span><strong>Separate career per airline</strong> — each profile has its own hours, rank, logbook and stamps.</span>
           </label>
-          <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;">
+          <label class="u-flex u-items-start u-gap-8 u-fs-13 u-cursor-pointer">
             <input type="radio" name="career-mode" value="shared" ${mode === 'shared' ? 'checked' : ''} />
             <span><strong>One shared pilot career</strong> — hours, rank, logbook and stamps follow you across airlines; tails and bids stay per airline.</span>
           </label>
@@ -72,8 +72,8 @@ export function renderProfilePanel(root, ctx) {
             <div class="muted">${isBuiltin ? 'Built-in profiles are read-only: edit the fields and use "Save as new profile".' : 'Edits are saved to profiles/' + esc(profile.id) + '.json.'}</div>
           </div>
         </div>
-        <form id="profile-edit-form" style="display:grid;gap:10px;">
-          <div class="grid-2" style="gap:10px;">
+        <form class="u-grid u-gap-10" id="profile-edit-form">
+          <div class="grid-2 u-gap-10">
             <div><label for="pe-name" class="field-label">Profile name</label><input id="pe-name" class="input" value="${esc(profile.name)}" required /></div>
             <div><label for="pe-ftl" class="field-label">Flight / duty time rules</label>
               <select id="pe-ftl" class="select">${ftlOptions.map((f) => `<option value="${esc(f.id)}" ${f.id === profile.ftl ? 'selected' : ''}>${esc(f.label)}</option>`).join('')}</select>
@@ -82,20 +82,20 @@ export function renderProfilePanel(root, ctx) {
             <div><label for="pe-sub" class="field-label">Header subtitle</label><input id="pe-sub" class="input" value="${esc(profile.brand.subtitle)}" /></div>
             <div><label for="pe-sb" class="field-label">SimBrief airline code (ICAO)</label><input id="pe-sb" class="input mono" maxlength="3" value="${esc(profile.simbrief.airline)}" /></div>
             <div><label for="pe-cur" class="field-label">Currency (code · symbol · per USD)</label>
-              <div style="display:flex;gap:6px;">
-                <input id="pe-cur-code" class="input mono" maxlength="3" value="${esc(profile.currency.code)}" style="width:70px;" />
-                <input id="pe-cur-sym" class="input mono" maxlength="4" value="${esc(profile.currency.symbol)}" style="width:60px;" />
+              <div class="u-flex u-gap-6">
+                <input id="pe-cur-code" class="input mono u-w-70" maxlength="3" value="${esc(profile.currency.code)}" />
+                <input id="pe-cur-sym" class="input mono u-w-60" maxlength="4" value="${esc(profile.currency.symbol)}" />
                 <input id="pe-cur-rate" type="number" step="0.0001" min="0.0001" class="input mono" value="${profile.currency.perUsd}" />
               </div>
             </div>
           </div>
-          <div class="muted" style="font-size:12px;">Fares in rotations are stored in this currency; changing the rate does not rescale existing fares.</div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <div class="muted u-fs-12">Fares in rotations are stored in this currency; changing the rate does not rescale existing fares.</div>
+          <div class="u-flex u-flex-wrap u-gap-8">
             <button type="submit" class="btn btn-primary" ${isBuiltin ? 'disabled' : ''}>Save changes</button>
             <button type="button" id="pe-save-copy" class="btn">Save as new profile</button>
           </div>
         </form>
-        <p class="muted" style="font-size:12px;margin:10px 0 0;">Airports, fleet, tails and rotations can be edited directly in the profile JSON (see README → Airline profiles), then re-imported here.</p>
+        <p class="muted u-fs-12 u-m-10-0-0">Airports, fleet, tails and rotations can be edited directly in the profile JSON (see README → Airline profiles), then re-imported here.</p>
       </div>
     </div>
   `;

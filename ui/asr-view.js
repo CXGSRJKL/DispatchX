@@ -19,21 +19,21 @@ export function renderAsrPanel(entry) {
     const rec = filed.get(String(e.id));
     if (rec) {
       return `
-        <div data-asr-filed="${esc(rec.eventId)}" style="display:flex;align-items:center;gap:10px;margin-top:6px;">
-          <span class="badge badge-neutral mono" style="min-width:74px;text-align:center;">FILED</span>
-          <div style="flex:1;min-width:0;">
-            <div style="font-size:12px;"><strong>${esc(e.label)}</strong> <span class="mono muted">-${esc(rec.creditPts)} PT</span></div>
-            <div class="mono muted" style="font-size:11px;">${esc(rec.narrative)}</div>
+        <div class="u-flex u-items-center u-gap-10 u-mt-6" data-asr-filed="${esc(rec.eventId)}">
+          <span class="badge badge-neutral mono u-minw-74 u-text-center">FILED</span>
+          <div class="u-flex-1 u-minw-0">
+            <div class="u-fs-12"><strong>${esc(e.label)}</strong> <span class="mono muted">-${esc(rec.creditPts)} PT</span></div>
+            <div class="mono muted u-fs-11">${esc(rec.narrative)}</div>
           </div>
         </div>`;
     }
     return `
-      <div style="margin-top:6px;">
-        <div style="font-size:12px;"><strong>${esc(e.label)}</strong></div>
-        <textarea data-asr-narrative="${esc(e.id)}" maxlength="600" rows="3" style="width:100%;box-sizing:border-box;"></textarea>
+      <div class="u-mt-6">
+        <div class="u-fs-12"><strong>${esc(e.label)}</strong></div>
+        <textarea class="u-w-full u-boxsizing" data-asr-narrative="${esc(e.id)}" maxlength="600" rows="3"></textarea>
         <button data-asr-file="${esc(legId)}|${esc(e.id)}" type="button">File report</button>
-        <span class="mono muted" style="font-size:11px;">Filing a narrative earns 1 point.</span>
+        <span class="mono muted u-fs-11">Filing a narrative earns 1 point.</span>
       </div>`;
   }).join('');
-  return `<div style="margin-top:6px;">${rows}</div>`;
+  return `<div class="u-mt-6">${rows}</div>`;
 }
